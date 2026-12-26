@@ -137,6 +137,7 @@ pub fn run() {
             commands::system::open_github,
             commands::system::open_repository,
             commands::system::open_releases_page,
+            commands::system::open_sponsor_page,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Syphra");

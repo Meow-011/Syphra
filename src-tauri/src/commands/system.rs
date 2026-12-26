@@ -19,6 +19,8 @@ use crate::state::AppState;
 const GITHUB_PAGE: &str = "https://github.com/Meow-011";
 /// Syphra's source code.
 const REPOSITORY_PAGE: &str = "https://github.com/Meow-011/Syphra";
+/// The author's GitHub Sponsors page, for anyone who wants to support Syphra.
+const SPONSOR_PAGE: &str = "https://github.com/sponsors/Meow-011";
 /// The picture under the pointer while a finished download is dragged: the app's icon.
 const DRAG_IMAGE: &[u8] = include_bytes!("../../icons/Square71x71Logo.png");
 /// How long a drag may take before Syphra stops waiting for its end.
@@ -241,4 +243,10 @@ pub async fn open_repository() -> CmdResult<()> {
 #[tauri::command]
 pub async fn open_releases_page() -> CmdResult<()> {
     open_in_browser(syphra_core::app_update::RELEASES_PAGE.to_owned()).await
+}
+
+/// Open the author's GitHub Sponsors page. The address is fixed in the same way.
+#[tauri::command]
+pub async fn open_sponsor_page() -> CmdResult<()> {
+    open_in_browser(SPONSOR_PAGE.to_owned()).await
 }

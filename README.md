@@ -15,7 +15,8 @@
     <a href="docs/FEATURES.md">Features</a> ·
     <a href="docs/INSTALL.md">Install</a> ·
     <a href="docs/USER_GUIDE.md">User guide</a> ·
-    <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a>
+    <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a> ·
+    <a href="https://github.com/sponsors/Meow-011">Sponsor</a>
   </p>
 </div>
 
@@ -102,6 +103,13 @@ drawing it down for you to keep.
 | **[Changelog](CHANGELOG.md)** | What's new in each version |
 | **[Architecture](docs/ARCHITECTURE.md)** · **[Development](docs/DEVELOPMENT.md)** | For developers: how it's built, building from source, tests and releases |
 | **[Security and privacy](SECURITY.md)** · **[Third-party notices](THIRD-PARTY-NOTICES.md)** | What leaves the machine, reporting a problem, and the software Syphra uses |
+
+## Support Syphra
+
+Syphra is free. If it's useful to you,
+[sponsoring it on GitHub](https://github.com/sponsors/Meow-011) helps keep it
+going. Starring the repository, reporting a problem or suggesting an idea helps
+too.
 
 ## License and use
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Settings › About: the version and whether a newer one is out, the copyright
-  // and license, where the name comes from, who made it, and where Syphra keeps
-  // its files.
+  // and license, where the name comes from, who made it and how to support it,
+  // and where Syphra keeps its files.
   import appLogo from "../../assets/brand/Syphra-logo.svg";
   import { api } from "../api";
   import { app } from "../app.svelte";
@@ -103,6 +103,19 @@
         <Icon name="external" size={14} /> Open
       </button>
     </div>
+    <div class="path-row">
+      <span class="label-col">Sponsor</span>
+      <span class="path selectable"><span dir="ltr">github.com/sponsors/Meow-011</span></span>
+      <button
+        type="button"
+        class="btn btn-xs"
+        onclick={() => attempt(() => api.openSponsorPage())}
+        title="Opens in your browser"
+      >
+        <Icon name="external" size={14} /> Open
+      </button>
+    </div>
+    <p class="hint">Syphra is free. If it's useful to you, sponsoring it on GitHub helps keep it going.</p>
   </section>
   {#if info}
     <section>

@@ -97,6 +97,8 @@ export const api = {
   openRepository: () => invoke<void>("open_repository"),
   /** The page of the newest Syphra release, in the default browser. */
   openReleasesPage: () => invoke<void>("open_releases_page"),
+  /** The developer's GitHub Sponsors page, in the default browser. */
+  openSponsorPage: () => invoke<void>("open_sponsor_page"),
 };
 
 /** Commands reject with a SyphraError; anything else (IPC failure, bug) is wrapped. */

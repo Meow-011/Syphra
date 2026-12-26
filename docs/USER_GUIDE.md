@@ -221,8 +221,9 @@ to.
   policy, Syphra's own license (the GNU GPL, in full), and the licenses of the
   software Syphra uses.
 - **About** shows the version and whether a newer one is out, the copyright and
-  license, where the name comes from, links to the developer's GitHub and the
-  source code, and the folders where Syphra keeps its data and logs.
+  license, where the name comes from, links to the developer's GitHub, the
+  source code and the Sponsors page, and the folders where Syphra keeps its data
+  and logs.
 
 ## Keyboard and mouse
 
