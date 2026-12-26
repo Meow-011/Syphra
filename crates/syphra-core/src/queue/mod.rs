@@ -5,170 +5,41 @@
 //! announced, and the scheduler picks the next job from the stored queue. Only
 //! progress (frequent, disposable) lives purely in memory.
 
+mod runner;
+mod scheduler;
+mod trash;
+mod types;
+
 use std::{
     collections::{HashMap, HashSet},
-    future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
-    sync::{Arc, Mutex, MutexGuard, RwLock},
-    time::{Duration, Instant},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
-use serde::Serialize;
 use tokio::sync::Notify;
-use ts_rs::TS;
+
+pub use runner::{BoxFuture, ProgressFn, RunContext, Runner, YtDlpRunner};
+use trash::Trash;
+pub use types::{
+    Activity, DownloadRequest, FinishSink, JobPage, JobProgress, JobUpdate, JobView, NewJob,
+    UpdateSink,
+};
 
 use crate::{
-    deps::ToolBox,
     error::{ErrorCode, SyphraError},
     fsutil,
-    job::{self, JobOutcome, JobSpec, StopReason, StopSignal},
-    network::NetworkOptions,
-    options::{DownloadOptions, DownloadPrefs},
-    store::{JobQuery, JobRecord, JobStatus, MAX_PAGE, StatusCounts, Store, now_ms},
+    job::{self, StopReason, StopSignal},
+    store::{JobQuery, JobRecord, JobStatus, Store},
+    sync,
+    time::now_ms,
     url::normalize_url,
     ytdlp::progress::ProgressSnapshot,
 };
 
-/// How long deleted jobs can be put back ("Undo"), and how many are kept for it.
-const TRASH_TTL: Duration = Duration::from_secs(10 * 60);
-const TRASH_CAPACITY: usize = 10_000;
-
-pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
-pub type ProgressFn = Arc<dyn Fn(ProgressSnapshot) + Send + Sync>;
-pub type UpdateSink = Arc<dyn Fn(JobUpdate) + Send + Sync>;
-
-/// A job with what the UI needs beyond the stored record.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct JobView {
-    pub job: JobRecord,
-    /// Latest progress while running (or where a paused job stopped).
-    pub progress: Option<ProgressSnapshot>,
-    /// Completed jobs: whether the file is still where it was saved.
-    pub file_exists: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct JobProgress {
-    pub id: String,
-    pub progress: ProgressSnapshot,
-}
-
-/// Live updates pushed to the UI.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub enum JobUpdate {
-    /// A job was added or changed state.
-    Upsert(Box<JobView>),
-    Progress(JobProgress),
-    /// Jobs deleted from the history (ids).
-    Removed(Vec<String>),
-}
-
-/// What the running downloads are doing, for the taskbar button.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Activity {
-    pub running: usize,
-    /// Average progress (0–100) of the running downloads that report one.
-    pub percent: Option<f64>,
-}
-
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct JobPage {
-    pub jobs: Vec<JobView>,
-    pub counts: StatusCounts,
-    /// More jobs match than were returned (load the next page with `before`).
-    pub has_more: bool,
-}
-
-/// A download to add to the queue.
-#[derive(Debug, Clone)]
-pub struct NewJob {
-    pub url: String,
-    /// See `PlaylistEntry::playlist_item`.
-    pub playlist_item: Option<u32>,
-    pub title: String,
-    pub thumbnail: Option<String>,
-    pub options: DownloadOptions,
-    pub dest_dir: String,
-    pub use_cookies: bool,
-    /// Metadata from a recent probe, reused by the first run.
-    pub info_json: Option<String>,
-}
-
-pub struct RunContext {
-    pub stop: StopSignal,
-    pub progress: ProgressFn,
-    pub info_json: Option<String>,
-    pub jobs_root: PathBuf,
-}
-
-/// Runs one job to its outcome. [`YtDlpRunner`] in the app; a fake in tests.
-pub trait Runner: Send + Sync + 'static {
-    fn run(&self, job: JobRecord, ctx: RunContext) -> BoxFuture<JobOutcome>;
-}
-
-/// Runs jobs with yt-dlp, using the current tools, network settings and download
-/// preferences (file names, speed limit).
-pub struct YtDlpRunner {
-    pub tools: Arc<ToolBox>,
-    pub network: Arc<RwLock<NetworkOptions>>,
-    pub prefs: Arc<RwLock<DownloadPrefs>>,
-}
-
-impl Runner for YtDlpRunner {
-    fn run(&self, job: JobRecord, ctx: RunContext) -> BoxFuture<JobOutcome> {
-        let tools = self.tools.clone();
-        let network = self
-            .network
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let prefs = *self.prefs.read().unwrap_or_else(|e| e.into_inner());
-        Box::pin(async move {
-            // Waits while a tool update is in progress; a pause or cancel still works.
-            let acquired = tokio::select! {
-                acquired = tools.acquire() => acquired,
-                () = ctx.stop.stopped() => {
-                    return match ctx.stop.reason() {
-                        Some(StopReason::Pause) => JobOutcome::Paused,
-                        _ => JobOutcome::Cancelled,
-                    };
-                }
-            };
-            let (toolchain, _in_use) = match acquired {
-                Ok(t) => t,
-                Err(e) => return JobOutcome::Failed(e),
-            };
-            if toolchain.ffmpeg_dir.is_none() {
-                // Every preset merges, extracts, converts or embeds with ffmpeg.
-                return JobOutcome::Failed(SyphraError::new(
-                    ErrorCode::FfmpegMissing,
-                    "ffmpeg was not found",
-                ));
-            }
-            let spec = JobSpec {
-                job_id: &job.id,
-                url: &job.url,
-                playlist_item: job.playlist_item,
-                options: &job.options,
-                prefs,
-                network: &network,
-                use_cookies: job.use_cookies,
-                dest_dir: Path::new(&job.dest_dir),
-                info_json: ctx.info_json.as_deref(),
-            };
-            job::run_download(&toolchain, &ctx.jobs_root, spec, ctx.stop, &*ctx.progress).await
-        })
-    }
-}
+/// Longest title kept for a job, in characters.
+const MAX_TITLE_CHARS: usize = 300;
+/// How many earlier downloads of a link [`JobManager::find_by_url`] returns.
+const MAX_PREVIOUS: u32 = 5;
 
 #[derive(Clone)]
 pub struct JobManager {
@@ -180,6 +51,7 @@ struct Inner {
     jobs_root: PathBuf,
     runner: Arc<dyn Runner>,
     sink: UpdateSink,
+    on_finish: FinishSink,
     state: Mutex<State>,
     wake: Notify,
 }
@@ -191,8 +63,8 @@ struct State {
     prefetched: HashMap<String, String>,
     /// Where paused jobs stopped (this session only).
     paused_at: HashMap<String, ProgressSnapshot>,
-    /// Jobs deleted from the history lately, oldest first, for "Undo".
-    trash: Vec<Trashed>,
+    /// Jobs deleted from the history lately, for "Undo".
+    trash: Trash,
     shutting_down: bool,
 }
 
@@ -201,31 +73,20 @@ struct Live {
     progress: Option<ProgressSnapshot>,
 }
 
-struct Trashed {
-    at: Instant,
-    job: JobRecord,
-}
-
 impl State {
-    fn prune_trash(&mut self) {
-        self.trash.retain(|t| t.at.elapsed() < TRASH_TTL);
-    }
-
-    fn keep_in_trash(&mut self, jobs: Vec<JobRecord>) {
-        self.prune_trash();
-        let at = Instant::now();
-        self.trash
-            .extend(jobs.into_iter().map(|job| Trashed { at, job }));
-        let excess = self.trash.len().saturating_sub(TRASH_CAPACITY);
-        self.trash.drain(..excess);
+    /// The latest progress of a running job, or where a paused one stopped.
+    fn progress_of(&self, id: &str) -> Option<ProgressSnapshot> {
+        self.live
+            .get(id)
+            .and_then(|l| l.progress.clone())
+            .or_else(|| self.paused_at.get(id).cloned())
     }
 }
 
-fn invalid_state(message: &str) -> SyphraError {
-    SyphraError::new(ErrorCode::InvalidState, message)
+/// Downloads that may run at once for the limit in the settings: at least one.
+fn slots(limit: u32) -> usize {
+    limit.max(1) as usize
 }
-
-const UNFINISHED: [JobStatus; 3] = [JobStatus::Queued, JobStatus::Running, JobStatus::Paused];
 
 impl JobManager {
     pub fn new(
@@ -233,6 +94,7 @@ impl JobManager {
         jobs_root: PathBuf,
         runner: Arc<dyn Runner>,
         sink: UpdateSink,
+        on_finish: FinishSink,
         limit: u32,
     ) -> Self {
         Self {
@@ -241,12 +103,13 @@ impl JobManager {
                 jobs_root,
                 runner,
                 sink,
+                on_finish,
                 state: Mutex::new(State {
-                    limit: limit.max(1) as usize,
+                    limit: slots(limit),
                     live: HashMap::new(),
                     prefetched: HashMap::new(),
                     paused_at: HashMap::new(),
-                    trash: Vec::new(),
+                    trash: Trash::default(),
                     shutting_down: false,
                 }),
                 wake: Notify::new(),
@@ -259,7 +122,7 @@ impl JobManager {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.inner.state.lock().unwrap_or_else(|e| e.into_inner())
+        sync::lock(&self.inner.state)
     }
 
     fn emit(&self, update: JobUpdate) {
@@ -268,6 +131,13 @@ impl JobManager {
 
     fn upsert(&self, view: JobView) {
         self.emit(JobUpdate::Upsert(Box::new(view)));
+    }
+
+    /// Tell the UI about jobs that are new or back, none of them running.
+    fn announce(&self, jobs: impl IntoIterator<Item = JobRecord>) {
+        for job in jobs {
+            self.upsert(self.view(job, None));
+        }
     }
 
     fn view(&self, job: JobRecord, progress: Option<ProgressSnapshot>) -> JobView {
@@ -283,11 +153,17 @@ impl JobManager {
         }
     }
 
-    fn get(&self, id: &str) -> Result<JobRecord, SyphraError> {
+    /// The stored job with this id.
+    pub fn get(&self, id: &str) -> Result<JobRecord, SyphraError> {
         self.inner
             .store
             .get_job(id)?
-            .ok_or_else(|| invalid_state("no such download"))
+            .ok_or_else(|| SyphraError::invalid_state("no such download"))
+    }
+
+    /// Delete a job's private folder. Failures are left to the startup sweep.
+    async fn drop_job_dir(&self, id: &str) {
+        let _ = fsutil::remove_dir_all_retry(&self.inner.jobs_root.join(id)).await;
     }
 
     /// Jobs left unfinished by the last session: put back in the queue (`resume`)
@@ -297,7 +173,7 @@ impl JobManager {
         {
             let _state = self.lock();
             let now = now_ms();
-            for mut job in self.inner.store.jobs_with_status(&UNFINISHED)? {
+            for mut job in self.inner.store.jobs_with_status(&JobStatus::UNFINISHED)? {
                 let target = match job.status {
                     JobStatus::Running | JobStatus::Queued if resume => JobStatus::Queued,
                     JobStatus::Running | JobStatus::Queued => JobStatus::Paused,
@@ -312,9 +188,7 @@ impl JobManager {
             }
         }
         let count = changed.len();
-        for job in changed {
-            self.upsert(self.view(job, None));
-        }
+        self.announce(changed);
         self.inner.wake.notify_one();
         Ok(count)
     }
@@ -326,7 +200,7 @@ impl JobManager {
         }
         matches!(
             self.inner.store.get_job(name),
-            Ok(Some(job)) if UNFINISHED.contains(&job.status)
+            Ok(Some(job)) if JobStatus::UNFINISHED.contains(&job.status)
         )
     }
 
@@ -355,221 +229,24 @@ impl JobManager {
         state.live.is_empty() && matches!(self.inner.store.next_queued(), Ok(None))
     }
 
-    /// Start queued jobs whenever a slot is free. Runs until the app exits.
-    pub async fn run_scheduler(self) {
-        loop {
-            self.fill_slots();
-            self.inner.wake.notified().await;
-        }
-    }
-
-    fn fill_slots(&self) {
-        let mut started = Vec::new();
-        {
-            let mut state = self.lock();
-            if state.shutting_down {
-                return;
-            }
-            while state.live.len() < state.limit {
-                let mut job = match self.inner.store.next_queued() {
-                    Ok(Some(job)) => job,
-                    Ok(None) => break,
-                    Err(e) => {
-                        tracing::error!(error = %e, "cannot read the queue");
-                        break;
-                    }
-                };
-                job.status = JobStatus::Running;
-                job.updated_at = now_ms();
-                job.error = None;
-                if let Err(e) = self.inner.store.save_job(&job) {
-                    tracing::error!(error = %e, "cannot start a queued job");
-                    break;
-                }
-                let stop = StopSignal::new();
-                // Registered before its folder exists, so folder cleanup never races it.
-                state.live.insert(
-                    job.id.clone(),
-                    Live {
-                        stop: stop.clone(),
-                        progress: None,
-                    },
-                );
-                let progress = state.paused_at.remove(&job.id);
-                let info_json = state.prefetched.remove(&job.id);
-                started.push((job, stop, info_json, progress));
-            }
-        }
-        for (job, stop, info_json, progress) in started {
-            self.upsert(self.view(job.clone(), progress));
-            self.spawn_worker(job, stop, info_json);
-        }
-    }
-
-    fn spawn_worker(&self, job: JobRecord, stop: StopSignal, info_json: Option<String>) {
-        let this = self.clone();
-        tokio::spawn(async move {
-            let id = job.id.clone();
-            let progress: ProgressFn = {
-                let this = this.clone();
-                let id = id.clone();
-                Arc::new(move |p: ProgressSnapshot| this.on_progress(&id, p))
-            };
-            let ctx = RunContext {
-                stop,
-                progress,
-                info_json,
-                jobs_root: this.inner.jobs_root.clone(),
-            };
-            let run = this.inner.runner.run(job, ctx);
-            // A panic inside the job must still end it properly.
-            let outcome = match tokio::spawn(run).await {
-                Ok(outcome) => outcome,
-                Err(e) => {
-                    tracing::error!(job = %id, error = %e, "download task crashed");
-                    JobOutcome::Failed(SyphraError::new(
-                        ErrorCode::Unknown,
-                        "the download stopped unexpectedly",
-                    ))
-                }
-            };
-            this.finish(&id, outcome).await;
-        });
-    }
-
-    fn on_progress(&self, id: &str, progress: ProgressSnapshot) {
-        {
-            let mut state = self.lock();
-            match state.live.get_mut(id) {
-                Some(live) => live.progress = Some(progress.clone()),
-                None => return,
-            }
-        }
-        self.emit(JobUpdate::Progress(JobProgress {
-            id: id.to_owned(),
-            progress,
-        }));
-    }
-
-    async fn finish(&self, id: &str, outcome: JobOutcome) {
-        let finished = !matches!(outcome, JobOutcome::Paused);
-        let view = {
-            let mut state = self.lock();
-            let last = state.live.remove(id).and_then(|l| l.progress);
-            match self.inner.store.get_job(id) {
-                Ok(Some(mut job)) => {
-                    let now = now_ms();
-                    let mut progress = None;
-                    match outcome {
-                        JobOutcome::Completed(info) => {
-                            job.status = JobStatus::Completed;
-                            job.file_path = Some(info.file_path);
-                            job.file_size = info.size_bytes;
-                            job.error = None;
-                            job.finished_at = Some(now);
-                        }
-                        JobOutcome::Failed(err) => {
-                            job.status = JobStatus::Failed;
-                            job.error = Some(err);
-                            job.finished_at = Some(now);
-                        }
-                        JobOutcome::Cancelled => {
-                            job.status = JobStatus::Cancelled;
-                            job.finished_at = Some(now);
-                        }
-                        JobOutcome::Paused => {
-                            job.status = JobStatus::Paused;
-                            if let Some(p) = last {
-                                state.paused_at.insert(id.to_owned(), p.clone());
-                                progress = Some(p);
-                            }
-                        }
-                    }
-                    job.updated_at = now;
-                    if let Err(e) = self.inner.store.save_job(&job) {
-                        tracing::error!(job = %id, error = %e, "cannot save the job's result");
-                    }
-                    Some(self.view(job, progress))
-                }
-                Ok(None) => None,
-                Err(e) => {
-                    tracing::error!(job = %id, error = %e, "cannot load the finished job");
-                    None
-                }
-            }
-        };
-        if finished {
-            // Normally done by the job itself; this covers a crashed task.
-            let _ = fsutil::remove_dir_all_retry(&self.inner.jobs_root.join(id)).await;
-        }
-        if let Some(view) = view {
-            self.upsert(view);
-        }
-        self.inner.wake.notify_one();
-    }
-
     /// Add downloads to the queue, in order.
     pub fn enqueue(&self, jobs: Vec<NewJob>) -> Result<Vec<JobRecord>, SyphraError> {
         let now = now_ms();
         let mut records = Vec::with_capacity(jobs.len());
         let mut prefetched = Vec::new();
         for (i, new) in jobs.into_iter().enumerate() {
-            new.options.validate()?;
-            let url = normalize_url(&new.url)?;
-            let dest_dir = new.dest_dir.trim().to_owned();
-            if !Path::new(&dest_dir).is_absolute() {
-                return Err(SyphraError::new(
-                    ErrorCode::FileSystem,
-                    "choose a destination folder first",
-                ));
+            let (record, info_json) = new_record(new, now, i as f64)?;
+            if let Some(json) = info_json {
+                prefetched.push((record.id.clone(), json));
             }
-            if new.playlist_item == Some(0) {
-                return Err(SyphraError::new(
-                    ErrorCode::InvalidOptions,
-                    "playlist positions start at 1",
-                ));
-            }
-            let id = job::new_job_id();
-            if let Some(json) = new.info_json {
-                prefetched.push((id.clone(), json));
-            }
-            let title: String = new.title.trim().chars().take(300).collect();
-            let offset = i as f64;
-            records.push(JobRecord {
-                title: if title.is_empty() {
-                    url.to_string()
-                } else {
-                    title
-                },
-                id,
-                url: url.to_string(),
-                playlist_item: new.playlist_item,
-                thumbnail: new
-                    .thumbnail
-                    .filter(|t| t.starts_with("https://") || t.starts_with("http://")),
-                options: new.options,
-                dest_dir,
-                status: JobStatus::Queued,
-                use_cookies: new.use_cookies,
-                file_path: None,
-                file_size: None,
-                error: None,
-                // A batch (playlist) lists top to bottom in playlist order, newest
-                // batch first, and runs in playlist order.
-                created_at: now - offset,
-                updated_at: now,
-                finished_at: None,
-                queued_at: now + offset,
-            });
+            records.push(record);
         }
         {
             let mut state = self.lock();
             self.inner.store.insert_jobs(&records)?;
             state.prefetched.extend(prefetched);
         }
-        for job in &records {
-            self.upsert(self.view(job.clone(), None));
-        }
+        self.announce(records.iter().cloned());
         self.inner.wake.notify_one();
         Ok(records)
     }
@@ -608,7 +285,7 @@ impl JobManager {
                     Ok(true)
                 }
                 JobStatus::Paused => Ok(false),
-                _ => Err(invalid_state(
+                _ => Err(SyphraError::invalid_state(
                     "only queued or running downloads can be paused",
                 )),
             }
@@ -623,7 +300,9 @@ impl JobManager {
                 Ok(true)
             }
             JobStatus::Queued | JobStatus::Running => Ok(false),
-            _ => Err(invalid_state("only paused downloads can be resumed")),
+            _ => Err(SyphraError::invalid_state(
+                "only paused downloads can be resumed",
+            )),
         })
     }
 
@@ -631,7 +310,9 @@ impl JobManager {
     pub fn retry(&self, id: &str) -> Result<(), SyphraError> {
         self.update(id, |state, job| {
             if !job.status.is_finished() {
-                return Err(invalid_state("the download is still in progress"));
+                return Err(SyphraError::invalid_state(
+                    "the download is still in progress",
+                ));
             }
             state.paused_at.remove(id);
             job.status = JobStatus::Queued;
@@ -658,7 +339,9 @@ impl JobManager {
     pub fn move_to_front(&self, id: &str) -> Result<(), SyphraError> {
         self.update(id, |_, job| {
             if job.status != JobStatus::Queued {
-                return Err(invalid_state("only waiting downloads can be moved up"));
+                return Err(SyphraError::invalid_state(
+                    "only waiting downloads can be moved up",
+                ));
             }
             // Under the state lock, so the scheduler can't take the first one meanwhile.
             match self.inner.store.next_queued()? {
@@ -686,11 +369,13 @@ impl JobManager {
                     drop_dir = true;
                     Ok(true)
                 }
-                _ => Err(invalid_state("the download has already finished")),
+                _ => Err(SyphraError::invalid_state(
+                    "the download has already finished",
+                )),
             }
         })?;
         if drop_dir {
-            let _ = fsutil::remove_dir_all_retry(&self.inner.jobs_root.join(id)).await;
+            self.drop_job_dir(id).await;
         }
         Ok(())
     }
@@ -706,7 +391,9 @@ impl JobManager {
                 .iter()
                 .filter(|id| !state.live.contains_key(id.as_str()))
                 .filter_map(|id| match self.inner.store.get_job(id) {
-                    Ok(Some(job)) if job.status.is_finished() || job.status == JobStatus::Paused => {
+                    Ok(Some(job))
+                        if job.status.is_finished() || job.status == JobStatus::Paused =>
+                    {
                         Some(job)
                     }
                     _ => None,
@@ -718,11 +405,11 @@ impl JobManager {
                 state.paused_at.remove(id);
                 state.prefetched.remove(id);
             }
-            state.keep_in_trash(records);
+            state.trash.keep(records);
             removable
         };
         for id in &removable {
-            let _ = fsutil::remove_dir_all_retry(&self.inner.jobs_root.join(id)).await;
+            self.drop_job_dir(id).await;
         }
         if !removable.is_empty() {
             self.emit(JobUpdate::Removed(removable.clone()));
@@ -732,32 +419,28 @@ impl JobManager {
 
     /// Put jobs deleted in the last few minutes back into the history ("Undo").
     /// A paused job's partial files went with it, so it starts over when resumed.
+    /// The jobs did not end again, so the finish sink hears nothing of them.
     /// Returns the ids put back.
     pub fn restore_removed(&self, ids: &[String]) -> Result<Vec<String>, SyphraError> {
         let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let restored = {
             let mut state = self.lock();
-            state.prune_trash();
-            let (back, keep): (Vec<Trashed>, Vec<Trashed>) = std::mem::take(&mut state.trash)
+            let records: Vec<JobRecord> = state
+                .trash
+                .take(&wanted)
                 .into_iter()
-                .partition(|t| wanted.contains(t.job.id.as_str()));
-            state.trash = keep;
-            let records: Vec<JobRecord> = back
-                .into_iter()
-                .map(|t| t.job)
                 .filter(|job| matches!(self.inner.store.get_job(&job.id), Ok(None)))
                 .collect();
             if let Err(e) = self.inner.store.insert_jobs(&records) {
                 // Still undoable after a failed attempt.
-                state.keep_in_trash(records);
+                state.trash.keep(records);
                 return Err(e);
             }
             records
         };
-        for job in &restored {
-            self.upsert(self.view(job.clone(), None));
-        }
-        Ok(restored.into_iter().map(|job| job.id).collect())
+        let ids = restored.iter().map(|job| job.id.clone()).collect();
+        self.announce(restored);
+        Ok(ids)
     }
 
     /// The newest downloads of a link (any of `urls`, e.g. the one entered and the
@@ -769,16 +452,12 @@ impl JobManager {
             .map(|u| u.to_string())
             .collect();
         normalized.dedup();
-        let jobs = self.inner.store.jobs_by_url(&normalized, 5)?;
+        let jobs = self.inner.store.jobs_by_url(&normalized, MAX_PREVIOUS)?;
         let state = self.lock();
         Ok(jobs
             .into_iter()
             .map(|job| {
-                let progress = state
-                    .live
-                    .get(&job.id)
-                    .and_then(|l| l.progress.clone())
-                    .or_else(|| state.paused_at.get(&job.id).cloned());
+                let progress = state.progress_of(&job.id);
                 self.view(job, progress)
             })
             .collect())
@@ -789,11 +468,7 @@ impl JobManager {
         let ids: Vec<String> = self
             .inner
             .store
-            .jobs_with_status(&[
-                JobStatus::Completed,
-                JobStatus::Failed,
-                JobStatus::Cancelled,
-            ])?
+            .jobs_with_status(&JobStatus::FINISHED)?
             .into_iter()
             .map(|j| j.id)
             .collect();
@@ -819,30 +494,18 @@ impl JobManager {
     }
 
     pub fn set_limit(&self, limit: u32) {
-        self.lock().limit = limit.max(1) as usize;
+        self.lock().limit = slots(limit);
         self.inner.wake.notify_one();
     }
 
     pub fn list(&self, query: &JobQuery) -> Result<JobPage, SyphraError> {
-        let limit = match query.limit {
-            0 => MAX_PAGE,
-            n => n.min(MAX_PAGE),
-        } as usize;
-        let mut q = query.clone();
-        q.limit = limit as u32 + 1; // one extra row tells whether there is more
-        let mut jobs = self.inner.store.list_jobs(&q)?;
-        let has_more = jobs.len() > limit;
-        jobs.truncate(limit);
+        let (jobs, has_more) = self.inner.store.list_jobs(query)?;
         let counts = self.inner.store.count_by_status()?;
         let state = self.lock();
         let jobs = jobs
             .into_iter()
             .map(|job| {
-                let progress = state
-                    .live
-                    .get(&job.id)
-                    .and_then(|l| l.progress.clone())
-                    .or_else(|| state.paused_at.get(&job.id).cloned());
+                let progress = state.progress_of(&job.id);
                 self.view(job, progress)
             })
             .collect();
@@ -870,10 +533,66 @@ impl JobManager {
     }
 }
 
+/// The stored form of a new download, queued at `now`, with the probe metadata
+/// for its first run. `offset` is its place in the batch.
+fn new_record(
+    new: NewJob,
+    now: f64,
+    offset: f64,
+) -> Result<(JobRecord, Option<String>), SyphraError> {
+    new.options.validate()?;
+    let url = normalize_url(&new.url)?;
+    let dest_dir = new.dest_dir.trim().to_owned();
+    if !Path::new(&dest_dir).is_absolute() {
+        return Err(SyphraError::new(
+            ErrorCode::FileSystem,
+            "choose a destination folder first",
+        ));
+    }
+    if new.playlist_item == Some(0) {
+        return Err(SyphraError::new(
+            ErrorCode::InvalidOptions,
+            "playlist positions start at 1",
+        ));
+    }
+    let id = job::new_job_id();
+    let title: String = new.title.trim().chars().take(MAX_TITLE_CHARS).collect();
+    let record = JobRecord {
+        title: if title.is_empty() {
+            url.to_string()
+        } else {
+            title
+        },
+        id,
+        url: url.to_string(),
+        playlist_item: new.playlist_item,
+        thumbnail: new
+            .thumbnail
+            .filter(|t| t.starts_with("https://") || t.starts_with("http://")),
+        options: new.options,
+        dest_dir,
+        status: JobStatus::Queued,
+        use_cookies: new.use_cookies,
+        file_path: None,
+        file_size: None,
+        error: None,
+        // A batch (playlist) lists top to bottom in playlist order, newest
+        // batch first, and runs in playlist order.
+        created_at: now - offset,
+        updated_at: now,
+        finished_at: None,
+        queued_at: now + offset,
+    };
+    Ok((record, new.info_json))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::job::CompletedInfo;
+    use crate::{
+        job::{CompletedInfo, JobOutcome},
+        options::DownloadOptions,
+    };
     use std::{
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
@@ -905,10 +624,7 @@ mod tests {
                     "fail" => JobOutcome::Failed(SyphraError::new(ErrorCode::Network, "boom")),
                     _ => {
                         ctx.stop.stopped().await;
-                        match ctx.stop.reason() {
-                            Some(StopReason::Pause) => JobOutcome::Paused,
-                            _ => JobOutcome::Cancelled,
-                        }
+                        ctx.stop.outcome()
                     }
                 };
                 running.fetch_sub(1, Ordering::SeqCst);
@@ -918,14 +634,36 @@ mod tests {
     }
 
     type Updates = Arc<Mutex<Vec<JobUpdate>>>;
+    /// What the finish sink was told: each job's id and status.
+    type Finishes = Arc<Mutex<Vec<(String, JobStatus)>>>;
 
     fn setup(limit: u32) -> (JobManager, Updates, Arc<AtomicUsize>, tempfile::TempDir) {
+        let (manager, updates, _finishes, max_running, tmp) = setup_full(limit);
+        (manager, updates, max_running, tmp)
+    }
+
+    fn setup_full(
+        limit: u32,
+    ) -> (
+        JobManager,
+        Updates,
+        Finishes,
+        Arc<AtomicUsize>,
+        tempfile::TempDir,
+    ) {
         let runner = FakeRunner::default();
         let max_running = runner.max_running.clone();
         let updates: Updates = Arc::new(Mutex::new(Vec::new()));
         let sink: UpdateSink = {
             let updates = updates.clone();
             Arc::new(move |u| updates.lock().unwrap().push(u))
+        };
+        let finishes: Finishes = Arc::new(Mutex::new(Vec::new()));
+        let on_finish: FinishSink = {
+            let finishes = finishes.clone();
+            Arc::new(move |job: &JobRecord| {
+                finishes.lock().unwrap().push((job.id.clone(), job.status));
+            })
         };
         let tmp = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -934,10 +672,11 @@ mod tests {
             tmp.path().to_path_buf(),
             Arc::new(runner),
             sink,
+            on_finish,
             limit,
         );
         tokio::spawn(manager.clone().run_scheduler());
-        (manager, updates, max_running, tmp)
+        (manager, updates, finishes, max_running, tmp)
     }
 
     fn new_job(title: &str) -> NewJob {
@@ -1063,7 +802,12 @@ mod tests {
     async fn move_up_retry_failed_and_undo_removal() {
         let (m, updates, _max_running, _tmp) = setup(1);
         let ids: Vec<String> = m
-            .enqueue(vec![new_job("long"), new_job("w1"), new_job("w2"), new_job("w3")])
+            .enqueue(vec![
+                new_job("long"),
+                new_job("w1"),
+                new_job("w2"),
+                new_job("w3"),
+            ])
             .unwrap()
             .into_iter()
             .map(|j| j.id)
@@ -1131,6 +875,45 @@ mod tests {
             .unwrap();
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|v| v.job.status == JobStatus::Failed));
+    }
+
+    #[tokio::test]
+    async fn only_real_finishes_are_reported() {
+        let (m, updates, finishes, _max_running, _tmp) = setup_full(1);
+        let ids: Vec<String> = m
+            .enqueue(vec![new_job("ok"), new_job("fail"), new_job("long")])
+            .unwrap()
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        wait_for(|| status(&m, &ids[2]) == JobStatus::Running).await;
+        m.cancel(&ids[2]).await.unwrap();
+        wait_for(|| finishes.lock().unwrap().len() == 3).await;
+        let ended = vec![
+            (ids[0].clone(), JobStatus::Completed),
+            (ids[1].clone(), JobStatus::Failed),
+            (ids[2].clone(), JobStatus::Cancelled),
+        ];
+        assert_eq!(*finishes.lock().unwrap(), ended);
+
+        // A pause is not an end.
+        let paused = m.enqueue(vec![new_job("long")]).unwrap()[0].id.clone();
+        wait_for(|| status(&m, &paused) == JobStatus::Running).await;
+        m.pause(&paused).unwrap();
+        wait_for(|| status(&m, &paused) == JobStatus::Paused).await;
+
+        // "Undo" puts finished jobs back: the UI hears of them, but they did not
+        // finish again (this used to repeat the "finished" notification).
+        let done = ids[..2].to_vec();
+        assert_eq!(m.remove(&done).await.unwrap(), done);
+        let seen = updates.lock().unwrap().len();
+        assert_eq!(m.restore_removed(&done).unwrap(), done);
+        let back = updates.lock().unwrap()[seen..]
+            .iter()
+            .filter(|u| matches!(u, JobUpdate::Upsert(v) if v.job.status.is_finished()))
+            .count();
+        assert_eq!(back, 2);
+        assert_eq!(*finishes.lock().unwrap(), ended);
     }
 
     #[tokio::test]

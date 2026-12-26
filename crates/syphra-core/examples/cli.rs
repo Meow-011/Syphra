@@ -214,7 +214,7 @@ async fn install(bin_dir: &Path, tool: Tool, network: &NetworkOptions) -> ExitCo
 }
 
 fn probe_dir(jobs_dir: &Path) -> PathBuf {
-    jobs_dir.join(format!("probe-{}", job::new_job_id()))
+    jobs_dir.join(ytdlp::probe_dir_name())
 }
 
 async fn info(

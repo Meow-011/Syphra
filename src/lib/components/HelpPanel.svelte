@@ -1,21 +1,13 @@
 <script lang="ts">
-  import type { AppInfo } from "../bindings/AppInfo";
+  import { app } from "../app.svelte";
   import { presetOptions } from "../messages";
+  import { modKey } from "../platform";
+  import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
-  import type { SettingsTab } from "./SettingsDialog.svelte";
 
-  let {
-    info,
-    onGo,
-    onOpenLogs,
-  }: {
-    info: AppInfo | null;
-    /** Switch to another settings tab. */
-    onGo: (tab: SettingsTab) => void;
-    onOpenLogs: () => void;
-  } = $props();
+  let { onOpenLogs }: { onOpenLogs: () => void } = $props();
 
-  const mod = $derived(info?.os === "macos" ? "⌘" : "Ctrl");
+  const mod = $derived(modKey());
 </script>
 
 <div class="prose">
@@ -72,7 +64,7 @@
         <strong>The queue:</strong> waiting downloads are listed in the order they start, and
         <Icon name="arrowUp" size={13} /> moves one to the top. Pause, resume, retry or cancel any download, and
         right-click one for everything else you can do with it. Up to three run at the same time, set in
-        <button type="button" class="text-link" onclick={() => onGo("general")}>General</button>, where you can also
+        <button type="button" class="text-link" onclick={() => ui.openSettings("general")}>General</button>, where you can also
         limit their speed and choose how files are named.
       </li>
       <li>
@@ -172,12 +164,12 @@
     <ul>
       <li>
         <strong>Bot checks, age-restricted or members-only videos:</strong> turn on browser cookies in
-        <button type="button" class="text-link" onclick={() => onGo("network")}>Network &amp; cookies</button>. On Windows,
+        <button type="button" class="text-link" onclick={() => ui.openSettings("network")}>Network &amp; cookies</button>. On Windows,
         Firefox or a cookies.txt file works best.
       </li>
       <li>
         <strong>Downloads that used to work now fail:</strong> sites change often. Update yt-dlp in
-        <button type="button" class="text-link" onclick={() => onGo("tools")}>Tools</button>.
+        <button type="button" class="text-link" onclick={() => ui.openSettings("tools")}>Tools</button>.
       </li>
       <li>
         <strong>Video and audio aren't merged, or audio won't convert:</strong> check that FFmpeg is installed in Tools.
@@ -193,7 +185,7 @@
       </li>
     </ul>
     <div class="actions">
-      <button type="button" class="btn btn-xs" onclick={onOpenLogs} disabled={!info}>
+      <button type="button" class="btn btn-xs" onclick={onOpenLogs} disabled={!app.info}>
         <Icon name="folderOpen" size={14} /> Open logs folder
       </button>
     </div>

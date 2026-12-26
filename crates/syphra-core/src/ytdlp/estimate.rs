@@ -10,9 +10,11 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::preset::{COMPATIBLE_MAX_HEIGHT, Preset};
+use super::json::{num, string};
+use crate::preset::{Preset, compatible_height};
 
-/// Height caps the UI offers when a video lists none of its own.
+/// Height caps the UI offers when a video lists none of its own. The UI's copy:
+/// `HEIGHT_CHOICES` in `messages.ts`.
 pub const STANDARD_HEIGHTS: [u32; 7] = [4320, 2160, 1440, 1080, 720, 480, 360];
 
 /// Typical average bitrate of LAME's best VBR setting (`--audio-quality 0`), bits/s.
@@ -113,7 +115,7 @@ pub struct AudioOffer {
 /// What format selection needs to know about one entry of `formats`, plus what
 /// describes its streams.
 #[derive(Debug, Clone, Default)]
-struct Format {
+pub(super) struct Format {
     /// Shorter side in pixels, like yt-dlp's `res` (0 when unknown).
     res: u32,
     has_video: bool,
@@ -190,6 +192,17 @@ impl Format {
     }
 }
 
+// Codec names as sites write them (prefixes), where the ranks and the families
+// below group them alike.
+const AV1_NAMES: &[&str] = &["av01", "av1"];
+const VP9_NAMES: &[&str] = &["vp09", "vp9"];
+const H265_NAMES: &[&str] = &["hev", "hvc", "h265", "x265"];
+const H264_NAMES: &[&str] = &["avc", "h264", "x264"];
+const VP8_NAMES: &[&str] = &["vp08", "vp8"];
+const AC4_NAMES: &[&str] = &["ac-4", "ac4"];
+const EAC3_NAMES: &[&str] = &["ec-3", "eac3", "e-ac-3", "eac-3", "ec3"];
+const AC3_NAMES: &[&str] = &["ac-3", "ac3"];
+
 fn starts_with_any(s: &str, prefixes: &[&str]) -> bool {
     prefixes.iter().any(|p| s.starts_with(p))
 }
@@ -197,17 +210,17 @@ fn starts_with_any(s: &str, prefixes: &[&str]) -> bool {
 /// yt-dlp's `vcodec` order: av01 > vp9.2 > vp9 > h265 > h264 > vp8 > h263 > theora > other.
 fn vcodec_rank(codec: &str) -> f64 {
     let c = codec.to_ascii_lowercase();
-    if starts_with_any(&c, &["av01", "av1"]) {
+    if starts_with_any(&c, AV1_NAMES) {
         9.0
     } else if starts_with_any(&c, &["vp09.02", "vp9.2", "vp9.02", "vp09.2"]) {
         8.0
-    } else if starts_with_any(&c, &["vp09", "vp9"]) {
+    } else if starts_with_any(&c, VP9_NAMES) {
         7.0
-    } else if starts_with_any(&c, &["hev", "hvc", "h265", "x265"]) {
+    } else if starts_with_any(&c, H265_NAMES) {
         6.0
-    } else if starts_with_any(&c, &["avc", "h264", "x264"]) {
+    } else if starts_with_any(&c, H264_NAMES) {
         H264
-    } else if starts_with_any(&c, &["vp08", "vp8"]) {
+    } else if starts_with_any(&c, VP8_NAMES) {
         4.0
     } else if starts_with_any(&c, &["mp4v", "h263"]) {
         3.0
@@ -235,11 +248,11 @@ fn acodec_rank(codec: &str) -> f64 {
         7.0
     } else if c.starts_with("mp3") {
         6.0
-    } else if starts_with_any(&c, &["ac-4", "ac4"]) {
+    } else if starts_with_any(&c, AC4_NAMES) {
         5.0
-    } else if starts_with_any(&c, &["ec-3", "eac3", "e-ac-3", "eac-3", "ec3"]) {
+    } else if starts_with_any(&c, EAC3_NAMES) {
         4.0
-    } else if starts_with_any(&c, &["ac-3", "ac3"]) {
+    } else if starts_with_any(&c, AC3_NAMES) {
         3.0
     } else if c.starts_with("dts") {
         2.0
@@ -255,15 +268,15 @@ fn codec_family(raw: &str) -> Option<String> {
     if c.is_empty() || c == "none" {
         return None;
     }
-    let family = if starts_with_any(&c, &["av01", "av1"]) {
+    let family = if starts_with_any(&c, AV1_NAMES) {
         "av1"
-    } else if starts_with_any(&c, &["vp09", "vp9"]) {
+    } else if starts_with_any(&c, VP9_NAMES) {
         "vp9"
-    } else if starts_with_any(&c, &["hev", "hvc", "h265", "x265"]) {
+    } else if starts_with_any(&c, H265_NAMES) {
         "h265"
-    } else if starts_with_any(&c, &["avc", "h264", "x264"]) {
+    } else if starts_with_any(&c, H264_NAMES) {
         "h264"
-    } else if starts_with_any(&c, &["vp08", "vp8"]) {
+    } else if starts_with_any(&c, VP8_NAMES) {
         "vp8"
     } else if c.starts_with("mp4v") {
         "mpeg4"
@@ -281,11 +294,11 @@ fn codec_family(raw: &str) -> Option<String> {
         "flac"
     } else if c.starts_with("alac") {
         "alac"
-    } else if starts_with_any(&c, &["ec-3", "eac3", "e-ac-3", "eac-3", "ec3"]) {
+    } else if starts_with_any(&c, EAC3_NAMES) {
         "eac3"
-    } else if starts_with_any(&c, &["ac-4", "ac4"]) {
+    } else if starts_with_any(&c, AC4_NAMES) {
         "ac4"
-    } else if starts_with_any(&c, &["ac-3", "ac3"]) {
+    } else if starts_with_any(&c, AC3_NAMES) {
         "ac3"
     } else if c.starts_with("dts") {
         "dts"
@@ -364,14 +377,6 @@ fn proto_rank(proto: &str) -> f64 {
     }
 }
 
-fn num(f: &Value, key: &str) -> Option<f64> {
-    f.get(key).and_then(Value::as_f64).filter(|n| n.is_finite())
-}
-
-fn string<'a>(f: &'a Value, key: &str) -> Option<&'a str> {
-    f.get(key).and_then(Value::as_str)
-}
-
 fn pixels(f: &Value, key: &str) -> Option<u32> {
     num(f, key)
         .filter(|n| *n > 0.0 && *n < 100_000.0)
@@ -445,7 +450,8 @@ fn parse_format(f: &Value) -> Option<Format> {
     })
 }
 
-fn parse_formats(formats: Option<&Value>) -> Vec<Format> {
+/// The usable formats of `yt-dlp -J`'s `formats` array.
+pub(super) fn parse_formats(formats: Option<&Value>) -> Vec<Format> {
     formats
         .and_then(Value::as_array)
         .into_iter()
@@ -635,13 +641,12 @@ fn audio_pick(
 }
 
 /// What every preset would download, for no cap and for each of `heights` and the
-/// standard caps. `formats` is the `formats` array of `yt-dlp -J`.
-pub fn format_picks(
-    formats: Option<&Value>,
+/// standard caps. `formats` comes from [`parse_formats`].
+pub(super) fn format_picks(
+    formats: &[Format],
     duration: Option<f64>,
     heights: &[u32],
 ) -> Vec<FormatPick> {
-    let formats = parse_formats(formats);
     if formats.is_empty() {
         return Vec::new();
     }
@@ -660,16 +665,14 @@ pub fn format_picks(
             let sort = match preset {
                 Preset::Compatible => Sort {
                     compatible: true,
-                    max_res: Some(
-                        cap.map_or(COMPATIBLE_MAX_HEIGHT, |h| h.min(COMPATIBLE_MAX_HEIGHT)),
-                    ),
+                    max_res: Some(compatible_height(cap)),
                 },
                 _ => Sort {
                     compatible: false,
                     max_res: cap,
                 },
             };
-            if let Some(chosen) = video_and_audio(&formats, sort) {
+            if let Some(chosen) = video_and_audio(formats, sort) {
                 out.push(video_pick(preset, cap, &chosen, duration));
             }
         }
@@ -679,7 +682,7 @@ pub fn format_picks(
         max_res: None,
     };
     for preset in [Preset::AudioOriginal, Preset::Mp3] {
-        out.extend(audio_pick(preset, &formats, plain, duration));
+        out.extend(audio_pick(preset, formats, plain, duration));
     }
     out
 }
@@ -703,9 +706,7 @@ struct Track {
 }
 
 /// The resolutions (highest first) and audio codecs (best first) on offer.
-pub fn offers(formats: Option<&Value>) -> (Vec<VideoOffer>, Vec<AudioOffer>) {
-    let formats = parse_formats(formats);
-
+pub(super) fn offers(formats: &[Format]) -> (Vec<VideoOffer>, Vec<AudioOffer>) {
     let mut by_res: BTreeMap<u32, Rendition> = BTreeMap::new();
     for f in formats.iter().filter(|f| f.has_video && f.res > 0) {
         let seen = by_res.entry(f.res).or_default();
@@ -817,7 +818,11 @@ mod tests {
 
     #[test]
     fn mirrors_the_presets_format_choice() {
-        let list = format_picks(Some(&youtube()), Some(600.0), &[2160, 1080, 720, 360]);
+        let list = format_picks(
+            &parse_formats(Some(&youtube())),
+            Some(600.0),
+            &[2160, 1080, 720, 360],
+        );
 
         // Compatible: H.264 + AAC, never above 1080p.
         let e = find(&list, Preset::Compatible, None);
@@ -859,7 +864,11 @@ mod tests {
 
     #[test]
     fn describes_the_streams_and_the_file() {
-        let list = format_picks(Some(&youtube()), Some(600.0), &[2160, 1080, 720, 360]);
+        let list = format_picks(
+            &parse_formats(Some(&youtube())),
+            Some(600.0),
+            &[2160, 1080, 720, 360],
+        );
 
         // Compatible at 1080p: H.264 video merged with AAC into MP4.
         let e = find(&list, Preset::Compatible, None);
@@ -904,7 +913,7 @@ mod tests {
         let formats = serde_json::json!([
             {"format_id":"hd","ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":1280,"height":720,"tbr":2000.0,"abr":128.0}
         ]);
-        let list = format_picks(Some(&formats), Some(100.0), &[720]);
+        let list = format_picks(&parse_formats(Some(&formats)), Some(100.0), &[720]);
         let e = find(&list, Preset::Compatible, None);
         assert_eq!((e.bytes, e.height), (Some(25_000_000.0), Some(720)));
         assert_eq!(
@@ -923,10 +932,10 @@ mod tests {
             {"format_id":"0","ext":"mp4","vcodec":"avc1","acodec":"none","height":720},
             {"format_id":"1","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2"}
         ]);
-        let list = format_picks(Some(&formats), None, &[720]);
+        let list = format_picks(&parse_formats(Some(&formats)), None, &[720]);
         assert!(!list.is_empty(), "the formats are still described");
         assert!(list.iter().all(|e| e.bytes.is_none()), "{list:?}");
-        assert!(format_picks(None, Some(10.0), &[]).is_empty());
+        assert!(format_picks(&parse_formats(None), Some(10.0), &[]).is_empty());
     }
 
     #[test]
@@ -936,7 +945,7 @@ mod tests {
             {"format_id":"mp3","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128.0,"filesize":4_000_000},
             {"format_id":"opus","ext":"opus","vcodec":"none","acodec":"opus","abr":64.0,"filesize":2_000_000}
         ]);
-        let list = format_picks(Some(&formats), Some(250.0), &[]);
+        let list = format_picks(&parse_formats(Some(&formats)), Some(250.0), &[]);
         let e = find(&list, Preset::Best, None);
         assert_eq!((e.height, e.video.as_ref()), (None, None));
         assert_eq!(e.audio.as_ref().unwrap().codec.as_deref(), Some("opus"));
@@ -951,7 +960,7 @@ mod tests {
         let mp3 = serde_json::json!([
             {"format_id":"mp3","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128.0,"filesize":4_000_000}
         ]);
-        let list = format_picks(Some(&mp3), Some(250.0), &[]);
+        let list = format_picks(&parse_formats(Some(&mp3)), Some(250.0), &[]);
         assert_eq!(find(&list, Preset::Mp3, None).bytes, Some(4_000_000.0));
         assert_eq!(
             find(&list, Preset::AudioOriginal, None).ext.as_deref(),
@@ -966,7 +975,7 @@ mod tests {
             serde_json::json!({"format_id":"337","ext":"webm","vcodec":"vp09.02.51.10","acodec":"none","width":3840,"height":2160,"fps":60,"dynamic_range":"HDR10"}),
             serde_json::json!({"format_id":"251-1","ext":"webm","vcodec":"none","acodec":"opus","abr":120.0,"language":"ja"}),
         ]);
-        let (video, audio) = offers(Some(&formats));
+        let (video, audio) = offers(&parse_formats(Some(&formats)));
         let heights: Vec<u32> = video.iter().map(|v| v.height).collect();
         assert_eq!(heights, [2160, 1080, 720, 360]);
         let top = &video[0];

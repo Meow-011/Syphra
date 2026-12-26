@@ -1,0 +1,131 @@
+<script lang="ts">
+  // Settings › About: the version, where the name comes from, who made it, and
+  // where Syphra keeps its files.
+  import appLogo from "../../assets/brand/Syphra-logo.svg";
+  import { api } from "../api";
+  import { app } from "../app.svelte";
+  import { ui } from "../ui.svelte";
+  import Icon from "./Icon.svelte";
+
+  let {
+    attempt,
+  }: {
+    /** Runs an action; its error shows at the top of Settings. */
+    attempt: (action: () => Promise<unknown>) => Promise<void>;
+  } = $props();
+
+  const info = $derived(app.info);
+</script>
+
+<div class="settings-pane">
+  <section>
+    <div class="about-head">
+      <img class="about-logo" src={appLogo} alt="" width="88" height="88" />
+      <div>
+        <h3>Syphra {info?.version ?? ""}</h3>
+        <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
+      </div>
+    </div>
+    <p class="text-2">
+      A desktop app for saving videos and audio you have the right to download, built on yt-dlp and FFmpeg. Terms of
+      use, privacy and licenses are in
+      <button type="button" class="text-link" onclick={() => ui.openSettings("legal")}>Legal &amp; privacy</button>.
+    </p>
+  </section>
+  <section>
+    <h3>The name</h3>
+    <dl class="names">
+      <div>
+        <dt>Siphon <span class="say">say SY-fon</span></dt>
+        <dd class="text-2">
+          A tube that draws liquid from one place to another, which is just what Syphra does with clips. The word has a
+          technical ring to it, too.
+        </dd>
+      </div>
+      <div>
+        <dt>Syphra <span class="say">say SIF-rah</span></dt>
+        <dd class="text-2">
+          Siphon blended with a hint of Cipher, as in decoding. It stands for working out how a stream is put together,
+          then cleverly drawing it down for you to keep.
+        </dd>
+      </div>
+    </dl>
+  </section>
+  <section>
+    <h3>Made by</h3>
+    <div class="path-row">
+      <span class="label-col">GitHub</span>
+      <span class="path selectable"><span dir="ltr">github.com/Meow-011</span></span>
+      <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openGithub())} title="Opens in your browser">
+        <Icon name="external" size={14} /> Open
+      </button>
+    </div>
+  </section>
+  {#if info}
+    <section>
+      <h3>App files</h3>
+      <div class="path-row">
+        <span class="label-col">App data and tools</span>
+        <span class="path selectable" title={info.dataDir}><span dir="ltr">{info.dataDir}</span></span>
+        <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openFolder(info.dataDir))}>
+          <Icon name="folderOpen" size={14} /> Open
+        </button>
+      </div>
+      <div class="path-row">
+        <span class="label-col">Logs</span>
+        <span class="path selectable" title={info.logDir}><span dir="ltr">{info.logDir}</span></span>
+        <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openFolder(info.logDir))}>
+          <Icon name="folderOpen" size={14} /> Open
+        </button>
+      </div>
+      <p class="hint">
+        Logs never contain cookies, passwords or proxy credentials, but they do show file names and folders. Look them
+        over before you share them.
+      </p>
+    </section>
+  {/if}
+</div>
+
+<style>
+  .about-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 4px;
+  }
+
+  .about-logo {
+    flex: none;
+    width: 88px;
+    height: 88px;
+  }
+
+  .about-head h3 {
+    font-size: 16px;
+  }
+
+  /* Where the name comes from: each word, how to say it, what it means. */
+  .names {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+  }
+
+  .names dt {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  .say {
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 400;
+  }
+
+  .names dd {
+    margin: 2px 0 0;
+  }
+</style>

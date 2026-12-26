@@ -21,10 +21,12 @@ use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
 use crate::{
-    deps::{DependencyReport, ffmpeg_build_date, parse_semver, parse_ytdlp_version},
+    PROGRESS_INTERVAL,
+    deps::{DependencyReport, exe, ffmpeg_build_date, parse_semver, parse_ytdlp_version},
     error::{ErrorCode, SyphraError},
-    fsutil, process,
-    store::now_ms,
+    fsutil::{self, random_id, rename_retry},
+    process,
+    time::{days_from_yyyymmdd, now_ms},
 };
 
 /// Largest download accepted (FFmpeg builds are ~100–200 MB).
@@ -43,8 +45,6 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::YtDlp, Tool::Ffmpeg, Tool::Deno];
-
     fn key(self) -> &'static str {
         match self {
             Self::YtDlp => "yt-dlp",
@@ -150,8 +150,11 @@ struct Asset {
     updated_at: Option<String>,
 }
 
+/// The client [`http_client`] makes, named for callers without a reqwest dependency.
+pub type HttpClient = reqwest::Client;
+
 /// HTTPS client for GitHub, through the user's proxy if one is set.
-pub fn http_client(proxy: Option<&str>) -> Result<reqwest::Client, SyphraError> {
+pub fn http_client(proxy: Option<&str>) -> Result<HttpClient, SyphraError> {
     static PROVIDER: Once = Once::new();
     // ring rather than aws-lc-rs: no C/NASM toolchain needed on any OS. Its missing
     // post-quantum key exchange matters little here: only public release files
@@ -324,24 +327,6 @@ fn is_newer(tool: Tool, installed: &str, release: &Release, asset: Option<&Asset
     }
 }
 
-/// Days since 1970-01-01 for a `YYYYMMDD` date (proleptic Gregorian calendar).
-fn days_from_yyyymmdd(date: u32) -> Option<i64> {
-    let (y, m, d) = (
-        (date / 10_000) as i64,
-        ((date / 100) % 100) as i64,
-        (date % 100) as i64,
-    );
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
-    }
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
-}
-
 /// Download, verify and install the latest release of `tool` into `bin_dir`.
 /// The caller must hold exclusive use of the tools (see `ToolBox::try_exclusive`).
 pub async fn install(
@@ -378,9 +363,7 @@ pub async fn install(
     tokio::fs::create_dir_all(bin_dir)
         .await
         .map_err(|e| SyphraError::io("cannot create the tools folder", e))?;
-    let mut short = uuid::Uuid::new_v4().simple().to_string();
-    short.truncate(8);
-    let staging = bin_dir.join(format!(".staging-{short}"));
+    let staging = bin_dir.join(format!(".staging-{}", random_id(8)));
     let result: Result<InstalledTool, SyphraError> = async {
         tokio::fs::create_dir_all(&staging)
             .await
@@ -474,7 +457,7 @@ async fn download_verified(
         file.write_all(&chunk)
             .await
             .map_err(|e| SyphraError::io("cannot write the download", e))?;
-        if last.elapsed() >= Duration::from_millis(150) {
+        if last.elapsed() >= PROGRESS_INTERVAL {
             last = Instant::now();
             on_progress(InstallProgress::Downloading { received, total });
         }
@@ -573,10 +556,6 @@ async fn unpack(archive: &Path, dest: &Path) -> Result<(), SyphraError> {
     }
 }
 
-fn exe(name: &str) -> String {
-    format!("{name}{}", std::env::consts::EXE_SUFFIX)
-}
-
 /// First file under `dir` (breadth-first) whose name satisfies `matches`.
 fn find_file(dir: &Path, matches: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
     let mut queue = vec![dir.to_path_buf()];
@@ -668,13 +647,11 @@ async fn place(tool: Tool, unpacked: &Path, bin_dir: &Path) -> io::Result<()> {
 /// Replace `target` (file or folder) with `new` using renames; the old copy is
 /// restored if the swap fails.
 async fn swap_into(new: &Path, target: &Path) -> io::Result<()> {
-    let mut short = uuid::Uuid::new_v4().simple().to_string();
-    short.truncate(8);
     let name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let backup = target.with_file_name(format!(".old-{name}-{short}"));
+    let backup = target.with_file_name(format!(".old-{name}-{}", random_id(8)));
     let had_old = tokio::fs::symlink_metadata(target).await.is_ok();
     if had_old {
         rename_retry(target, &backup).await?;
@@ -698,22 +675,6 @@ async fn swap_into(new: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Antivirus scanners briefly lock freshly unpacked files on Windows.
-async fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
-    let mut delay = 100;
-    for attempt in 1..=6 {
-        match tokio::fs::rename(from, to).await {
-            Ok(()) => return Ok(()),
-            Err(e) if attempt == 6 => return Err(e),
-            Err(_) => {
-                tokio::time::sleep(Duration::from_millis(delay)).await;
-                delay *= 2;
-            }
-        }
-    }
-    unreachable!()
-}
-
 /// Keep a record of what was installed and its checksum (`bin/syphra-tools.json`).
 async fn record(bin_dir: &Path, installed: &InstalledTool) -> io::Result<()> {
     let path = bin_dir.join(MANIFEST);
@@ -726,16 +687,6 @@ async fn record(bin_dir: &Path, installed: &InstalledTool) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     tokio::fs::write(&tmp, json).await?;
     tokio::fs::rename(&tmp, &path).await
-}
-
-/// What the manifest says is installed.
-pub async fn installed_tools(bin_dir: &Path) -> Vec<InstalledTool> {
-    match tokio::fs::read(bin_dir.join(MANIFEST)).await {
-        Ok(bytes) => serde_json::from_slice::<BTreeMap<String, InstalledTool>>(&bytes)
-            .map(|m| m.into_values().collect())
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
 }
 
 #[cfg(test)]
@@ -819,10 +770,6 @@ mod tests {
         assert!(!is_newer(Tool::Ffmpeg, "N-1-gabc-20270201", &r, asset));
         assert!(!is_newer(Tool::Ffmpeg, "7.1.1", &r, asset));
         assert_eq!(latest_label(Tool::Ffmpeg, &r, asset), "2027-03-01");
-
-        assert_eq!(days_from_yyyymmdd(19_700_101), Some(0));
-        assert_eq!(days_from_yyyymmdd(20_000_301), Some(11_017));
-        assert_eq!(days_from_yyyymmdd(20_261_399), None);
     }
 
     #[tokio::test]

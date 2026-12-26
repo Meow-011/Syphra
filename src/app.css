@@ -42,22 +42,25 @@
   --accent-soft: #331619;
   --on-accent: #ffffff;
   /* Blood red, darker than the accent, for quiet controls: the scrollbars, the
-     settings button and the footer links. Brighter when touched. Too dim for
-     reading text (about 2:1 at rest), so never use it for body copy. */
+     settings button, the footer links, and the small links beside a message
+     (an error's fix, "Show" for a link already downloaded). Brighter when
+     touched. Too dim for reading text (about 2:1 at rest), so never use it for
+     body copy. */
   --blood: #8b1a1a;
   --blood-hover: #a52222;
   --blood-active: #c02828;
 
   --warn: #f5a524;
   --warn-soft: #2e2418;
+  --warn-border: #3d3020;
   --ok: #3dd68c;
   --ok-soft: #182a24;
   --danger: #e55c5c;
   --danger-soft: #2b1518;
+  --danger-border: #3a1d21;
   --failed-tint: #160f11;
 
   --bar-track: #222227;
-  --bar-paused: #5c5c66;
   --disabled-bg: #2a2a30;
   --disabled-text: #6e6e78;
 
@@ -164,12 +167,6 @@ textarea {
 input[type="checkbox"],
 input[type="radio"] {
   accent-color: var(--accent);
-}
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
 }
 
 /* ---- buttons ---- */
@@ -323,12 +320,6 @@ select.input {
   white-space: nowrap;
 }
 
-.chip-accent {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
 .chip-ok {
   border-color: transparent;
   background: var(--ok-soft);
@@ -452,8 +443,147 @@ kbd {
   margin: 0;
 }
 
+/* ---- forms in Settings: General, Network & cookies, About ---- */
+
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-pane section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-pane h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-pane h3 label {
+  cursor: default;
+}
+
+.settings-pane .hint {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* Explanations are justified; titles, buttons and paths stay left-aligned. */
+.settings-pane .hint,
+.settings-pane .text-2 {
+  text-align: justify;
+  hyphens: auto;
+}
+
+.settings-pane .text-2 {
+  color: var(--text-2);
+}
+
+.settings-pane .block {
+  display: block;
+}
+
+.settings-pane .warn-text {
+  color: var(--warn);
+}
+
+/* A folder, file or link in a recessed row, with its button on the right. */
+.settings-pane .path-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--well);
+}
+
+.settings-pane .row-icon {
+  flex: none;
+  color: var(--subtle);
+}
+
+.settings-pane .label-col {
+  flex: none;
+  width: 140px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+/* RTL box + LTR text inside: a long path loses its start, not the file name. */
+.settings-pane .path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.settings-pane .segments {
+  display: inline-flex;
+  width: fit-content;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--well);
+}
+
+.settings-pane .segment {
+  min-width: 44px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.settings-pane .segment:hover {
+  color: var(--text);
+}
+
+.settings-pane .segment.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-pane .check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.settings-pane .check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+}
+
 .num {
   font-variant-numeric: tabular-nums;
+}
+
+/* Takes the free room in a row, pushing what follows to the end. */
+.spacer {
+  flex: 1;
 }
 
 .sr-only {

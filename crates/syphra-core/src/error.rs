@@ -65,7 +65,8 @@ impl ErrorCode {
         )
     }
 
-    /// Errors that a signed-in session (browser cookies) can get past.
+    /// Errors that a signed-in session (browser cookies) can get past. The UI's
+    /// copy: `COOKIE_ERRORS` in `messages.ts`.
     pub fn needs_login(self) -> bool {
         matches!(
             self,
@@ -115,6 +116,10 @@ impl SyphraError {
 
     pub fn invalid_options(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::InvalidOptions, message)
+    }
+
+    pub fn invalid_state(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidState, message)
     }
 }
 

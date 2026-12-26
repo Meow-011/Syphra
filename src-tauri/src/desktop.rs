@@ -5,7 +5,6 @@
 //! All of it is driven from Rust, so the webview needs no extra permissions.
 
 use std::{
-    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -22,6 +21,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::state::{AppState, Finished};
 
+/// The main window's label, as in `tauri.conf.json`.
+const MAIN_WINDOW: &str = "main";
 /// How often the taskbar progress is brought up to date.
 const TASKBAR_TICK: Duration = Duration::from_secs(1);
 /// While finished downloads wait to be announced, how often to look whether the
@@ -44,7 +45,7 @@ pub fn start(app: &AppHandle, finished: UnboundedReceiver<Finished>) {
 }
 
 pub fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -75,14 +76,10 @@ pub fn window_state_plugin<R: Runtime>() -> TauriPlugin<R> {
 /// `SYPHRA_DATA_DIR` keeps it in that folder instead (an absolute path replaces the
 /// config folder), so trying things out doesn't move the real window.
 fn window_state_file() -> String {
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("SYPHRA_DATA_DIR").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir)
-            .join(WINDOW_STATE_FILE)
-            .display()
-            .to_string();
+    match crate::dev_data_dir() {
+        Some(dir) => dir.join(WINDOW_STATE_FILE).display().to_string(),
+        None => WINDOW_STATE_FILE.to_owned(),
     }
-    WINDOW_STATE_FILE.to_owned()
 }
 
 fn has_saved_window(app: &AppHandle) -> bool {
@@ -92,14 +89,14 @@ fn has_saved_window(app: &AppHandle) -> bool {
     std::fs::read(dir.join(window_state_file()))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|states| states.get("main").is_some())
+        .is_some_and(|states| states.get(MAIN_WINDOW).is_some())
 }
 
 /// Size, zoom and show the main window, which starts hidden so none of this is
 /// seen. The first time it gets a size for the two-column layout, kept within
 /// the screen; later it opens as it was left, shrunk if the screen got smaller.
 pub fn open_main_window(app: &AppHandle, zoom: f64) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
         return;
     };
     if let Err(e) = place_main_window(app, &window) {
@@ -127,7 +124,8 @@ fn place_main_window(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<(
     let inner = window.inner_size()?.to_logical::<f64>(scale);
     // The title bar and borders around the page.
     let frame = (outer.width - inner.width, outer.height - inner.height);
-    let fit = |want: f64, room: f64, frame: f64, min: f64| want.min(room * SCREEN_SHARE - frame).max(min);
+    let fit =
+        |want: f64, room: f64, frame: f64, min: f64| want.min(room * SCREEN_SHARE - frame).max(min);
     let wanted = if !has_saved_window(app) {
         FIRST_SIZE
     } else if outer.width > area.width || outer.height > area.height {
@@ -166,7 +164,7 @@ async fn taskbar_progress(app: AppHandle) {
         if next == shown {
             continue;
         }
-        let Some(window) = app.get_webview_window("main") else {
+        let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
             continue;
         };
         let (status, progress) = match next {
@@ -210,7 +208,7 @@ async fn finish_notifications(app: AppHandle, mut finished: UnboundedReceiver<Fi
 }
 
 fn window_active(app: &AppHandle) -> bool {
-    app.get_webview_window("main")
+    app.get_webview_window(MAIN_WINDOW)
         .is_some_and(|w| w.is_focused().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 

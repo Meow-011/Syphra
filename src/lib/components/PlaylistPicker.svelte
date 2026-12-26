@@ -1,8 +1,9 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import type { PlaylistSummary } from "../bindings/PlaylistSummary";
-  import { formatClock } from "../format";
+  import { formatClock, formatCount } from "../format";
   import { plural } from "../messages";
+  import { fileNumberWidth } from "../options";
   import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
 
@@ -29,8 +30,8 @@
   const meta = $derived(
     [
       playlist.channel,
-      `${total.toLocaleString("en")} ${plural(total, "video")}`,
-      unavailableCount ? `${unavailableCount.toLocaleString("en")} unavailable` : null,
+      `${formatCount(total)} ${plural(total, "video")}`,
+      unavailableCount ? `${formatCount(unavailableCount)} unavailable` : null,
     ]
       .filter(Boolean)
       .join(" · "),
@@ -68,9 +69,9 @@
   );
 
   const inFolder = $derived(settings.value?.playlistFolder ?? true);
-  /** "01", "001"...: as many digits as the playlist's last number needs, at least two. */
+  /** "01", "001"...: as many digits as the playlist's last number needs (options.ts). */
   const firstNumber = $derived(
-    "1".padStart(Math.max(2, String(Math.max(total, ...playlist.entries.map((e) => e.index))).length), "0"),
+    "1".padStart(fileNumberWidth(Math.max(total, ...playlist.entries.map((e) => e.index))), "0"),
   );
 </script>
 
@@ -91,7 +92,7 @@
   {#if playlist.truncated}
     <p class="note">
       <Icon name="info" size={14} />
-      This playlist is very long. Only the first {playlist.entries.length.toLocaleString("en")} videos are shown.
+      This playlist is very long. Only the first {formatCount(playlist.entries.length)} videos are shown.
     </p>
   {/if}
 
@@ -222,10 +223,6 @@
     align-items: center;
     gap: 6px;
     font-size: 13px;
-  }
-
-  .spacer {
-    flex: 1;
   }
 
   .entries {

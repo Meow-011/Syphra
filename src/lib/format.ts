@@ -59,6 +59,13 @@ export function formatCount(count: number): string {
   return whole.format(count);
 }
 
+/** 2 → "2nd", 11 → "11th", 21 → "21st". */
+export function formatOrdinal(n: number): string {
+  const tens = n % 100;
+  const suffix = tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
+  return `${n}${suffix}`;
+}
+
 // A calendar day, the same everywhere: "12 Mar 2013".
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 

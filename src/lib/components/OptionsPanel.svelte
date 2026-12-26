@@ -1,37 +1,8 @@
-<script lang="ts" module>
-  import type { DownloadOptions as Options } from "../bindings/DownloadOptions";
-  import type { VideoInfo as Video } from "../bindings/VideoInfo";
-  import { formatBytes as bytes, formatClockPrecise as clock } from "../format";
-  import { heightShort as short, isAudioPreset as isAudio, presetTag } from "../messages";
-
-  /** What will be downloaded, in a few words: "MP4 · 1080p · ~245 MB". */
-  export function formatSummary(options: Options, video: Video | null): string {
-    const audio = isAudio(options.preset);
-    const cap = audio ? null : options.maxHeight;
-    const pick = video?.picks.find((e) => e.preset === options.preset && e.maxHeight === cap) ?? null;
-    const parts = [presetTag[options.preset]];
-    if (!audio) {
-      const height = pick?.height ?? options.maxHeight;
-      parts.push(height ? short(height) : "Highest");
-    }
-    const trim = options.trim;
-    if (trim) parts.push(`${clock(trim.start)}–${clock(trim.end)}`);
-    if (pick?.bytes != null) {
-      const share = trim && video?.duration ? Math.min(1, Math.max(0, (trim.end - trim.start) / video.duration)) : 1;
-      parts.push(`~${bytes(pick.bytes * share)}`);
-    }
-    return parts.join(" · ");
-  }
-</script>
-
 <script lang="ts">
   import type { DownloadOptions } from "../bindings/DownloadOptions";
-  import type { FormatPick } from "../bindings/FormatPick";
-  import type { Preset } from "../bindings/Preset";
   import type { VideoInfo } from "../bindings/VideoInfo";
   import {
     formatBitrate,
-    formatBytes,
     formatClock,
     formatClockPrecise,
     formatFps,
@@ -49,6 +20,7 @@
     languageName,
     presetOptions,
   } from "../messages";
+  import { pickFor, sizeText, trimShare, trimText } from "../options";
   import Icon from "./Icon.svelte";
   import PresetPicker from "./PresetPicker.svelte";
   import ResolutionSelect, { type Choice } from "./ResolutionSelect.svelte";
@@ -91,43 +63,31 @@
 
   // ---- size estimates (computed in Rust from the formats on offer) ----
   /** A time range keeps roughly that share of the file. */
-  const share = $derived.by(() => {
-    const t = options.trim;
-    if (!t || !video?.duration) return 1;
-    return Math.min(1, Math.max(0, (t.end - t.start) / video.duration));
-  });
-
-  function estimate(preset: Preset, cap: number | null): FormatPick | null {
-    return video?.picks.find((e) => e.preset === preset && e.maxHeight === cap) ?? null;
-  }
-
-  function sizeText(e: FormatPick | null): string | null {
-    return e?.bytes != null ? `~${formatBytes(e.bytes * share)}` : null;
-  }
+  const share = $derived(trimShare(options.trim, video?.duration));
 
   const choices = $derived.by((): Choice[] => {
     const preset = options.preset;
-    const top = estimate(preset, null);
+    const top = pickFor(video, preset, null);
     const topLabel = top?.height
       ? `Highest · ${heightShort(top.height)}`
       : preset === "compatible"
         ? `Highest (up to ${COMPATIBLE_MAX_HEIGHT}p)`
         : "Highest available";
-    const out: Choice[] = [{ value: null, label: topLabel, hint: sizeText(top) }];
+    const out: Choice[] = [{ value: null, label: topLabel, hint: sizeText(top, share) }];
     for (const h of heights) {
-      const e = estimate(preset, h);
+      const e = pickFor(video, preset, h);
       // The format chosen can be smaller than the cap (no H.264 at that size, say).
       const picked = e?.height && e.height !== h ? `gets ${heightShort(e.height)}` : null;
-      const hint = [picked, sizeText(e)].filter(Boolean).join(" · ");
+      const hint = [picked, sizeText(e, share)].filter(Boolean).join(" · ");
       out.push({ value: h, label: heightShort(h), hint: hint || null });
     }
     return out;
   });
 
-  const audioSize = $derived(audio ? sizeText(estimate(options.preset, null)) : null);
+  const audioSize = $derived(audio ? sizeText(pickFor(video, options.preset, null), share) : null);
 
   // ---- what the chosen preset and resolution would download ----
-  const pick = $derived(estimate(options.preset, audio ? null : options.maxHeight));
+  const pick = $derived(pickFor(video, options.preset, audio ? null : options.maxHeight));
   /** Several audio languages on offer: then the one picked is worth naming. */
   const dubbed = $derived(new Set(video?.audioOffers.map((a) => a.language)).size > 1);
 
@@ -162,7 +122,7 @@
     return parts;
   });
 
-  /** Fills in a time range and opens More options (a chapter's "Download only this part"). */
+  /** Fills in a time range and opens More options (a chapter's "Download only this chapter"). */
   export function clipTo(start: number, end: number) {
     if (!allowTrim) return;
     startText = formatClockPrecise(start);
@@ -248,9 +208,7 @@
 
   const summary = $derived.by(() => {
     const parts: string[] = [];
-    if (options.trim) {
-      parts.push(`Trim ${formatClockPrecise(options.trim.start)}–${formatClockPrecise(options.trim.end)}`);
-    }
+    if (options.trim) parts.push(`Trim ${trimText(options.trim)}`);
     if (!audio && !trimOn && options.subtitleLangs.length) parts.push(`Subtitles ${options.subtitleLangs.join(", ")}`);
     if (options.embedThumbnail) parts.push("Thumbnail");
     if (options.embedMetadata) parts.push("Video info");

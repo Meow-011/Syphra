@@ -121,7 +121,7 @@ impl ToolBox {
 
     /// The detected tools. While yt-dlp is missing, every call looks again, so a
     /// copy installed in the meantime (say, with a package manager) is picked up.
-    pub async fn toolchain(&self) -> Result<Toolchain, SyphraError> {
+    async fn toolchain(&self) -> Result<Toolchain, SyphraError> {
         let mut cache = self.cache.lock().await;
         if cache.as_ref().is_none_or(|(_, tools)| tools.is_none()) {
             *cache = Some(inspect(&self.bin_dir).await);
@@ -202,7 +202,8 @@ pub async fn inspect(bin_dir: &Path) -> (DependencyReport, Option<Toolchain>) {
     (report, toolchain)
 }
 
-fn exe(name: &str) -> String {
+/// A program's file name on this system (`yt-dlp.exe` on Windows).
+pub(crate) fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
@@ -306,15 +307,18 @@ fn first_token(out: &str, index: usize) -> Option<String> {
 
 /// `2026.12.12` or nightly `2026.12.12.232813` → `(2026, 12, 12)`.
 pub fn parse_ytdlp_version(v: &str) -> Option<(u32, u32, u32)> {
-    let mut parts = v.trim().split('.').map(|p| p.parse::<u32>().ok());
-    Some((parts.next()??, parts.next()??, parts.next()??))
+    version_triple(v.trim())
 }
 
 /// `v2.9.10`, `2.9.10` or `2.9.10-rc.1` → `(2, 9, 10)`.
 pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
     let core = v.trim().trim_start_matches('v');
-    let core = core.split(['-', '+']).next()?;
-    let mut parts = core.split('.').map(|p| p.parse::<u32>().ok());
+    version_triple(core.split(['-', '+']).next()?)
+}
+
+/// The first three dot-separated numbers; anything after them is ignored.
+fn version_triple(v: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = v.split('.').map(|p| p.parse::<u32>().ok());
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 

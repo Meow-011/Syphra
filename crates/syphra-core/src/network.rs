@@ -120,7 +120,7 @@ impl NetworkOptions {
         Ok(())
     }
 
-    pub fn cookies_enabled(&self) -> bool {
+    fn cookies_enabled(&self) -> bool {
         self.cookie_mode != CookieMode::Off
     }
 

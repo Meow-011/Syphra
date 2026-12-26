@@ -7,13 +7,17 @@ use ts_rs::TS;
 
 use crate::{error::SyphraError, preset::Preset};
 
-/// Heights the UI offers as a resolution cap.
-pub const HEIGHT_CHOICES: [u32; 7] = [4320, 2160, 1440, 1080, 720, 480, 360];
 /// Longest clip range accepted (48 h: longer than any VOD we expect).
 const MAX_SECONDS: f64 = 48.0 * 3600.0;
+/// Shortest clip accepted. The UI's copy: the time range check in `OptionsPanel.svelte`.
+const MIN_CLIP_SECONDS: f64 = 1.0;
+/// The UI's copy: the subtitle language check in `OptionsPanel.svelte`.
 const MAX_SUBTITLE_LANGS: usize = 10;
 /// Largest file number accepted (playlists list at most a few thousand entries).
 const MAX_FILE_NUMBER: u32 = 99_999;
+/// Most digits a file number is padded to: enough for [`MAX_FILE_NUMBER`]. The
+/// UI's copy: `fileNumberWidth` in `options.ts`.
+const MAX_FILE_NUMBER_WIDTH: u8 = 5;
 
 /// How saved files are named. The id keeps names unique per video; without it, a
 /// second file with the same name gets " (1)" added instead of replacing the first.
@@ -120,7 +124,7 @@ impl DownloadOptions {
             if !(t.start.is_finite() && t.end.is_finite()) || t.start < 0.0 || t.end > MAX_SECONDS {
                 return Err(SyphraError::invalid_options("time range out of bounds"));
             }
-            if t.end - t.start < 1.0 {
+            if t.end - t.start < MIN_CLIP_SECONDS {
                 return Err(SyphraError::invalid_options(
                     "the clip must be at least one second long",
                 ));
@@ -136,7 +140,7 @@ impl DownloadOptions {
         }
         if let Some(n) = self.number {
             let value_ok = (1..=MAX_FILE_NUMBER).contains(&n.value);
-            let width_ok = (1..=5).contains(&n.width);
+            let width_ok = (1..=MAX_FILE_NUMBER_WIDTH).contains(&n.width);
             if !(value_ok && width_ok) {
                 return Err(SyphraError::invalid_options("invalid file number"));
             }
@@ -145,7 +149,8 @@ impl DownloadOptions {
     }
 
     /// Subtitles apply to video presets only. A clip would carry the subtitles of the
-    /// whole video, out of sync, so trimming turns them off too.
+    /// whole video, out of sync, so trimming turns them off too. The UI's copies:
+    /// the option summaries in `OptionsPanel.svelte` and `JobCard.svelte`.
     pub fn wants_subtitles(&self) -> bool {
         !self.preset.is_audio_only() && self.trim.is_none() && !self.subtitle_langs.is_empty()
     }
@@ -154,7 +159,7 @@ impl DownloadOptions {
 /// Language codes as sites use them: `th`, `en-US`, `zh-Hans`, `pt_BR`. They end up
 /// in yt-dlp's `--sub-langs`, which treats its value as regular expressions (and a
 /// leading `-` as "exclude"), so only letters, digits, `-` and `_` are accepted,
-/// starting with a letter or digit.
+/// starting with a letter or digit. The UI's copy: `LANG` in `OptionsPanel.svelte`.
 fn valid_lang(code: &str) -> bool {
     (1..=24).contains(&code.len())
         && code.starts_with(|c: char| c.is_ascii_alphanumeric())

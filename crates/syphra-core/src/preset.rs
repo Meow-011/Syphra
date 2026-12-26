@@ -17,10 +17,17 @@ pub enum Preset {
     Mp3,
 }
 
-/// Tallest video the compatible preset aims for.
+/// Tallest video the compatible preset aims for. The UI's copy:
+/// `COMPATIBLE_MAX_HEIGHT` in `messages.ts`.
 pub const COMPATIBLE_MAX_HEIGHT: u32 = 1080;
 
+/// The height the compatible preset aims for under the cap `max_height`.
+pub(crate) fn compatible_height(max_height: Option<u32>) -> u32 {
+    max_height.map_or(COMPATIBLE_MAX_HEIGHT, |h| h.min(COMPATIBLE_MAX_HEIGHT))
+}
+
 impl Preset {
+    /// The UI's copy: `isAudioPreset` in `messages.ts`.
     pub fn is_audio_only(self) -> bool {
         matches!(self, Self::AudioOriginal | Self::Mp3)
     }
@@ -31,8 +38,7 @@ impl Preset {
     pub fn ytdlp_args(self, max_height: Option<u32>) -> Vec<String> {
         let args: Vec<&str> = match self {
             Self::Compatible => {
-                let height =
-                    max_height.map_or(COMPATIBLE_MAX_HEIGHT, |h| h.min(COMPATIBLE_MAX_HEIGHT));
+                let height = compatible_height(max_height);
                 return vec![
                     "-f".into(),
                     "bv*+ba/b".into(),

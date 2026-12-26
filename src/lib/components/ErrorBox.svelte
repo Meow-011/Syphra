@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SyphraError } from "../bindings/SyphraError";
-  import { errorText } from "../messages";
+  import { errorInfo } from "../messages";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let {
@@ -18,7 +18,7 @@
     action?: { label: string; icon: IconName; run: () => void } | null;
   } = $props();
 
-  const text = $derived(errorText[error.code] ?? errorText.unknown);
+  const text = $derived(errorInfo(error.code));
   let copied = $state(false);
   let expanded = $state(false);
 
@@ -97,7 +97,7 @@
     display: flex;
     gap: 10px;
     padding: 12px 14px;
-    border: 1px solid #3a1d21;
+    border: 1px solid var(--danger-border);
     border-radius: var(--radius);
     background: var(--danger-soft);
   }
@@ -227,7 +227,7 @@
     transform: rotate(180deg);
   }
 
-  /* Where to fix it, in the app's link red. */
+  /* Where to fix it, in the blood red of the app's quiet links (app.css). */
   .fix {
     flex: none;
     display: inline-flex;

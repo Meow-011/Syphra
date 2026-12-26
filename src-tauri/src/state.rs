@@ -3,13 +3,18 @@
 use std::{
     collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 
 use syphra_core::{
-    DownloadPrefs, JobManager, JobStatus, JobUpdate, NetworkOptions, Settings, Store, SyphraError,
-    ToolBox, ToolUpdate, YtDlpRunner, queue::UpdateSink,
+    DownloadPrefs, JobManager, JobRecord, JobStatus, JobUpdate, NetworkOptions, Settings, Store,
+    SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
+    fsutil::random_id,
+    job,
+    queue::{FinishSink, UpdateSink},
+    sync::{lock, read, write},
+    updater,
 };
 use tauri::ipc::Channel;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -21,8 +26,8 @@ pub struct Finished {
     pub ok: bool,
 }
 
-/// How long a probe's metadata may be reused (YouTube stream links last about 6 h).
-const PROBE_TTL: Duration = Duration::from_secs(60 * 60);
+/// How long a probe's metadata may be reused: as long as a job reuses its copy.
+const PROBE_TTL: Duration = job::INFO_JSON_MAX_AGE;
 /// A probe's JSON can be around 1 MB, so only the latest few are kept.
 const PROBE_CAPACITY: usize = 10;
 /// GitHub allows 60 unauthenticated API requests an hour; a check costs three.
@@ -32,9 +37,9 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub jobs_dir: PathBuf,
     pub log_dir: PathBuf,
-    pub store: Arc<Store>,
+    store: Arc<Store>,
     pub tools: Arc<ToolBox>,
-    pub network: Arc<RwLock<NetworkOptions>>,
+    network: Arc<RwLock<NetworkOptions>>,
     /// File names and speed limit, read by each download as it starts.
     prefs: Arc<RwLock<DownloadPrefs>>,
     pub manager: JobManager,
@@ -56,9 +61,38 @@ struct CachedProbe {
     at: Instant,
 }
 
-/// A poisoned lock only means another task panicked; the data is still usable.
-pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+/// A probe's scratch folder `jobs/<name>`, kept by the startup sweep while this
+/// lives.
+pub struct ProbeScratch<'a> {
+    state: &'a AppState,
+    name: String,
+}
+
+impl ProbeScratch<'_> {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl Drop for ProbeScratch<'_> {
+    fn drop(&mut self) {
+        lock(&self.state.active_probes).remove(&self.name);
+    }
+}
+
+/// A tool install in progress. Dropping it ends the install and forgets the last
+/// update check, which the install made stale.
+pub struct Install<'a> {
+    state: &'a AppState,
+    /// Cancelled by [`AppState::cancel_install`].
+    pub cancel: CancellationToken,
+}
+
+impl Drop for Install<'_> {
+    fn drop(&mut self) {
+        lock(&self.state.install).take();
+        lock(&self.state.updates).take();
+    }
 }
 
 /// Open the history database. A damaged one (or one from a newer Syphra) is moved
@@ -101,21 +135,22 @@ impl AppState {
         let sink: UpdateSink = {
             let subscriber = subscriber.clone();
             Arc::new(move |update| {
-                // Completed and failed are only ever announced when a job ends.
-                if let JobUpdate::Upsert(view) = &update
-                    && matches!(view.job.status, JobStatus::Completed | JobStatus::Failed)
-                {
-                    let _ = finished_tx.send(Finished {
-                        title: view.job.title.clone(),
-                        ok: view.job.status == JobStatus::Completed,
-                    });
-                }
                 if let Some(channel) = lock(&subscriber).as_ref() {
                     // Fails only while the page is reloading; it lists jobs again after.
                     let _ = channel.send(update);
                 }
             })
         };
+        // Each download that ends, once; jobs put back by "Undo" are not among them.
+        let on_finish: FinishSink = Arc::new(move |job: &JobRecord| {
+            // A cancelled download ends quietly.
+            if matches!(job.status, JobStatus::Completed | JobStatus::Failed) {
+                let _ = finished_tx.send(Finished {
+                    title: job.title.clone(),
+                    ok: job.status == JobStatus::Completed,
+                });
+            }
+        });
         let runner = Arc::new(YtDlpRunner {
             tools: tools.clone(),
             network: network.clone(),
@@ -126,6 +161,7 @@ impl AppState {
             jobs_dir.clone(),
             runner,
             sink,
+            on_finish,
             settings.parallel_downloads,
         );
         let state = Self {
@@ -157,8 +193,8 @@ impl AppState {
         settings.validate()?;
         let mut current = lock(&self.settings);
         self.store.save_settings(&settings)?;
-        *self.network.write().unwrap_or_else(|e| e.into_inner()) = settings.network.clone();
-        *self.prefs.write().unwrap_or_else(|e| e.into_inner()) = settings.download_prefs();
+        *write(&self.network) = settings.network.clone();
+        *write(&self.prefs) = settings.download_prefs();
         if current.parallel_downloads != settings.parallel_downloads {
             self.manager.set_limit(settings.parallel_downloads);
         }
@@ -167,10 +203,12 @@ impl AppState {
     }
 
     pub fn network(&self) -> NetworkOptions {
-        self.network
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        read(&self.network).clone()
+    }
+
+    /// An HTTPS client for GitHub, through the proxy in the settings.
+    pub fn http_client(&self) -> Result<updater::HttpClient, SyphraError> {
+        updater::http_client(self.network().proxy_url())
     }
 
     pub fn subscribe(&self, channel: Channel<JobUpdate>) {
@@ -184,7 +222,7 @@ impl AppState {
         while probes.len() >= PROBE_CAPACITY {
             probes.pop_front();
         }
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let id = random_id(32);
         probes.push_back(CachedProbe {
             id: id.clone(),
             urls: urls.map(str::to_owned),
@@ -202,12 +240,10 @@ impl AppState {
             .map(|p| p.raw_json.clone())
     }
 
-    pub fn probe_started(&self, dir_name: &str) {
-        lock(&self.active_probes).insert(dir_name.to_owned());
-    }
-
-    pub fn probe_finished(&self, dir_name: &str) {
-        lock(&self.active_probes).remove(dir_name);
+    /// Mark the probe folder `jobs/<name>` as in use until the guard is dropped.
+    pub fn probe_scratch(&self, name: String) -> ProbeScratch<'_> {
+        lock(&self.active_probes).insert(name.clone());
+        ProbeScratch { state: self, name }
     }
 
     /// Whether the folder `jobs/<name>` is still needed (startup sweep).
@@ -215,20 +251,19 @@ impl AppState {
         lock(&self.active_probes).contains(name) || self.manager.owns_dir(name)
     }
 
-    /// Mark an install as running; `None` if one already is.
-    pub fn begin_install(&self) -> Option<CancellationToken> {
+    /// Mark an install as running until the guard is dropped; `None` if one
+    /// already is.
+    pub fn begin_install(&self) -> Option<Install<'_>> {
         let mut slot = lock(&self.install);
         if slot.is_some() {
             return None;
         }
-        let token = CancellationToken::new();
-        *slot = Some(token.clone());
-        Some(token)
-    }
-
-    pub fn end_install(&self) {
-        lock(&self.install).take();
-        lock(&self.updates).take();
+        let cancel = CancellationToken::new();
+        *slot = Some(cancel.clone());
+        Some(Install {
+            state: self,
+            cancel,
+        })
     }
 
     pub fn cancel_install(&self) -> bool {

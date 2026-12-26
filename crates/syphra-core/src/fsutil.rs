@@ -6,8 +6,16 @@ use std::{
     time::Duration,
 };
 
+/// `len` random lowercase hex characters (at most 32), for the names of scratch
+/// folders and files and other short handles.
+pub fn random_id(len: usize) -> String {
+    let mut id = uuid::Uuid::new_v4().simple().to_string();
+    id.truncate(len);
+    id
+}
+
 /// `name.ext` for `n == 0`, otherwise `name (n).ext`.
-pub fn candidate_name(file_name: &str, n: u32) -> String {
+fn candidate_name(file_name: &str, n: u32) -> String {
     if n == 0 {
         return file_name.to_owned();
     }
@@ -80,6 +88,23 @@ fn is_cross_device(e: &io::Error) -> bool {
     } else {
         e.raw_os_error() == Some(18)
     }
+}
+
+/// A rename that waits out the brief locks antivirus scanners put on freshly
+/// unpacked files on Windows.
+pub async fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
+    let mut delay = 100;
+    for attempt in 1..=6 {
+        match tokio::fs::rename(from, to).await {
+            Ok(()) => return Ok(()),
+            Err(e) if attempt == 6 => return Err(e),
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                delay *= 2;
+            }
+        }
+    }
+    unreachable!()
 }
 
 /// `remove_dir_all` that tolerates files still briefly locked by just-killed processes.
@@ -191,7 +216,10 @@ mod tests {
     #[test]
     fn folder_names_are_safe_everywhere() {
         let f = |raw: &str| folder_name(raw);
-        assert_eq!(f("My Mix: Top 10 / 2026").as_deref(), Some("My Mix_ Top 10 _ 2026"));
+        assert_eq!(
+            f("My Mix: Top 10 / 2026").as_deref(),
+            Some("My Mix_ Top 10 _ 2026")
+        );
         assert_eq!(f("  เพลงไทย   ฮิต  ").as_deref(), Some("เพลงไทย ฮิต"));
         assert_eq!(f("...hidden. ").as_deref(), Some("hidden"));
         assert_eq!(f("tab\tand\nnewline").as_deref(), Some("tab and newline"));

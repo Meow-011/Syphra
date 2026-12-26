@@ -1,18 +1,11 @@
 <script lang="ts">
+  import { app } from "../app.svelte";
   import { formatSpeed } from "../format";
   import { jobs } from "../jobs.svelte";
+  import { shortcut } from "../platform";
   import { tools } from "../tools.svelte";
+  import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
-  import type { SettingsTab } from "./SettingsDialog.svelte";
-
-  let {
-    version,
-    onOpenSettings,
-  }: {
-    /** Syphra's own version, once known. */
-    version: string | null;
-    onOpenSettings: (tab: SettingsTab) => void;
-  } = $props();
 
   const running = $derived(jobs.items.filter((v) => v.job.status === "running"));
 
@@ -40,8 +33,8 @@
     return status.found && status.version ? `yt-dlp ${status.version}` : "yt-dlp not installed";
   });
 
+  const version = $derived(app.info?.version);
   const versions = $derived([version ? `Syphra ${version}` : null, ytDlp].filter(Boolean).join(" · "));
-  const mod = $derived(tools.os === "macos" ? "⌘" : "Ctrl");
   const undoCount = $derived(jobs.undo?.ids.length ?? 0);
 </script>
 
@@ -62,7 +55,7 @@
               Removed <span class="num">{undoCount}</span> downloads
             {/if}
           </span>
-          <button type="button" class="text-link link undo" onclick={() => jobs.undoRemove()} title="{mod}+Z">
+          <button type="button" class="text-link link undo" onclick={() => jobs.undoRemove()} title={shortcut("Z")}>
             Undo
           </button>
         </p>
@@ -79,8 +72,8 @@
       Download only what you have the rights to
     </p>
     <nav class="links" aria-label="Help and legal">
-      <button type="button" class="text-link link" onclick={() => onOpenSettings("help")}>Help</button>
-      <button type="button" class="text-link link" onclick={() => onOpenSettings("legal")}>Legal & privacy</button>
+      <button type="button" class="text-link link" onclick={() => ui.openSettings("help")}>Help</button>
+      <button type="button" class="text-link link" onclick={() => ui.openSettings("legal")}>Legal & privacy</button>
     </nav>
   </div>
 </footer>
@@ -170,10 +163,6 @@
   .undo {
     flex: none;
     font-weight: 600;
-  }
-
-  .spacer {
-    flex: 1;
   }
 
   .rights {

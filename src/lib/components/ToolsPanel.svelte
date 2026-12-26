@@ -1,12 +1,10 @@
 <script lang="ts">
-  import type { Tool } from "../bindings/Tool";
   import { jobs } from "../jobs.svelte";
-  import { tools } from "../tools.svelte";
+  import { TOOLS, tools } from "../tools.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import Icon from "./Icon.svelte";
   import ToolRow from "./ToolRow.svelte";
 
-  const ORDER: Tool[] = ["ytDlp", "ffmpeg", "deno"];
 </script>
 
 <div class="tools">
@@ -39,7 +37,7 @@
   {/if}
 
   <ul class="list">
-    {#each ORDER as tool (tool)}
+    {#each TOOLS as tool (tool)}
       <ToolRow {tool} />
     {/each}
   </ul>

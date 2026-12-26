@@ -12,11 +12,14 @@ use crate::{
 };
 
 /// Downloads allowed at the same time. More than three mostly invites YouTube's
-/// rate limiting (bot checks) without finishing sooner.
+/// rate limiting (bot checks) without finishing sooner. The UI's copy: the
+/// parallel download choices in `GeneralPanel.svelte`.
 pub const MAX_PARALLEL: u32 = 3;
-/// Speed limits accepted, in KiB/s: 50 KiB/s up to about 1 GB/s.
+/// Speed limits accepted, in KiB/s: 50 KiB/s up to about 1 GB/s. The UI's copy:
+/// `MIN_LIMIT` and `MAX_LIMIT` in `GeneralPanel.svelte`.
 pub const SPEED_LIMIT_RANGE: std::ops::RangeInclusive<u32> = 50..=1_000_000;
-/// Interface sizes accepted (1.0 = 100%).
+/// Interface sizes accepted (1.0 = 100%). The UI's copy: `ZOOM_STEPS` in
+/// `ui.svelte.ts`.
 pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -153,7 +156,9 @@ mod tests {
         assert_eq!(s.parallel_downloads, 3);
         assert!(s.check_updates_on_start && !s.consent_accepted);
         // Settings saved before these existed turn them on.
-        assert!(s.notify_on_finish && s.suggest_clipboard_links && s.keep_awake && s.playlist_folder);
+        assert!(
+            s.notify_on_finish && s.suggest_clipboard_links && s.keep_awake && s.playlist_folder
+        );
         assert_eq!(s.file_names, FileNameStyle::TitleId);
         assert_eq!((s.speed_limit, s.zoom), (None, 1.0));
         assert!(s.validate().is_ok());

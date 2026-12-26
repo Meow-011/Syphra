@@ -49,7 +49,9 @@ pub struct ProgressSnapshot {
 }
 
 impl ProgressSnapshot {
-    /// A job that is waiting for a free download slot.
+    /// A job that is waiting for a free download slot. Only the tests' fake
+    /// downloads report it: the queue shows waiting jobs by their status.
+    #[cfg(test)]
     pub fn queued() -> Self {
         Self {
             stage: Stage::Queued,

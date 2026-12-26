@@ -3,11 +3,17 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use ts_rs::TS;
 
-use super::estimate::{self, AudioOffer, FormatPick, VideoOffer};
-use crate::error::{ErrorCode, SyphraError};
+use super::{
+    estimate::{self, AudioOffer, FormatPick, VideoOffer},
+    json::{self, channel_handle, count, http_url, num, text},
+};
+use crate::{
+    error::{ErrorCode, SyphraError},
+    time::day_from_unix,
+};
 
 /// Playlists longer than this are cut (the UI lists every entry).
 pub const MAX_PLAYLIST_ENTRIES: usize = 5000;
@@ -206,24 +212,6 @@ pub struct FetchResponse {
     pub used_cookies: bool,
 }
 
-fn text(v: &Value, key: &str) -> Option<String> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|x| !x.is_empty())
-        .map(str::to_owned)
-}
-
-fn http_url(s: Option<String>) -> Option<String> {
-    s.filter(|u| u.starts_with("https://") || u.starts_with("http://"))
-}
-
-/// A count such as views or likes; sites send integers, now and then floats.
-fn count(v: &Value, key: &str) -> Option<u64> {
-    let n = v.get(key)?.as_f64()?;
-    (n.is_finite() && n >= 0.0).then(|| n.round() as u64)
-}
-
 /// Distinct, non-empty strings of a list field, each cut to `max_chars`.
 fn strings(v: &Value, key: &str, max: usize, max_chars: usize) -> Vec<String> {
     let mut seen = HashSet::new();
@@ -249,20 +237,6 @@ fn iso_day(yyyymmdd: &str) -> Option<String> {
     let (month, day) = (&s[4..6], &s[6..]);
     let valid = ("01"..="12").contains(&month) && ("01"..="31").contains(&day);
     valid.then(|| format!("{}-{month}-{day}", &s[..4]))
-}
-
-/// The UTC day of a Unix time, as YYYY-MM-DD (Howard Hinnant's `civil_from_days`).
-fn day_from_unix(secs: i64) -> String {
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
 }
 
 /// When the video came out: `upload_date`, else `release_date`, else the day of
@@ -318,8 +292,8 @@ fn heatmap(v: &Value) -> Vec<HeatPoint> {
         .flatten()
         .take(MAX_HEAT_POINTS)
         .filter_map(|p| {
-            let num = |key: &str| p.get(key).and_then(Value::as_f64).filter(|n| n.is_finite());
-            let (start, end, value) = (num("start_time")?, num("end_time")?, num("value")?);
+            let (start, end, value) =
+                (num(p, "start_time")?, num(p, "end_time")?, num(p, "value")?);
             (start >= 0.0 && end > start).then(|| HeatPoint {
                 start,
                 end,
@@ -356,9 +330,7 @@ fn chapters(v: &Value, duration: Option<f64>) -> Vec<Chapter> {
 
 /// Parse `yt-dlp -J` output. Field access is lenient: extractors differ in what they fill in.
 pub fn parse_probe(json: &str) -> Result<ProbeResult, SyphraError> {
-    let v: Value = serde_json::from_str(json.trim()).map_err(|e| {
-        SyphraError::new(ErrorCode::Unknown, format!("invalid JSON from yt-dlp: {e}"))
-    })?;
+    let v = json::parse(json)?;
     if v.is_null() {
         // `-J` prints `null` when extraction failed.
         return Err(SyphraError::new(
@@ -390,8 +362,9 @@ fn parse_video(v: &Value) -> VideoInfo {
         _ => has_video_codec(v),
     };
     let duration = v.get("duration").and_then(Value::as_f64);
-    let picks = estimate::format_picks(v.get("formats"), duration, &heights);
-    let (video_offers, audio_offers) = estimate::offers(v.get("formats"));
+    let parsed = estimate::parse_formats(v.get("formats"));
+    let picks = estimate::format_picks(&parsed, duration, &heights);
+    let (video_offers, audio_offers) = estimate::offers(&parsed);
 
     let id = text(v, "id").unwrap_or_default();
     let thumbnail = text(v, "thumbnail").or_else(|| {
@@ -449,8 +422,7 @@ fn parse_video(v: &Value) -> VideoInfo {
         availability: text(v, "availability"),
         language: text(v, "language").filter(|l| l.len() <= 16),
         channel_url: http_url(text(v, "channel_url")).or_else(|| http_url(text(v, "uploader_url"))),
-        channel_handle: text(v, "uploader_id")
-            .filter(|h| h.starts_with('@') && h.chars().count() <= 64),
+        channel_handle: channel_handle(v),
         channel_verified: v
             .get("channel_is_verified")
             .and_then(Value::as_bool)
@@ -612,7 +584,8 @@ fn parse_playlist(v: &Value) -> PlaylistSummary {
         .flatten()
         .take(MAX_PLAYLIST_ENTRIES)
         .enumerate()
-        .filter_map(|(pos, e)| Some((pos, parse_entry(pos, e.as_object()?)?)))
+        .filter(|(_, e)| e.is_object())
+        .filter_map(|(pos, e)| Some((pos, parse_entry(pos, e)?)))
         .collect();
     // The UI keys rows by index: if yt-dlp ever repeats a number, use positions.
     let mut used = HashSet::new();
@@ -660,15 +633,15 @@ fn parse_playlist(v: &Value) -> PlaylistSummary {
     }
 }
 
-fn parse_entry(position: usize, e: &Map<String, Value>) -> Option<PlaylistEntry> {
-    let v = Value::Object(e.clone());
-    let url = http_url(text(&v, "webpage_url")).or_else(|| http_url(text(&v, "url")))?;
-    let id = text(&v, "id").unwrap_or_else(|| url.clone());
-    let title = text(&v, "title").unwrap_or_else(|| id.clone());
-    let nested = text(&v, "_type").as_deref() == Some("playlist")
-        || text(&v, "ie_key").as_deref() == Some("YoutubeTab");
+/// One entry of a playlist, a JSON object.
+fn parse_entry(position: usize, v: &Value) -> Option<PlaylistEntry> {
+    let url = http_url(text(v, "webpage_url")).or_else(|| http_url(text(v, "url")))?;
+    let id = text(v, "id").unwrap_or_else(|| url.clone());
+    let title = text(v, "title").unwrap_or_else(|| id.clone());
+    let nested = text(v, "_type").as_deref() == Some("playlist")
+        || text(v, "ie_key").as_deref() == Some("YoutubeTab");
     let gone = matches!(title.as_str(), "[Private video]" | "[Deleted video]")
-        || text(&v, "availability").as_deref() == Some("private");
+        || text(v, "availability").as_deref() == Some("private");
     // yt-dlp's own numbering is what `--playlist-items` understands.
     let index = v
         .get("playlist_index")
@@ -683,8 +656,8 @@ fn parse_entry(position: usize, e: &Map<String, Value>) -> Option<PlaylistEntry>
         url,
         playlist_item: None,
         duration: v.get("duration").and_then(Value::as_f64),
-        thumbnail: entry_thumbnail(&v),
-        channel: text(&v, "channel").or_else(|| text(&v, "uploader")),
+        thumbnail: entry_thumbnail(v),
+        channel: text(v, "channel").or_else(|| text(v, "uploader")),
         available: !nested && !gone,
     })
 }
@@ -879,9 +852,6 @@ mod tests {
             "a malformed date gives way to the release time"
         );
         assert_eq!(day(r#"{"id":"d","upload_date":"20111340"}"#), None);
-        assert_eq!(day_from_unix(0), "1970-01-01");
-        assert_eq!(day_from_unix(-86_400), "1969-12-31");
-        assert_eq!(day_from_unix(4_102_444_800), "2100-01-01");
     }
 
     #[test]

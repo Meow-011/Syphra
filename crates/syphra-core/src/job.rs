@@ -17,17 +17,16 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use ts_rs::TS;
 
 use crate::{
+    PROGRESS_INTERVAL,
     deps::Toolchain,
     error::{ErrorCode, SyphraError},
     fsutil,
     network::{self, NetworkOptions},
     options::{DownloadOptions, DownloadPrefs},
-    process::{self, StreamLine},
+    process::{self, Child, StreamLine},
     url::normalize_url,
     ytdlp::{
         self,
@@ -36,43 +35,12 @@ use crate::{
     },
 };
 
-/// Minimum interval between progress events (stage changes are always sent).
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 /// Trailing stderr lines kept for error reports.
 const STDERR_KEEP: usize = 200;
 /// Saved metadata is reused for this long (YouTube stream links last about 6 h).
-const INFO_JSON_MAX_AGE: Duration = Duration::from_secs(60 * 60);
+pub const INFO_JSON_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
-/// What the UI asks to download.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct DownloadRequest {
-    pub url: String,
-    /// Shown in the list until the file exists.
-    pub title: String,
-    pub thumbnail: Option<String>,
-    pub options: DownloadOptions,
-    pub dest_dir: String,
-    /// Handle from a previous "fetch info" whose metadata can be reused.
-    #[serde(default)]
-    pub probe_id: Option<String>,
-    /// Fetching the details needed cookies (see `FetchResponse::used_cookies`).
-    #[serde(default)]
-    pub use_cookies: bool,
-    /// See `PlaylistEntry::playlist_item`.
-    #[serde(default)]
-    pub playlist_item: Option<u32>,
-    /// Save into this folder inside `dest_dir` (a playlist's name). It is made safe
-    /// for a folder name first; a name with nothing usable left is ignored.
-    #[serde(default)]
-    #[ts(optional)]
-    pub subfolder: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CompletedInfo {
     pub file_path: String,
     pub file_name: String,
@@ -130,6 +98,14 @@ impl StopSignal {
     pub async fn stopped(&self) {
         self.token.cancelled().await;
     }
+
+    /// How a job stopped by this signal ends: paused, or else cancelled.
+    pub fn outcome(&self) -> JobOutcome {
+        match self.reason() {
+            Some(StopReason::Pause) => JobOutcome::Paused,
+            _ => JobOutcome::Cancelled,
+        }
+    }
 }
 
 /// Inputs for [`run_download`].
@@ -153,9 +129,7 @@ pub struct JobSpec<'a> {
 /// A short random job id (12 hex characters, 48 random bits). Job folders are part
 /// of every download path and Windows paths are limited to 260 characters.
 pub fn new_job_id() -> String {
-    let mut id = uuid::Uuid::new_v4().simple().to_string();
-    id.truncate(12);
-    id
+    fsutil::random_id(12)
 }
 
 /// Run a download until it completes, fails, or `stop` is signalled. Progress goes
@@ -207,9 +181,16 @@ async fn run_in_dir(
     }
     let out_dir = job_dir.join("out");
     let temp_dir = job_dir.join("tmp");
-    let paths = JobPaths {
-        out_dir: &out_dir,
-        temp_dir: &temp_dir,
+    let attempt = Attempt {
+        tools,
+        spec,
+        paths: JobPaths {
+            out_dir: &out_dir,
+            temp_dir: &temp_dir,
+        },
+        job_dir,
+        stop,
+        emit,
     };
 
     // Reusing the probe's metadata saves a second extraction (fewer requests means
@@ -237,34 +218,14 @@ async fn run_in_dir(
     let mut outcome = JobOutcome::Failed(SyphraError::new(ErrorCode::Unknown, "nothing to run"));
     for (i, source) in sources.iter().enumerate() {
         let last = i + 1 == sources.len();
-        outcome = attempt(
-            tools,
-            *source,
-            spec,
-            use_cookies,
-            paths,
-            job_dir,
-            stop,
-            emit,
-        )
-        .await;
+        outcome = attempt.run(*source, use_cookies).await;
         if let JobOutcome::Failed(err) = &outcome
             && !use_cookies
             && spec.network.retry_with_cookies(err.code)
         {
             tracing::info!(job = spec.job_id, code = ?err.code, "the site wants a signed-in user; retrying with cookies");
             use_cookies = true;
-            outcome = attempt(
-                tools,
-                *source,
-                spec,
-                use_cookies,
-                paths,
-                job_dir,
-                stop,
-                emit,
-            )
-            .await;
+            outcome = attempt.run(*source, use_cookies).await;
         }
         match &outcome {
             JobOutcome::Failed(err) if !last && worth_fresh_retry(err.code) => {
@@ -298,144 +259,177 @@ fn worth_fresh_retry(code: ErrorCode) -> bool {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn attempt(
-    tools: &Toolchain,
-    source: Source<'_>,
-    spec: JobSpec<'_>,
-    use_cookies: bool,
-    paths: JobPaths<'_>,
-    job_dir: &Path,
-    stop: &StopSignal,
-    emit: &(dyn Fn(ProgressSnapshot) + Send + Sync),
-) -> JobOutcome {
-    for dir in [paths.out_dir, paths.temp_dir] {
-        if let Err(e) = tokio::fs::create_dir_all(dir).await {
-            return JobOutcome::Failed(SyphraError::io("cannot create the job directory", e));
-        }
+/// What stays the same across the attempts of one download (a saved-metadata
+/// run, a fresh one, each perhaps again with cookies).
+struct Attempt<'a> {
+    tools: &'a Toolchain,
+    spec: JobSpec<'a>,
+    paths: JobPaths<'a>,
+    job_dir: &'a Path,
+    stop: &'a StopSignal,
+    emit: &'a (dyn Fn(ProgressSnapshot) + Send + Sync),
+}
+
+/// What yt-dlp printed while it ran, for the steps after it exits.
+struct Output {
+    tracker: ProgressTracker,
+    stderr_tail: VecDeque<String>,
+    final_path: Option<PathBuf>,
+}
+
+impl Attempt<'_> {
+    /// One run of yt-dlp, from `source`, to its outcome.
+    async fn run(&self, source: Source<'_>, use_cookies: bool) -> JobOutcome {
+        let mut child = match self.start(source, use_cookies).await {
+            Ok(child) => child,
+            Err(e) => return JobOutcome::Failed(e),
+        };
+        let output = match self.follow(&mut child).await {
+            Ok(output) => output,
+            Err(stopped) => return stopped,
+        };
+        self.conclude(child, output).await
     }
-    let network: Vec<OsString> = match network::ytdlp_args(spec.network, use_cookies, job_dir).await
-    {
-        Ok(args) => args,
-        Err(e) => return JobOutcome::Failed(e),
-    };
-    let args = ytdlp::args::download_args(
-        tools,
-        source,
-        spec.playlist_item,
-        spec.options,
-        spec.prefs,
-        &network,
-        paths,
-    );
-    tracing::debug!(job = spec.job_id, args = ?ytdlp::args::redact_for_log(&args), "starting yt-dlp");
-    let mut child = match process::spawn(&tools.yt_dlp, &args) {
-        Ok(child) => child,
-        Err(e) => {
-            return JobOutcome::Failed(SyphraError::new(
+
+    /// Prepare the job's folders and start yt-dlp.
+    async fn start(&self, source: Source<'_>, use_cookies: bool) -> Result<Child, SyphraError> {
+        for dir in [self.paths.out_dir, self.paths.temp_dir] {
+            if let Err(e) = tokio::fs::create_dir_all(dir).await {
+                return Err(SyphraError::io("cannot create the job directory", e));
+            }
+        }
+        let network: Vec<OsString> =
+            network::ytdlp_args(self.spec.network, use_cookies, self.job_dir).await?;
+        let args = ytdlp::args::download_args(
+            self.tools,
+            source,
+            self.spec.playlist_item,
+            self.spec.options,
+            self.spec.prefs,
+            &network,
+            self.paths,
+        );
+        tracing::debug!(job = self.spec.job_id, args = ?ytdlp::args::redact_for_log(&args), "starting yt-dlp");
+        process::spawn(&self.tools.yt_dlp, &args).map_err(|e| {
+            SyphraError::new(
                 ErrorCode::DependencyMissing,
                 format!("cannot start yt-dlp: {e}"),
-            ));
-        }
-    };
+            )
+        })
+    }
 
-    let mut tracker = ProgressTracker::new();
-    let mut throttle = Throttle::default();
-    let mut stderr_tail: VecDeque<String> = VecDeque::with_capacity(STDERR_KEEP);
-    let mut final_path: Option<PathBuf> = None;
-    emit(tracker.snapshot());
+    /// Read yt-dlp's output until both pipes close, sending progress. A stop kills
+    /// it and ends the attempt with the stop's outcome instead.
+    async fn follow(&self, child: &mut Child) -> Result<Output, JobOutcome> {
+        let mut tracker = ProgressTracker::new();
+        let mut throttle = Throttle::default();
+        let mut stderr_tail: VecDeque<String> = VecDeque::with_capacity(STDERR_KEEP);
+        let mut final_path: Option<PathBuf> = None;
+        (self.emit)(tracker.snapshot());
 
-    loop {
-        tokio::select! {
-            biased;
-            () = stop.stopped() => {
-                let _ = child.kill();
-                let _ = child.wait().await;
-                return match stop.reason() {
-                    Some(StopReason::Pause) => JobOutcome::Paused,
-                    _ => JobOutcome::Cancelled,
-                };
-            }
-            line = child.lines.recv() => {
-                let Some(line) = line else { break };
-                let (text, from_stderr) = match line {
-                    StreamLine::Stdout(t) => (t, false),
-                    StreamLine::Stderr(t) => (t, true),
-                };
-                match ytdlp::progress::parse_line(&text) {
-                    OutputLine::Download(tick) => tracker.on_tick(tick),
-                    OutputLine::Postprocess { name, status } => tracker.on_postprocess(name, &status),
-                    OutputLine::Plan(plan) => tracker.set_plan(plan),
-                    OutputLine::FinalPath(path) => final_path = Some(PathBuf::from(path)),
-                    OutputLine::Other => {
-                        if !text.trim().is_empty() {
-                            tracing::debug!(job = spec.job_id, line = %text, stderr = from_stderr, "yt-dlp");
-                            if from_stderr {
-                                if stderr_tail.len() == STDERR_KEEP {
-                                    stderr_tail.pop_front();
+        loop {
+            tokio::select! {
+                biased;
+                () = self.stop.stopped() => {
+                    let _ = child.kill();
+                    let _ = child.wait().await;
+                    return Err(self.stop.outcome());
+                }
+                line = child.lines.recv() => {
+                    let Some(line) = line else { break };
+                    let (text, from_stderr) = match line {
+                        StreamLine::Stdout(t) => (t, false),
+                        StreamLine::Stderr(t) => (t, true),
+                    };
+                    match ytdlp::progress::parse_line(&text) {
+                        OutputLine::Download(tick) => tracker.on_tick(tick),
+                        OutputLine::Postprocess { name, status } => tracker.on_postprocess(name, &status),
+                        OutputLine::Plan(plan) => tracker.set_plan(plan),
+                        OutputLine::FinalPath(path) => final_path = Some(PathBuf::from(path)),
+                        OutputLine::Other => {
+                            if !text.trim().is_empty() {
+                                tracing::debug!(job = self.spec.job_id, line = %text, stderr = from_stderr, "yt-dlp");
+                                if from_stderr {
+                                    if stderr_tail.len() == STDERR_KEEP {
+                                        stderr_tail.pop_front();
+                                    }
+                                    stderr_tail.push_back(text);
                                 }
-                                stderr_tail.push_back(text);
                             }
+                            continue;
                         }
-                        continue;
+                    }
+                    if throttle.ready(tracker.stage()) {
+                        (self.emit)(tracker.snapshot());
                     }
                 }
-                if throttle.ready(tracker.stage()) {
-                    emit(tracker.snapshot());
-                }
             }
         }
+        Ok(Output {
+            tracker,
+            stderr_tail,
+            final_path,
+        })
     }
 
-    // Both pipes closed: yt-dlp is exiting. Wait for the whole process tree.
-    let status = match child.wait().await {
-        Ok(status) => status,
-        Err(e) => {
-            return JobOutcome::Failed(SyphraError::new(
-                ErrorCode::Unknown,
-                format!("waiting for yt-dlp failed: {e}"),
-            ));
+    /// Both pipes closed: yt-dlp is exiting. Its exit status decides, then the file
+    /// it made is moved into the destination folder.
+    async fn conclude(&self, mut child: Child, output: Output) -> JobOutcome {
+        let Output {
+            mut tracker,
+            stderr_tail,
+            final_path,
+        } = output;
+        // Wait for the whole process tree.
+        let status = match child.wait().await {
+            Ok(status) => status,
+            Err(e) => {
+                return JobOutcome::Failed(SyphraError::new(
+                    ErrorCode::Unknown,
+                    format!("waiting for yt-dlp failed: {e}"),
+                ));
+            }
+        };
+        let stderr: Vec<String> = stderr_tail.into();
+        if !status.success() {
+            return JobOutcome::Failed(ytdlp::errors::classify(&stderr, status.code()));
         }
-    };
-    let stderr: Vec<String> = stderr_tail.into();
-    if !status.success() {
-        return JobOutcome::Failed(ytdlp::errors::classify(&stderr, status.code()));
-    }
 
-    let produced = final_path
-        .filter(|p| p.is_file())
-        .or_else(|| fsutil::find_largest_file(paths.out_dir));
-    let Some(produced) = produced else {
-        return JobOutcome::Failed(
-            SyphraError::new(
-                ErrorCode::Unknown,
-                "yt-dlp finished without producing a file (live streams are skipped)",
-            )
-            .with_detail(stderr.join("\n")),
-        );
-    };
+        let produced = final_path
+            .filter(|p| p.is_file())
+            .or_else(|| fsutil::find_largest_file(self.paths.out_dir));
+        let Some(produced) = produced else {
+            return JobOutcome::Failed(
+                SyphraError::new(
+                    ErrorCode::Unknown,
+                    "yt-dlp finished without producing a file (live streams are skipped)",
+                )
+                .with_detail(stderr.join("\n")),
+            );
+        };
 
-    tracker.set_finalizing();
-    emit(tracker.snapshot());
-    match fsutil::move_into_unique(&produced, spec.dest_dir).await {
-        Ok(path) => {
-            let size_bytes = tokio::fs::metadata(&path)
-                .await
-                .ok()
-                .map(|m| m.len() as f64);
-            JobOutcome::Completed(CompletedInfo {
-                file_name: path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                file_path: path.display().to_string(),
-                size_bytes,
-            })
+        tracker.set_finalizing();
+        (self.emit)(tracker.snapshot());
+        match fsutil::move_into_unique(&produced, self.spec.dest_dir).await {
+            Ok(path) => {
+                let size_bytes = tokio::fs::metadata(&path)
+                    .await
+                    .ok()
+                    .map(|m| m.len() as f64);
+                JobOutcome::Completed(CompletedInfo {
+                    file_name: path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    file_path: path.display().to_string(),
+                    size_bytes,
+                })
+            }
+            Err(e) => JobOutcome::Failed(SyphraError::io(
+                "could not move the file into the destination folder",
+                e,
+            )),
         }
-        Err(e) => JobOutcome::Failed(SyphraError::io(
-            "could not move the file into the destination folder",
-            e,
-        )),
     }
 }
 

@@ -18,18 +18,23 @@ pub mod process;
 pub mod queue;
 pub mod settings;
 pub mod store;
+pub mod sync;
+pub mod time;
 pub mod updater;
 pub mod url;
 pub mod ytdlp;
 
+use std::time::Duration;
+
 pub use deps::{DependencyReport, ToolBox, ToolSource, ToolStatus, Toolchain};
 pub use error::{ErrorCode, SyphraError};
-pub use job::{CompletedInfo, DownloadRequest, JobOutcome, JobSpec, StopReason, StopSignal};
+pub use job::{CompletedInfo, JobOutcome, JobSpec, StopReason, StopSignal};
 pub use network::{Browser, CookieMode, CookieSource, NetworkOptions};
 pub use options::{DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, TrimRange};
 pub use preset::Preset;
 pub use queue::{
-    Activity, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob, YtDlpRunner,
+    Activity, DownloadRequest, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob,
+    YtDlpRunner,
 };
 pub use settings::{AppInfo, Settings};
 pub use store::{JobQuery, JobRecord, JobStatus, StatusCounts, StatusFilter, Store};
@@ -45,6 +50,10 @@ pub use ytdlp::progress::{ProgressSnapshot, Stage};
 /// Folder name for app data; matches the Tauri bundle identifier so the CLI
 /// and the app share the same `bin/` and `jobs/` directories.
 pub const APP_IDENTIFIER: &str = "com.syphra.desktop";
+
+/// Shortest time between two progress reports to the UI, for downloads and tool
+/// installs alike (a download's change of stage is always reported).
+pub(crate) const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 
 /// Where `cargo test` writes the generated TypeScript bindings.
 pub(crate) const BINDINGS_DIR: &str =

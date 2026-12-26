@@ -1,7 +1,8 @@
 // Window-wide UI state that more than one component changes: the Settings dialog,
 // and the zoom keys.
-import type { SettingsTab } from "./components/SettingsDialog.svelte";
 import { settings } from "./settings.svelte";
+
+export type SettingsTab = "general" | "tools" | "network" | "help" | "legal" | "about";
 
 /** The zoom steps, as in a browser. */
 export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];

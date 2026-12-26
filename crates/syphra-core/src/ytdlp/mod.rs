@@ -4,6 +4,7 @@ pub mod args;
 pub mod channel;
 pub mod errors;
 pub mod estimate;
+mod json;
 pub mod metadata;
 pub mod progress;
 
@@ -13,10 +14,9 @@ use url::Url;
 
 use crate::{
     deps::Toolchain,
-    error::{ErrorCode, SyphraError},
-    fsutil,
+    error::SyphraError,
+    fsutil, job,
     network::{self, NetworkOptions},
-    process,
 };
 use metadata::ProbeResult;
 
@@ -32,6 +32,11 @@ pub struct Probe {
     pub raw_json: String,
     /// The site only answered once cookies were sent.
     pub used_cookies: bool,
+}
+
+/// A new name for a probe's scratch folder in the jobs folder (see [`probe`]).
+pub fn probe_dir_name() -> String {
+    format!("probe-{}", job::new_job_id())
 }
 
 /// Run `yt-dlp -J` for `url` and parse the result. Cookies follow `net`: sent from
@@ -77,22 +82,17 @@ async fn probe_once(
     let network = network::ytdlp_args(net, use_cookies, scratch_dir).await?;
     let args = args::probe_args(tools, url, &network);
     tracing::debug!(args = ?args::redact_for_log(&args), "probing");
-    let out = process::run_capture(&tools.yt_dlp, &args, PROBE_TIMEOUT)
-        .await
-        .map_err(|e| match e {
-            process::CaptureError::Timeout(_) => {
-                SyphraError::new(ErrorCode::Timeout, "fetching video information timed out")
-            }
-            other => SyphraError::new(ErrorCode::DependencyMissing, other.to_string()),
-        })?;
+    let out = json::run_json(
+        tools,
+        &args,
+        PROBE_TIMEOUT,
+        "fetching video information timed out",
+    )
+    .await?;
 
     for line in &out.stderr {
         tracing::debug!(%line, "yt-dlp probe stderr");
     }
-    if !out.status.success() {
-        return Err(errors::classify(&out.stderr, out.status.code()));
-    }
-    let result =
-        metadata::parse_probe(&out.stdout).map_err(|e| e.with_detail(out.stderr.join("\n")))?;
+    let result = json::answer(&out, metadata::parse_probe)?;
     Ok((result, out.stdout))
 }

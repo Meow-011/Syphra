@@ -23,13 +23,21 @@ use crate::state::AppState;
 /// How long quitting waits for running downloads to stop their yt-dlp processes.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
 
+/// The scratch folder named by `SYPHRA_DATA_DIR`. Debug builds can run against
+/// one (tests, trying things out) without touching the real history and tools;
+/// release builds ignore it.
+pub(crate) fn dev_data_dir() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var_os("SYPHRA_DATA_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Where the database, tools, job folders and logs live.
 fn data_dirs(app: &tauri::App) -> tauri::Result<(PathBuf, PathBuf)> {
-    // Debug builds can run against a scratch folder (tests, trying things out)
-    // without touching the real history and tools.
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("SYPHRA_DATA_DIR").filter(|d| !d.is_empty()) {
-        let dir = PathBuf::from(dir);
+    if let Some(dir) = dev_data_dir() {
         return Ok((dir.clone(), dir.join("logs")));
     }
     Ok((app.path().app_local_data_dir()?, app.path().app_log_dir()?))
@@ -80,41 +88,41 @@ pub fn run() {
         })
         .on_window_event(desktop::on_window_event)
         .invoke_handler(tauri::generate_handler![
-            commands::get_settings,
-            commands::save_settings,
-            commands::app_info,
-            commands::default_download_dir,
-            commands::check_dependencies,
-            commands::check_tool_updates,
-            commands::install_tool,
-            commands::cancel_install,
-            commands::fetch_info,
-            commands::fetch_channel,
-            commands::extract_links,
-            commands::clipboard_links,
-            commands::subscribe_jobs,
-            commands::list_jobs,
-            commands::enqueue_downloads,
-            commands::previous_downloads,
-            commands::pause_job,
-            commands::resume_job,
-            commands::cancel_job,
-            commands::retry_job,
-            commands::retry_failed,
-            commands::move_job_to_front,
-            commands::remove_jobs,
-            commands::undo_remove,
-            commands::copy_job_link,
-            commands::open_job_page,
-            commands::clear_finished,
-            commands::pause_all,
-            commands::resume_all,
-            commands::pick_folder,
-            commands::pick_cookie_file,
-            commands::reveal_path,
-            commands::open_job_file,
-            commands::open_folder,
-            commands::open_github,
+            commands::settings::get_settings,
+            commands::settings::save_settings,
+            commands::settings::app_info,
+            commands::settings::default_download_dir,
+            commands::tools::check_dependencies,
+            commands::tools::check_tool_updates,
+            commands::tools::install_tool,
+            commands::tools::cancel_install,
+            commands::lookup::fetch_info,
+            commands::lookup::fetch_channel,
+            commands::lookup::extract_links,
+            commands::lookup::clipboard_links,
+            commands::jobs::subscribe_jobs,
+            commands::jobs::list_jobs,
+            commands::jobs::enqueue_downloads,
+            commands::jobs::previous_downloads,
+            commands::jobs::pause_job,
+            commands::jobs::resume_job,
+            commands::jobs::cancel_job,
+            commands::jobs::retry_job,
+            commands::jobs::retry_failed,
+            commands::jobs::move_job_to_front,
+            commands::jobs::remove_jobs,
+            commands::jobs::undo_remove,
+            commands::jobs::copy_job_link,
+            commands::jobs::open_job_page,
+            commands::jobs::clear_finished,
+            commands::jobs::pause_all,
+            commands::jobs::resume_all,
+            commands::system::pick_folder,
+            commands::system::pick_cookie_file,
+            commands::system::reveal_path,
+            commands::system::open_job_file,
+            commands::system::open_folder,
+            commands::system::open_github,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Syphra");

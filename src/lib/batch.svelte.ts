@@ -6,6 +6,7 @@ import { api, toSyphraError } from "./api";
 import type { DownloadOptions } from "./bindings/DownloadOptions";
 import type { SyphraError } from "./bindings/SyphraError";
 import { jobs } from "./jobs.svelte";
+import { isLiveStatus } from "./messages";
 
 export type BatchState = "pending" | "fetching" | "queued" | "failed" | "playlist" | "live";
 
@@ -15,8 +16,6 @@ export interface BatchItem {
   title: string | null;
   error: SyphraError | null;
 }
-
-const LIVE = new Set(["is_live", "is_upcoming", "post_live"]);
 
 /** Not tried yet, or failed for a reason that another try can fix (a network error, not an unsupported site). */
 function toQueue(item: BatchItem): boolean {
@@ -89,7 +88,7 @@ class BatchStore {
           }
           const video = info.result.data;
           item.title = video.title;
-          if (LIVE.has(video.liveStatus ?? "")) {
+          if (isLiveStatus(video.liveStatus)) {
             item.state = "live";
             continue;
           }

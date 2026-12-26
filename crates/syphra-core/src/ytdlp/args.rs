@@ -21,15 +21,15 @@ pub(crate) const MARK_FILE: &str = "SYPHRA_F ";
 /// included). Linux and macOS limit each name to 255 bytes, and Thai takes 3 bytes
 /// per character, so the cap there is in bytes.
 #[cfg(windows)]
-pub const OUTPUT_TEMPLATE: &str = "%(title).100s [%(id)s].%(ext)s";
+const OUTPUT_TEMPLATE: &str = "%(title).100s [%(id)s].%(ext)s";
 #[cfg(not(windows))]
-pub const OUTPUT_TEMPLATE: &str = "%(title).150B [%(id)s].%(ext)s";
+const OUTPUT_TEMPLATE: &str = "%(title).150B [%(id)s].%(ext)s";
 /// For clips: the time range (whole seconds) goes into the name, so clips of one
 /// video don't look like the full download.
 #[cfg(windows)]
-pub const CLIP_TEMPLATE: &str = "%(title).90s [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
+const CLIP_TEMPLATE: &str = "%(title).90s [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
 #[cfg(not(windows))]
-pub const CLIP_TEMPLATE: &str = "%(title).140B [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
+const CLIP_TEMPLATE: &str = "%(title).140B [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
 
 /// The other name styles, with the same length caps. Without the id, a second
 /// file of the same name gets " (1)" when it is moved into the folder.
@@ -47,11 +47,9 @@ const CHANNEL_TEMPLATE: &str = "%(channel,uploader|Unknown channel).40s - %(titl
 #[cfg(not(windows))]
 const CHANNEL_TEMPLATE: &str = "%(channel,uploader|Unknown channel).60B - %(title).150B.%(ext)s";
 #[cfg(windows)]
-const CHANNEL_CLIP_TEMPLATE: &str =
-    "%(channel,uploader|Unknown channel).40s - %(title).90s %(section_start)d-%(section_end)ds.%(ext)s";
+const CHANNEL_CLIP_TEMPLATE: &str = "%(channel,uploader|Unknown channel).40s - %(title).90s %(section_start)d-%(section_end)ds.%(ext)s";
 #[cfg(not(windows))]
-const CHANNEL_CLIP_TEMPLATE: &str =
-    "%(channel,uploader|Unknown channel).60B - %(title).140B %(section_start)d-%(section_end)ds.%(ext)s";
+const CHANNEL_CLIP_TEMPLATE: &str = "%(channel,uploader|Unknown channel).60B - %(title).140B %(section_start)d-%(section_end)ds.%(ext)s";
 
 /// The `-o` template: a playlist number first (if any), then the name in the
 /// chosen style. Clips add their time range (whole seconds), so they don't look
@@ -607,9 +605,17 @@ mod tests {
             ..numbered
         };
         let args = run(&clip, prefs(FileNameStyle::Title, None));
-        assert!(has_pair(&args, "-o", &format!("007 - {TITLE_CLIP_TEMPLATE}")));
+        assert!(has_pair(
+            &args,
+            "-o",
+            &format!("007 - {TITLE_CLIP_TEMPLATE}")
+        ));
         let args = run(&clip, prefs(FileNameStyle::ChannelTitle, None));
-        assert!(has_pair(&args, "-o", &format!("007 - {CHANNEL_CLIP_TEMPLATE}")));
+        assert!(has_pair(
+            &args,
+            "-o",
+            &format!("007 - {CHANNEL_CLIP_TEMPLATE}")
+        ));
 
         // Every style names the extension and keeps the title capped.
         for template in [

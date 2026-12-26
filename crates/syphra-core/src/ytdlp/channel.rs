@@ -9,16 +9,16 @@ use serde_json::Value;
 use ts_rs::TS;
 use url::Url;
 
-use super::{args, errors};
+use super::{args, json};
 use crate::{
     deps::Toolchain,
     error::{ErrorCode, SyphraError},
     network::{self, NetworkOptions},
-    process,
 };
 
 const CHANNEL_TIMEOUT: Duration = Duration::from_secs(45);
-/// Picture size asked for: twice the largest size the UI shows it at.
+/// Picture size asked for. The UI shows the picture at 40 px (`.avatar` in
+/// `VideoCard.svelte`); this keeps it sharp at 200% zoom on a 2x screen.
 const AVATAR_PX: u32 = 176;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -60,9 +60,7 @@ fn resized(url: &str, px: u32) -> String {
 }
 
 pub fn parse_channel(json: &str) -> Result<ChannelDetails, SyphraError> {
-    let v: Value = serde_json::from_str(json.trim()).map_err(|e| {
-        SyphraError::new(ErrorCode::Unknown, format!("invalid JSON from yt-dlp: {e}"))
-    })?;
+    let v = json::parse(json)?;
     let thumbnails = v.get("thumbnails").and_then(Value::as_array);
     let size = |t: &Value, key: &str| t.get(key).and_then(Value::as_u64);
     // The banner comes in wide sizes; the picture is the square one.
@@ -82,22 +80,11 @@ pub fn parse_channel(json: &str) -> Result<ChannelDetails, SyphraError> {
         .and_then(|t| t.get("url")?.as_str())
         .filter(|u| u.starts_with("https://") && u.len() <= 2000)
         .map(|u| resized(u, AVATAR_PX));
-    let followers = v
-        .get("channel_follower_count")
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite() && *n >= 0.0)
-        .map(|n| n.round() as u64);
-    let handle = v
-        .get("uploader_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|h| h.starts_with('@') && h.chars().count() <= 64)
-        .map(str::to_owned);
     Ok(ChannelDetails {
         avatar,
         verified: v.get("channel_is_verified").and_then(Value::as_bool) == Some(true),
-        handle,
-        followers,
+        handle: json::channel_handle(&v),
+        followers: json::count(&v, "channel_follower_count"),
     })
 }
 
@@ -115,18 +102,14 @@ pub async fn fetch_channel(
     }
     let args = args::channel_args(tools, url, &network::proxy_args(net));
     tracing::debug!(args = ?args::redact_for_log(&args), "fetching channel details");
-    let out = process::run_capture(&tools.yt_dlp, &args, CHANNEL_TIMEOUT)
-        .await
-        .map_err(|e| match e {
-            process::CaptureError::Timeout(_) => {
-                SyphraError::new(ErrorCode::Timeout, "fetching channel details timed out")
-            }
-            other => SyphraError::new(ErrorCode::DependencyMissing, other.to_string()),
-        })?;
-    if !out.status.success() {
-        return Err(errors::classify(&out.stderr, out.status.code()));
-    }
-    parse_channel(&out.stdout).map_err(|e| e.with_detail(out.stderr.join("\n")))
+    let out = json::run_json(
+        tools,
+        &args,
+        CHANNEL_TIMEOUT,
+        "fetching channel details timed out",
+    )
+    .await?;
+    json::answer(&out, parse_channel)
 }
 
 #[cfg(test)]

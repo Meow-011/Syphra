@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { contextMenu, type MenuItem } from "../contextmenu.svelte";
+  import { closeOnPressOutside, menuItems, moveFocusInMenu } from "../menu";
   import Icon from "./Icon.svelte";
 
   const EDGE = 6;
@@ -11,10 +12,6 @@
   let placed = $state(false);
 
   const current = $derived(contextMenu.current);
-
-  function buttons(): HTMLButtonElement[] {
-    return [...(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
-  }
 
   // Placed after it is drawn (its size is known then), kept inside the window,
   // and opened upwards or leftwards where there isn't room.
@@ -32,23 +29,20 @@
       top = open.y + height + EDGE > innerHeight ? Math.max(EDGE, open.y - height) : open.y;
       placed = true;
       // Unseen until placed, but never `visibility: hidden`: that can't take the focus.
-      buttons()[0]?.focus({ preventScroll: true });
+      menuItems(menu)[0]?.focus({ preventScroll: true });
     })();
   });
 
   // Anything else closes it: a click elsewhere, scrolling, resizing, leaving the window.
   $effect(() => {
     if (!current) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!menu?.contains(event.target as Node)) contextMenu.close(false);
-    };
     const close = () => contextMenu.close(false);
-    document.addEventListener("pointerdown", onPointerDown, true);
+    const stopPress = closeOnPressOutside(() => [menu], close);
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
+      stopPress();
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
@@ -56,31 +50,8 @@
   });
 
   function onKey(event: KeyboardEvent) {
-    const items = buttons();
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    const move = (to: number) => items[(to + items.length) % items.length]?.focus();
-    switch (event.key) {
-      case "ArrowDown":
-        move(at + 1);
-        break;
-      case "ArrowUp":
-        move(at - 1);
-        break;
-      case "Home":
-        move(0);
-        break;
-      case "End":
-        move(items.length - 1);
-        break;
-      case "Escape":
-        contextMenu.close(true);
-        break;
-      case "Tab":
-        contextMenu.close(true);
-        break;
-      default:
-        return;
-    }
+    if (event.key === "Escape" || event.key === "Tab") contextMenu.close(true);
+    else if (!moveFocusInMenu(event, menuItems(menu))) return;
     event.preventDefault();
     event.stopPropagation();
   }

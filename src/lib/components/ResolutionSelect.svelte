@@ -9,6 +9,7 @@
 
 <script lang="ts">
   import { tick } from "svelte";
+  import { closeOnPressOutside } from "../menu";
   import Icon from "./Icon.svelte";
 
   let {
@@ -97,11 +98,7 @@
   // A click anywhere else closes the list.
   $effect(() => {
     if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!root?.contains(event.target as Node)) hide(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    return closeOnPressOutside(() => [root], () => hide(false));
   });
 </script>
 

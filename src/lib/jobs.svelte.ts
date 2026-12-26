@@ -36,7 +36,17 @@ export function isActive(job: JobRecord): boolean {
   return ACTIVE.has(job.status);
 }
 
-export function matchesFilter(job: JobRecord, filter: StatusFilter, search: string): boolean {
+/** When a download ended; one that hasn't, when it was added. */
+export function endedAt(job: JobRecord): number {
+  return job.finishedAt ?? job.createdAt;
+}
+
+/** Finished, and its file is still there to open. */
+export function canOpen(view: JobView): boolean {
+  return view.job.status === "completed" && view.fileExists !== false;
+}
+
+function matchesFilter(job: JobRecord, filter: StatusFilter, search: string): boolean {
   const statusOk =
     filter === "all" ||
     (filter === "active" ? isActive(job) : filter === "finished" ? !isActive(job) : job.status === filter);
@@ -65,7 +75,7 @@ function queueOrder(a: JobView, b: JobView): number {
 function finishedOrder(a: JobView, b: JobView): number {
   const x = a.job;
   const y = b.job;
-  return (y.finishedAt ?? y.createdAt) - (x.finishedAt ?? x.createdAt) || byId(x, y);
+  return endedAt(y) - endedAt(x) || byId(x, y);
 }
 
 /** Downloads just removed, while they can still be put back. */
@@ -77,7 +87,7 @@ export interface Undo {
 
 /** Cancelling deletes what's downloaded so far: worth asking first when there is some.
  *  A paused download may have kept files from an earlier session, so it always asks. */
-export function cancelNeedsConfirm(view: JobView): boolean {
+function cancelNeedsConfirm(view: JobView): boolean {
   if (view.job.status === "paused") return true;
   return view.job.status === "running" && (view.progress?.downloadedBytes ?? 0) > 0;
 }
@@ -217,7 +227,7 @@ class JobStore {
         search: this.search.trim() || null,
         filter,
         limit: PAGE_SIZE,
-        before: last.job.finishedAt ?? last.job.createdAt,
+        before: endedAt(last.job),
       });
       const known = new Set(this.finished.map((v) => v.job.id));
       this.finished.push(...page.jobs.filter((v) => !known.has(v.job.id)));

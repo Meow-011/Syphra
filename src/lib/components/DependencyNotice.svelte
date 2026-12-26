@@ -1,17 +1,17 @@
 <script lang="ts">
-  import type { DependencyReport } from "../bindings/DependencyReport";
   import { formatBytes } from "../format";
   import { toolText } from "../messages";
   import { tools } from "../tools.svelte";
+  import { ui } from "../ui.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import Icon from "./Icon.svelte";
 
-  let { report, onOpenTools }: { report: DependencyReport; onOpenTools: () => void } = $props();
 
+  const report = $derived(tools.report);
   const missing = $derived(tools.missing);
   const autoInstallable = $derived(missing.filter((t) => tools.installable(t)));
   const manualOnly = $derived(missing.filter((t) => !tools.installable(t)));
-  const required = $derived(missing.filter((t) => t !== "deno"));
+  const required = $derived(tools.missingRequired);
   const progressText = $derived.by(() => {
     const state = tools.installing;
     if (!state) return "";
@@ -26,7 +26,7 @@
   });
 </script>
 
-{#if missing.length || report.ytDlpOutdated}
+{#if report && (missing.length || report.ytDlpOutdated)}
   <div class={["notice", required.length ? "danger" : "warn"]} role="status">
     <Icon name="alert" size={18} class="icon" />
     <div class="body">
@@ -78,7 +78,7 @@
             <Icon name="refresh" size={14} class={tools.loading ? "spin" : ""} /> Check again
           </button>
         {/if}
-        <button type="button" class="btn btn-sm btn-ghost" onclick={onOpenTools}>Details</button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick={() => ui.openSettings("tools")}>Details</button>
       </div>
     </div>
   </div>
@@ -107,7 +107,7 @@
   }
 
   .danger {
-    border-color: #3a1d21;
+    border-color: var(--danger-border);
     background: var(--danger-soft);
   }
 
@@ -117,7 +117,7 @@
   }
 
   .warn {
-    border-color: #3d3020;
+    border-color: var(--warn-border);
     background: var(--warn-soft);
   }
 

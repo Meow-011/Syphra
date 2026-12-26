@@ -2,26 +2,24 @@
   import type { DownloadOptions } from "../bindings/DownloadOptions";
   import type { SyphraError } from "../bindings/SyphraError";
   import { COMPATIBLE_MAX_HEIGHT, heightShort, isAudioPreset, languageName, presetTitle } from "../messages";
+  import { modKey } from "../platform";
   import { settings } from "../settings.svelte";
-  import { tools } from "../tools.svelte";
+  import { ui } from "../ui.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import Icon from "./Icon.svelte";
-  import type { SettingsTab } from "./SettingsDialog.svelte";
 
   let {
     options,
     folderError = null,
     onChooseFolder,
-    onOpenSettings,
   }: {
     /** What the next link starts with: the options used last. */
     options: DownloadOptions;
     folderError?: SyphraError | null;
     onChooseFolder: () => void;
-    onOpenSettings: (tab: SettingsTab) => void;
   } = $props();
 
-  const mod = $derived(tools.os === "macos" ? "⌘" : "Ctrl");
+  const mod = $derived(modKey());
   const audio = $derived(isAudioPreset(options.preset));
 
   /** "MP4 video · up to 1080p · Thai subtitles". */
@@ -92,7 +90,7 @@
   {/if}
 
   <div class="more">
-    <button type="button" class="btn btn-xs" onclick={() => onOpenSettings("help")}>
+    <button type="button" class="btn btn-xs" onclick={() => ui.openSettings("help")}>
       <Icon name="help" size={14} /> Help and shortcuts
     </button>
   </div>

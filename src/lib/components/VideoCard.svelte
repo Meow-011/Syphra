@@ -3,7 +3,7 @@
   import type { VideoInfo } from "../bindings/VideoInfo";
   import { channelDetails } from "../channels";
   import { formatAge, formatClock, formatCompact, formatCount, formatDay } from "../format";
-  import { heightShort, plural, siteName } from "../messages";
+  import { heightShort, isLiveStatus, plural, siteName } from "../messages";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let {
@@ -19,7 +19,7 @@
     onClose?: () => void;
   } = $props();
 
-  const live = $derived(["is_live", "is_upcoming", "post_live"].includes(video.liveStatus ?? ""));
+  const live = $derived(isLiveStatus(video.liveStatus));
   const site = $derived(siteName(video.extractor, video.webpageUrl));
   const youtube = $derived(video.extractor.startsWith("Youtube"));
   let thumbFailed = $state(false);

@@ -3,181 +3,26 @@
 //! One file (`syphra.db`) in the app's local data folder. Calls are synchronous and
 //! short (single-row reads and writes); callers run them on background tasks.
 
+mod record;
+
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
+pub use crate::time::now_ms;
 use crate::{
     error::{ErrorCode, SyphraError},
-    options::DownloadOptions,
     settings::Settings,
+    sync,
 };
+use record::ListOrder;
+pub use record::{JobQuery, JobRecord, JobStatus, MAX_PAGE, StatusCounts, StatusFilter};
 
 const SCHEMA_VERSION: i64 = 1;
 const SETTINGS_KEY: &str = "app";
-pub const MAX_PAGE: u32 = 500;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub enum JobStatus {
-    /// Waiting for a free download slot.
-    Queued,
-    Running,
-    /// Stopped by the user or by closing the app; partial files are kept.
-    Paused,
-    Completed,
-    Failed,
-    Cancelled,
-}
-
-impl JobStatus {
-    pub const ALL: [JobStatus; 6] = [
-        Self::Queued,
-        Self::Running,
-        Self::Paused,
-        Self::Completed,
-        Self::Failed,
-        Self::Cancelled,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Running => "running",
-            Self::Paused => "paused",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.as_str() == text)
-    }
-
-    pub fn is_finished(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
-    }
-}
-
-/// One download, as stored and as shown in the history.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct JobRecord {
-    pub id: String,
-    pub url: String,
-    /// Only this position of the playlist at `url` (see `PlaylistEntry::playlist_item`).
-    pub playlist_item: Option<u32>,
-    pub title: String,
-    pub thumbnail: Option<String>,
-    pub options: DownloadOptions,
-    pub dest_dir: String,
-    pub status: JobStatus,
-    /// Fetching the details needed cookies, so the download starts with them.
-    pub use_cookies: bool,
-    pub file_path: Option<String>,
-    pub file_size: Option<f64>,
-    pub error: Option<SyphraError>,
-    /// Milliseconds since the Unix epoch.
-    pub created_at: f64,
-    pub updated_at: f64,
-    pub finished_at: Option<f64>,
-    /// When the job last joined the queue; the queue runs oldest first.
-    pub queued_at: f64,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub enum StatusFilter {
-    #[default]
-    All,
-    /// Queued, running or paused.
-    Active,
-    /// Completed, failed or cancelled.
-    Finished,
-    Completed,
-    Failed,
-    Cancelled,
-}
-
-impl StatusFilter {
-    fn statuses(self) -> &'static [JobStatus] {
-        match self {
-            Self::All => &JobStatus::ALL,
-            Self::Active => &[JobStatus::Queued, JobStatus::Running, JobStatus::Paused],
-            Self::Finished => &[JobStatus::Completed, JobStatus::Failed, JobStatus::Cancelled],
-            Self::Completed => &[JobStatus::Completed],
-            Self::Failed => &[JobStatus::Failed],
-            Self::Cancelled => &[JobStatus::Cancelled],
-        }
-    }
-
-    /// How the jobs are listed, and what [`JobQuery::before`] compares with.
-    fn order(self) -> ListOrder {
-        match self {
-            Self::All => ListOrder::Created,
-            Self::Active => ListOrder::Queue,
-            Self::Finished | Self::Completed | Self::Failed | Self::Cancelled => {
-                ListOrder::Finished
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ListOrder {
-    /// Newest first.
-    Created,
-    /// The order downloads run in: running, then waiting (next first), then paused.
-    Queue,
-    /// Most recently finished first.
-    Finished,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", default)]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct JobQuery {
-    /// Matched against title and link.
-    pub search: Option<String>,
-    pub filter: StatusFilter,
-    /// Page size (at most [`MAX_PAGE`]; 0 means the maximum).
-    pub limit: u32,
-    /// The cursor for the next page (ms): only jobs created before this time, or
-    /// for the finished filters, jobs that finished before it. The active filter
-    /// has no pages: it lists up to [`MAX_PAGE`] jobs in queue order.
-    pub before: Option<f64>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct StatusCounts {
-    pub all: u32,
-    /// Queued, running and paused together (the "active" filter).
-    pub active: u32,
-    pub queued: u32,
-    pub running: u32,
-    pub paused: u32,
-    pub completed: u32,
-    pub failed: u32,
-    pub cancelled: u32,
-}
-
-pub fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_millis() as f64)
-}
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -242,7 +87,7 @@ impl Store {
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+        sync::lock(&self.conn)
     }
 
     pub fn insert_jobs(&self, jobs: &[JobRecord]) -> Result<(), SyphraError> {
@@ -346,10 +191,10 @@ impl Store {
     }
 
     pub fn jobs_with_status(&self, statuses: &[JobStatus]) -> Result<Vec<JobRecord>, SyphraError> {
-        let placeholders = vec!["?"; statuses.len()].join(", ");
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM jobs WHERE status IN ({placeholders}) ORDER BY queued_at, created_at"
+            "SELECT {COLUMNS} FROM jobs WHERE status IN ({}) ORDER BY queued_at, created_at",
+            placeholders(statuses.len())
         ))?;
         let rows = stmt.query_map(
             params_from_iter(statuses.iter().map(|s| s.as_str())),
@@ -358,11 +203,12 @@ impl Store {
         collect(rows)
     }
 
-    pub fn list_jobs(&self, query: &JobQuery) -> Result<Vec<JobRecord>, SyphraError> {
+    /// A page of jobs, and whether more match than the page holds.
+    pub fn list_jobs(&self, query: &JobQuery) -> Result<(Vec<JobRecord>, bool), SyphraError> {
         let statuses = query.filter.statuses();
         let mut sql = format!(
             "SELECT {COLUMNS} FROM jobs WHERE status IN ({})",
-            vec!["?"; statuses.len()].join(", ")
+            placeholders(statuses.len())
         );
         let mut values: Vec<Value> = statuses
             .iter()
@@ -391,24 +237,29 @@ impl Store {
             }
             _ => {}
         }
-        // One row past a full page is allowed: callers use it to tell if there's more.
-        let limit = match query.limit {
+        let page = match query.limit {
             0 => MAX_PAGE,
-            n => n.min(MAX_PAGE + 1),
+            n => n.min(MAX_PAGE),
         };
         let order_by = match order {
             ListOrder::Created => "created_at DESC, id".to_owned(),
-            ListOrder::Queue => "CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, \
+            ListOrder::Queue => {
+                "CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, \
                  queued_at, created_at, id"
-                .to_owned(),
+                    .to_owned()
+            }
             ListOrder::Finished => format!("{FINISHED_KEY} DESC, id"),
         };
-        sql.push_str(&format!(" ORDER BY {order_by} LIMIT {limit}"));
+        // One row past the page tells whether there is more.
+        sql.push_str(&format!(" ORDER BY {order_by} LIMIT {}", page + 1));
 
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(values), decode)?;
-        collect(rows)
+        let mut jobs = collect(rows)?;
+        let has_more = jobs.len() > page as usize;
+        jobs.truncate(page as usize);
+        Ok((jobs, has_more))
     }
 
     /// The newest downloads of any of `urls` (whole videos, not playlist positions).
@@ -416,11 +267,11 @@ impl Store {
         if urls.is_empty() {
             return Ok(Vec::new());
         }
-        let placeholders = vec!["?"; urls.len()].join(", ");
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
-            "SELECT {COLUMNS} FROM jobs WHERE url IN ({placeholders}) AND playlist_item IS NULL
+            "SELECT {COLUMNS} FROM jobs WHERE url IN ({}) AND playlist_item IS NULL
              ORDER BY created_at DESC, id LIMIT {}",
+            placeholders(urls.len()),
             limit.min(MAX_PAGE)
         ))?;
         let rows = stmt.query_map(params_from_iter(urls), decode)?;
@@ -485,6 +336,11 @@ const COLUMNS: &str = "id, url, title, thumbnail, options, dest_dir, status, use
      file_size, error, created_at, updated_at, finished_at, queued_at, playlist_item";
 /// When a finished job finished (older rows without the time fall back to creation).
 const FINISHED_KEY: &str = "COALESCE(finished_at, created_at)";
+
+/// `?, ?, ?` for an `IN (...)` list of `n` values.
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(", ")
+}
 
 struct Encoded {
     options: String,
@@ -563,7 +419,7 @@ fn escape_like(term: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{preset::Preset, settings::Settings};
+    use crate::{options::DownloadOptions, preset::Preset, settings::Settings};
 
     fn job(id: &str, title: &str, status: JobStatus, at: f64) -> JobRecord {
         JobRecord {
@@ -629,6 +485,7 @@ mod tests {
             store
                 .list_jobs(&q)
                 .unwrap()
+                .0
                 .into_iter()
                 .map(|j| j.id)
                 .collect()
@@ -657,14 +514,15 @@ mod tests {
             }),
             ["fail"]
         );
-        assert_eq!(
-            ids(JobQuery {
-                limit: 2,
-                before: Some(300.0),
-                ..JobQuery::default()
-            }),
-            ["q1", "done"]
-        );
+        let page = JobQuery {
+            limit: 2,
+            before: Some(300.0),
+            ..JobQuery::default()
+        };
+        assert_eq!(ids(page.clone()), ["q1", "done"]);
+        // One more matches than the page holds; the full list has nothing beyond.
+        assert!(store.list_jobs(&page).unwrap().1);
+        assert!(!store.list_jobs(&JobQuery::default()).unwrap().1);
 
         let counts = store.count_by_status().unwrap();
         assert_eq!(
@@ -715,6 +573,7 @@ mod tests {
                     ..JobQuery::default()
                 })
                 .unwrap()
+                .0
                 .into_iter()
                 .map(|j| j.id)
                 .collect()
@@ -744,7 +603,12 @@ mod tests {
         let mut new = job("new", "second time", JobStatus::Failed, 200.0);
         new.url = "https://example.com/same".into();
         store
-            .insert_jobs(&[entry, old, new, job("other", "other", JobStatus::Completed, 400.0)])
+            .insert_jobs(&[
+                entry,
+                old,
+                new,
+                job("other", "other", JobStatus::Completed, 400.0),
+            ])
             .unwrap();
         let found: Vec<String> = store
             .jobs_by_url(&["https://example.com/same".into()], 5)

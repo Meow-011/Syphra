@@ -30,6 +30,13 @@ class SettingsStore {
     }
   }
 
+  /** Ask for a download folder, starting at the current one, and save the choice.
+   *  Throws when the folder picker can't be shown. */
+  async pickDestDir(): Promise<void> {
+    const picked = await api.pickFolder(this.destDir || null);
+    if (picked) await this.update((d) => (d.destDir = picked));
+  }
+
   /** Save a change; on failure the previous settings come back and `error` says why. */
   async update(change: (draft: Settings) => void): Promise<boolean> {
     if (!this.value) return false;

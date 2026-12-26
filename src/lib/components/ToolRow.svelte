@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from "../app.svelte";
   import type { Tool } from "../bindings/Tool";
   import { formatBytes } from "../format";
   import { jobs } from "../jobs.svelte";
@@ -6,6 +7,7 @@
   import { tools } from "../tools.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import Icon from "./Icon.svelte";
+  import ProgressBar from "./ProgressBar.svelte";
 
   let { tool }: { tool: Tool } = $props();
 
@@ -75,9 +77,7 @@
     {/if}
     {#if installing}
       <div class="progress">
-        <div class={["bar", { indeterminate: percent == null }]}>
-          <div class="fill" style:width={percent != null ? `${percent}%` : null}></div>
-        </div>
+        <ProgressBar {percent} />
         <span class="small num">{stage}</span>
       </div>
     {/if}
@@ -89,7 +89,7 @@
     {#if installing}
       <button type="button" class="btn btn-xs" onclick={() => tools.cancelInstall()}>Cancel</button>
     {:else if !tools.installable(tool)}
-      {#if tool === "ffmpeg" && tools.os === "macos"}
+      {#if tool === "ffmpeg" && app.os === "macos"}
         <span class="small muted manual">Install with Homebrew:<br /><code>brew install ffmpeg</code></span>
       {:else}
         <span class="small muted manual">No build for this system</span>
@@ -199,35 +199,5 @@
     flex-direction: column;
     gap: 4px;
     margin-top: 6px;
-  }
-
-  .bar {
-    position: relative;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--bar-track);
-    overflow: hidden;
-  }
-
-  .fill {
-    height: 100%;
-    width: 0;
-    background: var(--accent);
-    transition: width 0.2s linear;
-  }
-
-  .indeterminate .fill {
-    position: absolute;
-    width: 30%;
-    animation: slide 1.4s ease-in-out infinite;
-  }
-
-  @keyframes slide {
-    from {
-      left: -30%;
-    }
-    to {
-      left: 100%;
-    }
   }
 </style>

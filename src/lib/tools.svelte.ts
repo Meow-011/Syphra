@@ -1,5 +1,6 @@
 // yt-dlp / FFmpeg / Deno: what is installed, what is newer, and installing.
 import { api, toSyphraError } from "./api";
+import { app } from "./app.svelte";
 import type { DependencyReport } from "./bindings/DependencyReport";
 import type { InstallProgress } from "./bindings/InstallProgress";
 import type { SyphraError } from "./bindings/SyphraError";
@@ -12,6 +13,9 @@ export interface InstallState {
   progress: InstallProgress | null;
 }
 
+/** The tools, in the order they are listed. */
+export const TOOLS: readonly Tool[] = ["ytDlp", "ffmpeg", "deno"];
+
 class ToolsStore {
   report = $state<DependencyReport | null>(null);
   loading = $state(true);
@@ -23,8 +27,6 @@ class ToolsStore {
 
   installing = $state<InstallState | null>(null);
   installError = $state<{ tool: Tool; error: SyphraError } | null>(null);
-  /** Operating system, for tools Syphra can't install everywhere (FFmpeg on macOS). */
-  os = $state("");
 
   status(tool: Tool): ToolStatus | null {
     if (!this.report) return null;
@@ -39,7 +41,7 @@ class ToolsStore {
   installable(tool: Tool): boolean {
     const known = this.update(tool);
     if (known) return known.supported;
-    return !(tool === "ffmpeg" && this.os === "macos");
+    return !(tool === "ffmpeg" && app.os === "macos");
   }
 
   /** Installed tools with a newer release. */
@@ -47,6 +49,11 @@ class ToolsStore {
     return (this.updates ?? [])
       .filter((u) => u.updateAvailable && u.installed != null)
       .map((u) => u.tool);
+  }
+
+  /** Missing or broken tools Syphra can't download without. Deno only helps with YouTube. */
+  get missingRequired(): Tool[] {
+    return this.missing.filter((t) => t !== "deno");
   }
 
   /** Tools that are missing or broken; Deno counts (YouTube needs it). */

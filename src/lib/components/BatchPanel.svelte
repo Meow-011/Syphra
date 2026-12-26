@@ -1,6 +1,6 @@
 <script lang="ts">
   import { batch, type BatchItem } from "../batch.svelte";
-  import { errorText, plural, shortLink } from "../messages";
+  import { errorInfo, plural, shortLink } from "../messages";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let {
@@ -52,7 +52,7 @@
         <span class="text">
           <span class="title" title={item.url}>{item.title ?? shortLink(item.url)}</span>
           {#if item.state === "failed" && item.error}
-            <span class="why">{(errorText[item.error.code] ?? errorText.unknown).title}</span>
+            <span class="why">{errorInfo(item.error.code).title}</span>
           {/if}
         </span>
         <span class={["state", STATE[item.state].tone]}>

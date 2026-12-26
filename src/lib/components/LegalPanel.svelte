@@ -1,8 +1,6 @@
 <script lang="ts">
+  import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
-  import type { SettingsTab } from "./SettingsDialog.svelte";
-
-  let { onGo }: { /** Switch to another settings tab. */ onGo: (tab: SettingsTab) => void } = $props();
 </script>
 
 <div class="prose">
@@ -44,7 +42,7 @@
       <li>
         <strong>Your data stays on this computer.</strong> Settings, the download history (titles, links and file
         locations) and logs are kept in the app's data folder, shown in
-        <button type="button" class="text-link" onclick={() => onGo("about")}>About</button>. Clear finished downloads from
+        <button type="button" class="text-link" onclick={() => ui.openSettings("about")}>About</button>. Clear finished downloads from
         the queue's ⋯ menu, or delete the data folder to remove everything.
       </li>
       <li>
@@ -54,7 +52,7 @@
       </li>
       <li>
         <strong>Cookies</strong> are used only if you turn them on in
-        <button type="button" class="text-link" onclick={() => onGo("network")}>Network &amp; cookies</button>, and only to
+        <button type="button" class="text-link" onclick={() => ui.openSettings("network")}>Network &amp; cookies</button>, and only to
         fetch details and download. Syphra doesn't keep a copy of them or write them to its logs. A cookies.txt file is
         copied for each download, and the copy is deleted afterwards.
       </li>

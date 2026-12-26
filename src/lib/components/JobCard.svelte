@@ -1,30 +1,23 @@
-<script lang="ts" module>
-  /** "2nd", "3rd", "11th", "21st". */
-  export function ordinal(n: number): string {
-    const tens = n % 100;
-    const suffix = tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
-    return `${n}${suffix}`;
-  }
-</script>
-
 <script lang="ts">
   import type { ErrorCode } from "../bindings/ErrorCode";
   import type { JobView } from "../bindings/JobView";
   import {
     formatBytes,
     formatClock,
-    formatClockPrecise,
     formatDateTime,
+    formatOrdinal,
     formatPercent,
     formatSpeed,
     formatWhen,
   } from "../format";
-  import { jobs } from "../jobs.svelte";
-  import { heightShort, isAudioPreset, postprocessorText, presetTag, stageText } from "../messages";
+  import { canOpen, endedAt, isActive, jobs } from "../jobs.svelte";
+  import { COOKIE_ERRORS, heightShort, isAudioPreset, postprocessorText, presetTag, stageText } from "../messages";
+  import { trimText } from "../options";
   import { settings } from "../settings.svelte";
   import { ui } from "../ui.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
+  import ProgressBar from "./ProgressBar.svelte";
 
   let {
     view,
@@ -38,8 +31,6 @@
     tabbable?: boolean;
   } = $props();
 
-  /** Errors where signing in (cookies) is what helps. */
-  const COOKIE_ERRORS: ErrorCode[] = ["loginRequired", "ageRestricted", "membersOnly", "botCheck"];
   /** Errors a newer yt-dlp or a missing tool can explain. */
   const TOOL_ERRORS: ErrorCode[] = ["dependencyMissing", "ffmpegMissing", "forbidden", "unknown"];
 
@@ -47,13 +38,13 @@
   const progress = $derived(view.progress);
   const audioOnly = $derived(isAudioPreset(job.options.preset));
   const stopping = $derived(jobs.stopping[job.id]);
-  const active = $derived(job.status === "queued" || job.status === "running" || job.status === "paused");
+  const active = $derived(isActive(job));
   const fileName = $derived(job.filePath?.split(/[\\/]/).pop() ?? "");
   const missingFile = $derived(job.status === "completed" && view.fileExists === false);
   const confirming = $derived(jobs.confirmCancel === job.id);
   const rowError = $derived(jobs.rowErrors[job.id]);
   const placeText = $derived(
-    position == null ? "Waiting" : position === 0 ? "Starts next" : `${ordinal(position + 1)} in line`,
+    position == null ? "Waiting" : position === 0 ? "Starts next" : `${formatOrdinal(position + 1)} in line`,
   );
 
   /** Where a failed download's fix is, if Syphra has a place for it. */
@@ -88,7 +79,7 @@
 
   function onDoubleClick(event: MouseEvent) {
     if ((event.target as HTMLElement).closest("button, a, input")) return;
-    if (job.status === "completed" && !missingFile) void jobs.open(view);
+    if (canOpen(view)) void jobs.open(view);
   }
 
   /** "MP4 · 1080p · Trim 1:00–2:00" */
@@ -96,7 +87,7 @@
     const o = job.options;
     const out = [presetTag[o.preset]];
     if (!audioOnly && o.maxHeight) out.push(heightShort(o.maxHeight));
-    if (o.trim) out.push(`Trim ${formatClockPrecise(o.trim.start)}–${formatClockPrecise(o.trim.end)}`);
+    if (o.trim) out.push(`Trim ${trimText(o.trim)}`);
     if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`Subtitles ${o.subtitleLangs.join(", ")}`);
     return out.join(" · ");
   });
@@ -117,7 +108,7 @@
     progress != null && ["downloadingVideo", "downloadingAudio", "downloading"].includes(progress.stage),
   );
   const percent = $derived(progress?.percent ?? null);
-  const when = $derived(formatWhen(job.finishedAt ?? job.createdAt));
+  const when = $derived(formatWhen(endedAt(job)));
 
   let thumbFailed = $state(false);
 </script>
@@ -167,16 +158,7 @@
     </div>
 
     {#if job.status === "running"}
-      <div
-        class={["bar", { indeterminate: percent == null }]}
-        role="progressbar"
-        aria-label="Progress of {job.title}"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent ?? undefined}
-      >
-        <div class="fill" style:width={percent != null ? `${percent}%` : null}></div>
-      </div>
+      <ProgressBar {percent} label="Progress of {job.title}" />
       {#if confirming}
         {@render confirmCancel()}
       {:else}
@@ -223,7 +205,7 @@
           <span class="fit file" title={job.filePath}>{fileName}</span>
           {#if job.fileSize != null}<span>{formatBytes(job.fileSize)}</span>{/if}
         {/if}
-        <span title={formatDateTime(job.finishedAt ?? job.createdAt)}>{when}</span>
+        <span title={formatDateTime(endedAt(job))}>{when}</span>
       </p>
     {:else if job.status === "failed" && job.error}
       <ErrorBox error={job.error} variant="inline" action={fix} />
@@ -231,7 +213,7 @@
       <p class="facts num">
         <span class="strong">Cancelled</span>
         <span>Temporary files deleted</span>
-        <span title={formatDateTime(job.finishedAt ?? job.createdAt)}>{when}</span>
+        <span title={formatDateTime(endedAt(job))}>{when}</span>
       </p>
     {/if}
     {#if rowError}
@@ -279,7 +261,7 @@
         <Icon name="close" size={16} />
       </button>
     {:else}
-      {#if job.status === "completed" && !missingFile}
+      {#if canOpen(view)}
         <button type="button" class="btn btn-sm" onclick={() => jobs.open(view)}>
           <Icon name="play" size={13} /> Open
         </button>
@@ -426,40 +408,6 @@
     flex: none;
     font-size: 13px;
     font-weight: 600;
-  }
-
-  .bar {
-    position: relative;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--bar-track);
-    overflow: hidden;
-  }
-
-  .fill {
-    height: 100%;
-    width: 0;
-    background: var(--accent);
-    transition: width 0.2s linear;
-  }
-
-  .bar.paused .fill {
-    background: var(--bar-paused);
-  }
-
-  .indeterminate .fill {
-    position: absolute;
-    width: 30%;
-    animation: slide 1.4s ease-in-out infinite;
-  }
-
-  @keyframes slide {
-    from {
-      left: -30%;
-    }
-    to {
-      left: 100%;
-    }
   }
 
   /* One line per row: the file name and format give way (…) before anything wraps. */

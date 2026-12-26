@@ -19,14 +19,11 @@
 
 <script lang="ts">
   import { devicePixelRatio } from "svelte/reactivity/window";
-  import type { Tool } from "../bindings/Tool";
   import { toolText } from "../messages";
-  import { tools } from "../tools.svelte";
-
-  let { onOpen }: { onOpen: () => void } = $props();
+  import { TOOLS, tools } from "../tools.svelte";
+  import { ui } from "../ui.svelte";
 
   type Level = "ok" | "warn" | "error" | "busy";
-  const ORDER: Tool[] = ["ytDlp", "ffmpeg", "deno"];
 
   const current = $derived.by((): { level: Level; text: string } => {
     const report = tools.report;
@@ -38,7 +35,7 @@
         ? { level: "error", text: "Couldn't check tools" }
         : { level: "busy", text: "Checking tools" };
     }
-    const required = tools.missing.filter((t) => t !== "deno");
+    const required = tools.missingRequired;
     if (required.length) return { level: "error", text: `Missing ${required.map((t) => toolText[t].name).join(", ")}` };
     if (report.ytDlpOutdated) return { level: "warn", text: "yt-dlp is out of date" };
     if (tools.missing.includes("deno")) return { level: "warn", text: "Deno not found" };
@@ -58,7 +55,7 @@
 
   const details = $derived.by(() => {
     if (!tools.report) return "";
-    return ORDER.map((tool) => {
+    return TOOLS.map((tool) => {
       const s = tools.status(tool);
       const name = toolText[tool].name;
       if (!s?.found) return `${name}: not found`;
@@ -72,7 +69,7 @@
 <button
   type="button"
   class={["status", current.level]}
-  onclick={onOpen}
+  onclick={() => ui.openSettings("tools")}
   aria-label={current.text}
   title={[current.text, details, "Click for details"].filter(Boolean).join("\n")}
 >

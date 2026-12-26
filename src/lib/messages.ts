@@ -2,13 +2,20 @@
 import type { Browser } from "./bindings/Browser";
 import type { CookieMode } from "./bindings/CookieMode";
 import type { ErrorCode } from "./bindings/ErrorCode";
-import type { JobStatus } from "./bindings/JobStatus";
 import type { Preset } from "./bindings/Preset";
 import type { Stage } from "./bindings/Stage";
 import type { StatusFilter } from "./bindings/StatusFilter";
 import type { Tool } from "./bindings/Tool";
 
 const COOKIE_HINT = "Turn on cookies from a browser you're signed in to in Settings › Network & cookies.";
+
+/** Errors where signing in (cookies) is what helps. */
+export const COOKIE_ERRORS: readonly ErrorCode[] = ["loginRequired", "ageRestricted", "membersOnly", "botCheck"];
+
+/** What an error code means for the person: a title, and what to try. */
+export function errorInfo(code: ErrorCode): { title: string; hint?: string } {
+  return errorText[code] ?? errorText.unknown;
+}
 
 export const errorText: Record<ErrorCode, { title: string; hint?: string }> = {
   invalidUrl: {
@@ -99,15 +106,6 @@ export const stageText: Record<Stage, string> = {
   downloading: "Downloading",
   processing: "Processing",
   finalizing: "Moving to folder",
-};
-
-export const statusText: Record<JobStatus, string> = {
-  queued: "Queued",
-  running: "Downloading",
-  paused: "Paused",
-  completed: "Completed",
-  failed: "Failed",
-  cancelled: "Cancelled",
 };
 
 export const filterText: Record<StatusFilter, string> = {
@@ -321,6 +319,11 @@ export function heightShort(height: number): string {
   if (height >= 4320) return "8K";
   if (height >= 2160) return "4K";
   return `${height}p`;
+}
+
+/** Live now, not started yet, or just ended and still processing: nothing to download yet. */
+export function isLiveStatus(status: string | null | undefined): boolean {
+  return status === "is_live" || status === "is_upcoming" || status === "post_live";
 }
 
 export const toolText: Record<Tool, { name: string; role: string }> = {

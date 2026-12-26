@@ -42,7 +42,7 @@ pub fn classify(stderr: &[String], exit_code: Option<i32>) -> SyphraError {
 }
 
 /// Classify lower-cased error text. Order matters: the first match wins.
-pub fn classify_text(text: &str) -> ErrorCode {
+fn classify_text(text: &str) -> ErrorCode {
     let has = |needle: &str| text.contains(needle);
     let any = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
 
