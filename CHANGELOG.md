@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-27
+
 The first public version. Syphra is free software under the GNU General Public
 License, version 3 or later.
 
@@ -49,3 +51,6 @@ License, version 3 or later.
 - **Settings** with Help and Legal & privacy pages, a zoom setting, and
   announcements for screen readers.
 - Installers for Windows, macOS and Linux.
+
+[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Meow-011/Syphra/releases/tag/v1.0.0
