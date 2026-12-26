@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import appLogo from "../../assets/brand/Syphra-logo.svg";
   import { api, toSyphraError } from "../api";
   import type { AppInfo } from "../bindings/AppInfo";
   import type { Browser } from "../bindings/Browser";
@@ -122,6 +123,10 @@
 
   function openFolder(path: string) {
     void attempt(() => api.openFolder(path));
+  }
+
+  function openGithub() {
+    void attempt(() => api.openGithub());
   }
 </script>
 
@@ -351,13 +356,47 @@
         </section>
       {:else if tab === "about"}
         <section>
-          <h3>Syphra {info?.version ?? ""}</h3>
-          <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
+          <div class="about-head">
+            <img class="about-logo" src={appLogo} alt="" width="88" height="88" />
+            <div>
+              <h3>Syphra {info?.version ?? ""}</h3>
+              <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
+            </div>
+          </div>
           <p class="text-2">
             A desktop app for saving videos and audio you have the right to download, built on yt-dlp and FFmpeg. Terms
             of use, privacy and licenses are in
             <button type="button" class="text-link" onclick={() => (tab = "legal")}>Legal &amp; privacy</button>.
           </p>
+        </section>
+        <section>
+          <h3>The name</h3>
+          <dl class="names">
+            <div>
+              <dt>Siphon <span class="say">say SY-fon</span></dt>
+              <dd class="text-2">
+                A tube that draws liquid from one place to another, which is just what Syphra does with clips. The word has a
+                technical ring to it, too.
+              </dd>
+            </div>
+            <div>
+              <dt>Syphra <span class="say">say SIF-rah</span></dt>
+              <dd class="text-2">
+                Siphon blended with a hint of Cipher, as in decoding. It stands for working out how a stream is put together,
+                then cleverly drawing it down for you to keep.
+              </dd>
+            </div>
+          </dl>
+        </section>
+        <section>
+          <h3>Made by</h3>
+          <div class="path-row">
+            <span class="label-col">GitHub</span>
+            <span class="path"><span dir="ltr">github.com/Meow-011</span></span>
+            <button type="button" class="btn btn-xs" onclick={openGithub} title="Opens in your browser">
+              <Icon name="external" size={14} /> Open
+            </button>
+          </div>
         </section>
         {#if info}
           <section>
@@ -498,6 +537,48 @@
 
   .text-2 {
     color: var(--text-2);
+  }
+
+  .about-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 4px;
+  }
+
+  .about-logo {
+    flex: none;
+    width: 88px;
+    height: 88px;
+  }
+
+  .about-head h3 {
+    font-size: 16px;
+  }
+
+  /* Where the name comes from: each word, how to say it, what it means. */
+  .names {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+  }
+
+  .names dt {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-weight: 600;
+  }
+
+  .say {
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 400;
+  }
+
+  .names dd {
+    margin: 2px 0 0;
   }
 
   .warn-text {

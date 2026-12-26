@@ -41,6 +41,12 @@
   /* 16% accent over the surface */
   --accent-soft: #331619;
   --on-accent: #ffffff;
+  /* Blood red, darker than the accent, for quiet controls: the scrollbars, the
+     settings button and the footer links. Brighter when touched. Too dim for
+     reading text (about 2:1 at rest), so never use it for body copy. */
+  --blood: #8b1a1a;
+  --blood-hover: #a52222;
+  --blood-active: #c02828;
 
   --warn: #f5a524;
   --warn-soft: #2e2418;
@@ -81,7 +87,42 @@ body {
   /* Thai stacks vowels and tone marks above and below the line. */
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
-  scrollbar-color: #34343b transparent;
+}
+
+/* Scrollbars: a slim rounded blood-red thumb on a clear track, no arrow
+   buttons; it widens and brightens under the pointer and while dragged.
+   (Setting scrollbar-color or scrollbar-width anywhere switches these styles
+   off.) */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  min-height: 40px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-color: var(--blood);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  border-width: 2px;
+  background-color: var(--blood-hover);
+}
+
+::-webkit-scrollbar-thumb:active {
+  border-width: 2px;
+  background-color: var(--blood-active);
+}
+
+::-webkit-scrollbar-button {
+  display: none;
 }
 
 h1,

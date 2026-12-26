@@ -6,11 +6,18 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
-use super::estimate::{self, SizeEstimate};
+use super::estimate::{self, AudioOffer, FormatPick, VideoOffer};
 use crate::error::{ErrorCode, SyphraError};
 
 /// Playlists longer than this are cut (the UI lists every entry).
 pub const MAX_PLAYLIST_ENTRIES: usize = 5000;
+/// Longer descriptions are cut (YouTube allows 5000 characters).
+pub const MAX_DESCRIPTION_CHARS: usize = 5000;
+const MAX_CHAPTERS: usize = 300;
+const MAX_TAGS: usize = 30;
+const MAX_CATEGORIES: usize = 5;
+/// YouTube sends 100 stretches; more would only slow the graph down.
+const MAX_HEAT_POINTS: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -40,8 +47,84 @@ pub struct VideoInfo {
     pub auto_caption_langs: Vec<String>,
     /// The licence the uploader chose, when the site states one.
     pub license: Option<License>,
-    /// Approximate file size per preset and height cap (missing when unknown).
-    pub size_estimates: Vec<SizeEstimate>,
+    /// What each preset and height cap would download, and its approximate size.
+    pub picks: Vec<FormatPick>,
+    /// Resolutions on offer, highest first, with their frame rates and codecs.
+    pub video_offers: Vec<VideoOffer>,
+    /// Audio codecs (and languages) on offer.
+    pub audio_offers: Vec<AudioOffer>,
+    /// Publication day as YYYY-MM-DD, when the site says.
+    pub published: Option<String>,
+    // Counts arrive as JSON numbers, exact far beyond any real count (2^53).
+    #[ts(type = "number | null")]
+    pub view_count: Option<u64>,
+    #[ts(type = "number | null")]
+    pub like_count: Option<u64>,
+    #[ts(type = "number | null")]
+    pub comment_count: Option<u64>,
+    /// Subscribers or followers of the channel.
+    #[ts(type = "number | null")]
+    pub channel_followers: Option<u64>,
+    /// The uploader's description, at most [`MAX_DESCRIPTION_CHARS`] characters.
+    pub description: Option<String>,
+    pub chapters: Vec<Chapter>,
+    pub categories: Vec<String>,
+    pub tags: Vec<String>,
+    /// Viewers must be at least this old (`None`: no limit).
+    pub age_limit: Option<u32>,
+    /// yt-dlp `availability`: public, unlisted, private, needs_auth,
+    /// subscriber_only or premium_only.
+    pub availability: Option<String>,
+    /// The video's language as a code ("en", "ja"), when the site says.
+    pub language: Option<String>,
+    /// The channel's own page, when the site has one.
+    pub channel_url: Option<String>,
+    /// The channel's @handle (YouTube).
+    pub channel_handle: Option<String>,
+    /// The site marks the channel as verified.
+    pub channel_verified: bool,
+    /// Sites that still show dislikes (YouTube stopped in 2021).
+    #[ts(type = "number | null")]
+    pub dislike_count: Option<u64>,
+    /// Song details, for music the site recognises.
+    pub music: Option<Music>,
+    /// How often each part is replayed (YouTube's "most replayed" graph).
+    pub heatmap: Vec<HeatPoint>,
+}
+
+/// Song details some sites attach (YouTube's "Music" section, Bandcamp…).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct Music {
+    pub track: Option<String>,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub release_year: Option<u32>,
+    pub genres: Vec<String>,
+}
+
+/// One stretch of the "most replayed" graph.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct HeatPoint {
+    /// Seconds from the start.
+    pub start: f64,
+    pub end: f64,
+    /// 0 to 1, where 1 is the most replayed stretch.
+    pub value: f64,
+}
+
+/// A named part of a video.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct Chapter {
+    /// Seconds from the start.
+    pub start: f64,
+    pub end: f64,
+    pub title: String,
 }
 
 /// A video's licence as the site reports it.
@@ -135,6 +218,142 @@ fn http_url(s: Option<String>) -> Option<String> {
     s.filter(|u| u.starts_with("https://") || u.starts_with("http://"))
 }
 
+/// A count such as views or likes; sites send integers, now and then floats.
+fn count(v: &Value, key: &str) -> Option<u64> {
+    let n = v.get(key)?.as_f64()?;
+    (n.is_finite() && n >= 0.0).then(|| n.round() as u64)
+}
+
+/// Distinct, non-empty strings of a list field, each cut to `max_chars`.
+fn strings(v: &Value, key: &str, max: usize, max_chars: usize) -> Vec<String> {
+    let mut seen = HashSet::new();
+    v.get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| clip(s, max_chars))
+        .filter(|s| seen.insert(s.to_lowercase()))
+        .take(max)
+        .collect()
+}
+
+/// "20110701" → "2011-07-01".
+fn iso_day(yyyymmdd: &str) -> Option<String> {
+    let s = yyyymmdd.trim();
+    if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (month, day) = (&s[4..6], &s[6..]);
+    let valid = ("01"..="12").contains(&month) && ("01"..="31").contains(&day);
+    valid.then(|| format!("{}-{month}-{day}", &s[..4]))
+}
+
+/// The UTC day of a Unix time, as YYYY-MM-DD (Howard Hinnant's `civil_from_days`).
+fn day_from_unix(secs: i64) -> String {
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// When the video came out: `upload_date`, else `release_date`, else the day of
+/// `timestamp` / `release_timestamp`.
+fn published(v: &Value) -> Option<String> {
+    ["upload_date", "release_date"]
+        .into_iter()
+        .find_map(|key| iso_day(v.get(key)?.as_str()?))
+        .or_else(|| {
+            let secs = ["timestamp", "release_timestamp"]
+                .into_iter()
+                .find_map(|key| v.get(key)?.as_f64())
+                .filter(|s| s.is_finite() && s.abs() < 1e12)?;
+            Some(day_from_unix(secs.floor() as i64))
+        })
+}
+
+/// Song details; `None` unless the site names the track, artist or album
+/// (`release_year` alone is set for all sorts of videos).
+fn music(v: &Value) -> Option<Music> {
+    let one = |key: &str, max_chars: usize| -> Vec<String> {
+        text(v, key)
+            .map(|s| vec![clip(&s, max_chars)])
+            .unwrap_or_default()
+    };
+    let mut artists = strings(v, "artists", 10, 100);
+    if artists.is_empty() {
+        artists = one("artist", 200);
+    }
+    let mut genres = strings(v, "genres", 5, 60);
+    if genres.is_empty() {
+        genres = one("genre", 60);
+    }
+    let music = Music {
+        track: text(v, "track").map(|t| clip(&t, 200)),
+        artists,
+        album: text(v, "album").map(|a| clip(&a, 200)),
+        release_year: v
+            .get("release_year")
+            .and_then(Value::as_u64)
+            .and_then(|y| u32::try_from(y).ok())
+            .filter(|y| (1000..=9999).contains(y)),
+        genres,
+    };
+    let named = music.track.is_some() || !music.artists.is_empty() || music.album.is_some();
+    named.then_some(music)
+}
+
+fn heatmap(v: &Value) -> Vec<HeatPoint> {
+    v.get("heatmap")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_HEAT_POINTS)
+        .filter_map(|p| {
+            let num = |key: &str| p.get(key).and_then(Value::as_f64).filter(|n| n.is_finite());
+            let (start, end, value) = (num("start_time")?, num("end_time")?, num("value")?);
+            (start >= 0.0 && end > start).then(|| HeatPoint {
+                start,
+                end,
+                value: value.clamp(0.0, 1.0),
+            })
+        })
+        .collect()
+}
+
+fn chapters(v: &Value, duration: Option<f64>) -> Vec<Chapter> {
+    let Some(list) = v.get("chapters").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .take(MAX_CHAPTERS)
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let start = c
+                .get("start_time")
+                .and_then(Value::as_f64)
+                .filter(|s| s.is_finite() && *s >= 0.0)?;
+            let end = c
+                .get("end_time")
+                .and_then(Value::as_f64)
+                .or(duration)
+                .filter(|e| e.is_finite() && *e > start)?;
+            let title = text(c, "title")
+                .map(|t| clip(&t, 200))
+                .unwrap_or_else(|| format!("Chapter {}", i + 1));
+            Some(Chapter { start, end, title })
+        })
+        .collect()
+}
+
 /// Parse `yt-dlp -J` output. Field access is lenient: extractors differ in what they fill in.
 pub fn parse_probe(json: &str) -> Result<ProbeResult, SyphraError> {
     let v: Value = serde_json::from_str(json.trim()).map_err(|e| {
@@ -171,7 +390,8 @@ fn parse_video(v: &Value) -> VideoInfo {
         _ => has_video_codec(v),
     };
     let duration = v.get("duration").and_then(Value::as_f64);
-    let size_estimates = estimate::size_estimates(v.get("formats"), duration, &heights);
+    let picks = estimate::format_picks(v.get("formats"), duration, &heights);
+    let (video_offers, audio_offers) = estimate::offers(v.get("formats"));
 
     let id = text(v, "id").unwrap_or_default();
     let thumbnail = text(v, "thumbnail").or_else(|| {
@@ -186,6 +406,10 @@ fn parse_video(v: &Value) -> VideoInfo {
             .and_then(Value::as_bool)
             .map(|live| if live { "is_live" } else { "not_live" }.to_owned())
     });
+    let extractor = text(v, "extractor_key")
+        .or_else(|| text(v, "extractor"))
+        .unwrap_or_else(|| "Generic".to_owned());
+    let channel_followers = channel_followers(v, &extractor);
 
     VideoInfo {
         title: text(v, "title")
@@ -197,9 +421,7 @@ fn parse_video(v: &Value) -> VideoInfo {
         webpage_url: text(v, "webpage_url")
             .or_else(|| text(v, "original_url"))
             .unwrap_or_default(),
-        extractor: text(v, "extractor_key")
-            .or_else(|| text(v, "extractor"))
-            .unwrap_or_else(|| "Generic".to_owned()),
+        extractor,
         live_status,
         max_height: heights.first().copied(),
         heights,
@@ -207,8 +429,55 @@ fn parse_video(v: &Value) -> VideoInfo {
         subtitle_langs: subtitle_langs(v.get("subtitles")),
         auto_caption_langs: auto_caption_langs(v.get("automatic_captions")),
         license: text(v, "license").and_then(|raw| parse_license(&raw)),
-        size_estimates,
+        picks,
+        video_offers,
+        audio_offers,
+        published: published(v),
+        view_count: count(v, "view_count"),
+        like_count: count(v, "like_count"),
+        comment_count: count(v, "comment_count"),
+        channel_followers,
+        description: text(v, "description").map(|d| clip(&d, MAX_DESCRIPTION_CHARS)),
+        chapters: chapters(v, duration),
+        categories: strings(v, "categories", MAX_CATEGORIES, 60),
+        tags: strings(v, "tags", MAX_TAGS, 60),
+        age_limit: v
+            .get("age_limit")
+            .and_then(Value::as_u64)
+            .and_then(|a| u32::try_from(a).ok())
+            .filter(|a| *a > 0),
+        availability: text(v, "availability"),
+        language: text(v, "language").filter(|l| l.len() <= 16),
+        channel_url: http_url(text(v, "channel_url")).or_else(|| http_url(text(v, "uploader_url"))),
+        channel_handle: text(v, "uploader_id")
+            .filter(|h| h.starts_with('@') && h.chars().count() <= 64),
+        channel_verified: v
+            .get("channel_is_verified")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        dislike_count: count(v, "dislike_count"),
+        music: music(v),
+        heatmap: heatmap(v),
         id,
+    }
+}
+
+/// The channel's follower count. On a YouTube video that several channels made
+/// together, yt-dlp reads it from a label such as "6.74 million subscribers"
+/// and keeps only the digits: 674. YouTube spells out exact counts only below
+/// 1,000, so a figure under 1,000 on such a video may be a misread one, and is
+/// left out rather than shown wrong.
+fn channel_followers(v: &Value, extractor: &str) -> Option<u64> {
+    let followers = count(v, "channel_follower_count")?;
+    let youtube = extractor.to_ascii_lowercase().starts_with("youtube");
+    let creators = v
+        .get("creators")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if youtube && creators > 1 && followers < 1000 {
+        None
+    } else {
+        Some(followers)
     }
 }
 
@@ -465,6 +734,166 @@ mod tests {
         assert_eq!(info.duration, Some(19.0));
         assert_eq!(info.subtitle_langs, ["en", "th"]);
         assert_eq!(info.auto_caption_langs, ["en"]);
+    }
+
+    #[test]
+    fn leaves_out_a_misread_follower_count() {
+        let followers = |extractor: &str, creators: &str, n: u64| {
+            let json = format!(
+                r#"{{"id":"c","title":"Collab","extractor_key":"{extractor}",
+                "creators":{creators},"channel_follower_count":{n},"formats":[]}}"#
+            );
+            let ProbeResult::Video(info) = parse_probe(&json).unwrap() else {
+                panic!("expected a video")
+            };
+            info.channel_followers
+        };
+        // A collaboration: "6.74 million subscribers" came back as 674.
+        assert_eq!(followers("Youtube", r#"["STARSHIP","IVE"]"#, 674), None);
+        // Read right, made by one channel, or another site: kept.
+        assert_eq!(
+            followers("Youtube", r#"["STARSHIP","IVE"]"#, 6_740_000),
+            Some(6_740_000)
+        );
+        assert_eq!(followers("Youtube", r#"["jawed"]"#, 674), Some(674));
+        assert_eq!(followers("Vimeo", r#"["A","B"]"#, 674), Some(674));
+    }
+
+    #[test]
+    fn parses_video_details() {
+        let json = r#"{"id":"d","title":"Details","duration":300,
+            "upload_date":"20130312","timestamp":1363046400,
+            "view_count":52345678,"like_count":312000.0,"comment_count":4210,
+            "channel_follower_count":1250000,
+            "description":"  First line\nSecond line  ",
+            "chapters":[
+              {"start_time":0.0,"end_time":42.5,"title":"Intro"},
+              {"start_time":42.5,"end_time":180.0,"title":""},
+              {"start_time":180.0,"title":"Outro"},
+              {"start_time":200.0,"end_time":150.0,"title":"Backwards"}],
+            "categories":["Music"],
+            "tags":["J-pop"," j-pop ","Anime","",null,"Live"],
+            "age_limit":0,"availability":"unlisted","language":"ja","formats":[]}"#;
+        let ProbeResult::Video(info) = parse_probe(json).unwrap() else {
+            panic!()
+        };
+        assert_eq!(info.published.as_deref(), Some("2013-03-12"));
+        assert_eq!(info.view_count, Some(52_345_678));
+        assert_eq!(info.like_count, Some(312_000));
+        assert_eq!(info.comment_count, Some(4210));
+        assert_eq!(info.channel_followers, Some(1_250_000));
+        assert_eq!(info.description.as_deref(), Some("First line\nSecond line"));
+        let chapters: Vec<(f64, f64, &str)> = info
+            .chapters
+            .iter()
+            .map(|c| (c.start, c.end, c.title.as_str()))
+            .collect();
+        // Untitled chapters get a number; a missing end is the video's end; a
+        // chapter ending before it starts is dropped.
+        assert_eq!(
+            chapters,
+            [
+                (0.0, 42.5, "Intro"),
+                (42.5, 180.0, "Chapter 2"),
+                (180.0, 300.0, "Outro"),
+            ]
+        );
+        assert_eq!(info.categories, ["Music"]);
+        assert_eq!(
+            info.tags,
+            ["J-pop", "Anime", "Live"],
+            "repeats and blanks go"
+        );
+        assert_eq!(info.age_limit, None, "0 means no limit");
+        assert_eq!(info.availability.as_deref(), Some("unlisted"));
+        assert_eq!(info.language.as_deref(), Some("ja"));
+    }
+
+    #[test]
+    fn parses_channel_music_and_replays() {
+        let json = r#"{"id":"m","title":"Song","duration":240,
+            "channel_url":"https://www.youtube.com/channel/UCabc","uploader_url":"https://www.youtube.com/@abc",
+            "uploader_id":"@abc","channel_is_verified":true,"dislike_count":12,
+            "track":"Into the Sky","artists":["SawanoHiroyuki[nZk]","Tielle"],"album":"UNICORN",
+            "release_year":2014,
+            "heatmap":[
+              {"start_time":0.0,"end_time":2.4,"value":1.0},
+              {"start_time":2.4,"end_time":4.8,"value":0.25},
+              {"start_time":4.8,"end_time":4.8,"value":0.5},
+              {"start_time":4.8,"end_time":7.2,"value":1.7}]}"#;
+        let ProbeResult::Video(info) = parse_probe(json).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            info.channel_url.as_deref(),
+            Some("https://www.youtube.com/channel/UCabc")
+        );
+        assert_eq!(info.channel_handle.as_deref(), Some("@abc"));
+        assert!(info.channel_verified);
+        assert_eq!(info.dislike_count, Some(12));
+        let music = info.music.unwrap();
+        assert_eq!(music.track.as_deref(), Some("Into the Sky"));
+        assert_eq!(music.artists, ["SawanoHiroyuki[nZk]", "Tielle"]);
+        assert_eq!(music.album.as_deref(), Some("UNICORN"));
+        assert_eq!(music.release_year, Some(2014));
+        // Empty stretches go; values stay within 0–1.
+        let values: Vec<f64> = info.heatmap.iter().map(|p| p.value).collect();
+        assert_eq!(values, [1.0, 0.25, 1.0]);
+
+        // A handle that isn't one, a year without a song: neither shown.
+        let json =
+            r#"{"id":"n","uploader_id":"UCxyz","release_year":2020,"artist":"Someone, Else"}"#;
+        let ProbeResult::Video(info) = parse_probe(json).unwrap() else {
+            panic!()
+        };
+        assert_eq!(info.channel_handle, None);
+        assert!(!info.channel_verified);
+        assert_eq!(info.music.unwrap().artists, ["Someone, Else"]);
+        let json = r#"{"id":"o","release_year":2020}"#;
+        let ProbeResult::Video(info) = parse_probe(json).unwrap() else {
+            panic!()
+        };
+        assert_eq!(info.music, None);
+    }
+
+    #[test]
+    fn publication_day_falls_back_to_the_timestamp() {
+        let day = |json: &str| {
+            let ProbeResult::Video(info) = parse_probe(json).unwrap() else {
+                panic!()
+            };
+            info.published
+        };
+        // archive.org: both; the date wins.
+        assert_eq!(
+            day(r#"{"id":"a","upload_date":"20110701","timestamp":1309554623}"#).as_deref(),
+            Some("2011-07-01")
+        );
+        assert_eq!(
+            day(r#"{"id":"b","timestamp":1309554623}"#).as_deref(),
+            Some("2011-07-01")
+        );
+        assert_eq!(
+            day(r#"{"id":"c","upload_date":"2011-07","release_timestamp":951782400}"#).as_deref(),
+            Some("2000-02-29"),
+            "a malformed date gives way to the release time"
+        );
+        assert_eq!(day(r#"{"id":"d","upload_date":"20111340"}"#), None);
+        assert_eq!(day_from_unix(0), "1970-01-01");
+        assert_eq!(day_from_unix(-86_400), "1969-12-31");
+        assert_eq!(day_from_unix(4_102_444_800), "2100-01-01");
+    }
+
+    #[test]
+    fn long_descriptions_are_cut() {
+        let long = "word ".repeat(3000);
+        let json = serde_json::json!({"id":"l","title":"Long","description":long}).to_string();
+        let ProbeResult::Video(info) = parse_probe(&json).unwrap() else {
+            panic!()
+        };
+        let description = info.description.unwrap();
+        assert!(description.chars().count() <= MAX_DESCRIPTION_CHARS + 1);
+        assert!(description.ends_with('…'));
     }
 
     #[test]

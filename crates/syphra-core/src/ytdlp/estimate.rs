@@ -1,9 +1,10 @@
-//! Download size estimates. For each preset and height cap this picks the formats
-//! yt-dlp would pick (the `-f` / `-S` arguments in `preset.rs`, then yt-dlp's own
-//! default sort order) and adds up their sizes. Only an estimate: sites often
-//! report approximate sizes, and some report none, in which case there is none.
+//! What each preset would download. For each preset and height cap this picks the
+//! formats yt-dlp would pick (the `-f` / `-S` arguments in `preset.rs`, then
+//! yt-dlp's own default sort order), describes their streams and adds up their
+//! sizes. Only an estimate: sites often report approximate sizes, and some report
+//! none, in which case the size is unknown. Also sums up the formats on offer.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -17,6 +18,10 @@ pub const STANDARD_HEIGHTS: [u32; 7] = [4320, 2160, 1440, 1080, 720, 480, 360];
 /// Typical average bitrate of LAME's best VBR setting (`--audio-quality 0`), bits/s.
 const MP3_V0_BITS_PER_SEC: f64 = 245_000.0;
 
+/// Resolutions and audio tracks listed at most.
+const MAX_VIDEO_OFFERS: usize = 12;
+const MAX_AUDIO_OFFERS: usize = 12;
+
 /// Ranks of the limits in the compatible preset's sort (`vcodec:h264`, `acodec:aac`)
 /// and of yt-dlp's default `hdr:12`.
 const H264: f64 = 5.0;
@@ -25,20 +30,88 @@ const HDR12: f64 = 7.0;
 /// Rank of the codec "none" (no such stream).
 const NO_CODEC: f64 = 0.5;
 
+/// What a preset and height cap are expected to download.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = crate::BINDINGS_DIR)]
-pub struct SizeEstimate {
+pub struct FormatPick {
     pub preset: Preset,
     /// The height cap it is for (`None`: no cap). Audio presets have one entry, `None`.
     pub max_height: Option<u32>,
     /// Resolution (shorter side) of the video expected; `None` for audio.
     pub height: Option<u32>,
-    /// Approximate size of the whole file, in bytes.
-    pub bytes: f64,
+    /// Approximate size of the whole file, in bytes; `None` when the site doesn't
+    /// report enough to tell.
+    pub bytes: Option<f64>,
+    /// The video stream; `None` for audio presets.
+    pub video: Option<VideoStream>,
+    /// The audio stream as downloaded, before any conversion to MP3.
+    pub audio: Option<AudioStream>,
+    /// Extension of the finished file ("mp4", "mkv", "m4a", "opus", "mp3"…), when known.
+    pub ext: Option<String>,
 }
 
-/// What format selection needs to know about one entry of `formats`.
+/// A video stream as the site describes it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct VideoStream {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    /// Codec family ("av1", "vp9", "h265", "h264"…), or the site's own name for others.
+    pub codec: Option<String>,
+    /// "SDR", "HDR10", "HLG", "DV"…, when the site says.
+    pub dynamic_range: Option<String>,
+    /// Kbit/s.
+    pub bitrate: Option<f64>,
+}
+
+/// An audio stream as the site describes it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct AudioStream {
+    /// Codec family ("opus", "aac", "mp3"…), or the site's own name for others.
+    pub codec: Option<String>,
+    /// Kbit/s.
+    pub bitrate: Option<f64>,
+    /// Hz.
+    pub sample_rate: Option<f64>,
+    pub channels: Option<u32>,
+    /// Language code of the track, when the site says (videos with dubbed tracks).
+    pub language: Option<String>,
+}
+
+/// One resolution on offer.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct VideoOffer {
+    /// Shorter side in pixels.
+    pub height: u32,
+    /// Highest frame rate at this resolution.
+    pub fps: Option<f64>,
+    /// Codec families at this resolution, best first (empty when the site doesn't say).
+    pub codecs: Vec<String>,
+    /// Some rendition at this resolution is HDR.
+    pub hdr: bool,
+}
+
+/// One audio codec on offer (per language, for videos with several audio tracks).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct AudioOffer {
+    pub codec: String,
+    /// Highest bitrate on offer, kbit/s.
+    pub bitrate: Option<f64>,
+    pub channels: Option<u32>,
+    pub language: Option<String>,
+}
+
+/// What format selection needs to know about one entry of `formats`, plus what
+/// describes its streams.
 #[derive(Debug, Clone, Default)]
 struct Format {
     /// Shorter side in pixels, like yt-dlp's `res` (0 when unknown).
@@ -48,12 +121,20 @@ struct Format {
     /// Codec ranks in yt-dlp's order (higher is better; `None`: not reported).
     vcodec: Option<f64>,
     acodec: Option<f64>,
+    vcodec_name: String,
     acodec_name: String,
+    ext: String,
     video_ext: f64,
     audio_ext: f64,
+    width: Option<u32>,
+    height: Option<u32>,
     fps: Option<f64>,
     hdr: Option<f64>,
+    dynamic_range: Option<String>,
     channels: Option<f64>,
+    /// Hz.
+    asr: Option<f64>,
+    language: Option<String>,
     preference: f64,
     language_preference: f64,
     quality: f64,
@@ -61,6 +142,7 @@ struct Format {
     reported_size: Option<f64>,
     /// Kbit/s.
     tbr: Option<f64>,
+    vbr: Option<f64>,
     abr: Option<f64>,
     proto: f64,
 }
@@ -76,6 +158,35 @@ impl Format {
     /// Bytes of the audio stream alone, for a format that also carries video.
     fn audio_size(&self, duration: Option<f64>) -> Option<f64> {
         Some(self.abr? * 125.0 * duration?).filter(|s| *s > 0.0)
+    }
+
+    fn video_stream(&self) -> VideoStream {
+        VideoStream {
+            width: self.width,
+            height: self.height,
+            fps: self.fps.filter(|n| *n > 0.0),
+            codec: codec_family(&self.vcodec_name),
+            dynamic_range: self.dynamic_range.clone(),
+            // A file with sound reports its total bitrate, not the video's.
+            bitrate: self.vbr.or(if self.has_audio { None } else { self.tbr }),
+        }
+    }
+
+    fn audio_stream(&self) -> AudioStream {
+        AudioStream {
+            codec: codec_family(&self.acodec_name),
+            bitrate: self.abr.or(if self.has_video { None } else { self.tbr }),
+            sample_rate: self.asr,
+            channels: self.channel_count(),
+            language: self.language.clone(),
+        }
+    }
+
+    fn channel_count(&self) -> Option<u32> {
+        self.channels
+            .map(|c| c.round())
+            .filter(|c| *c >= 1.0 && *c <= 64.0)
+            .map(|c| c as u32)
     }
 }
 
@@ -135,6 +246,69 @@ fn acodec_rank(codec: &str) -> f64 {
     } else {
         1.0
     }
+}
+
+/// The family of a codec as sites write it ("avc1.640028" → "h264", "mp4a.40.2" →
+/// "aac"); the name's first part for others; `None` for "none" or no codec.
+fn codec_family(raw: &str) -> Option<String> {
+    let c = raw.trim().to_ascii_lowercase();
+    if c.is_empty() || c == "none" {
+        return None;
+    }
+    let family = if starts_with_any(&c, &["av01", "av1"]) {
+        "av1"
+    } else if starts_with_any(&c, &["vp09", "vp9"]) {
+        "vp9"
+    } else if starts_with_any(&c, &["hev", "hvc", "h265", "x265"]) {
+        "h265"
+    } else if starts_with_any(&c, &["avc", "h264", "x264"]) {
+        "h264"
+    } else if starts_with_any(&c, &["vp08", "vp8"]) {
+        "vp8"
+    } else if c.starts_with("mp4v") {
+        "mpeg4"
+    } else if c.starts_with("theora") {
+        "theora"
+    } else if c.starts_with("opus") {
+        "opus"
+    } else if c.starts_with("vorbis") {
+        "vorbis"
+    } else if starts_with_any(&c, &["mp4a", "aac"]) {
+        "aac"
+    } else if c.starts_with("mp3") {
+        "mp3"
+    } else if c.starts_with("flac") {
+        "flac"
+    } else if c.starts_with("alac") {
+        "alac"
+    } else if starts_with_any(&c, &["ec-3", "eac3", "e-ac-3", "eac-3", "ec3"]) {
+        "eac3"
+    } else if starts_with_any(&c, &["ac-4", "ac4"]) {
+        "ac4"
+    } else if starts_with_any(&c, &["ac-3", "ac3"]) {
+        "ac3"
+    } else if c.starts_with("dts") {
+        "dts"
+    } else if starts_with_any(&c, &["pcm", "wav", "lpcm"]) {
+        "pcm"
+    } else {
+        let name: String = c.split('.').next().unwrap_or(&c).chars().take(16).collect();
+        return Some(name);
+    };
+    Some(family.to_owned())
+}
+
+/// The file `-x` makes from an audio stream it keeps as it is (yt-dlp's
+/// `FFmpegExtractAudio` with the "best" codec); other codecs become MP3.
+fn extracted_ext(codec: Option<&str>) -> Option<String> {
+    let ext = match codec? {
+        "aac" | "alac" => "m4a",
+        "opus" => "opus",
+        "vorbis" => "ogg",
+        "flac" => "flac",
+        _ => "mp3",
+    };
+    Some(ext.to_owned())
 }
 
 fn video_ext_rank(ext: &str) -> f64 {
@@ -198,6 +372,12 @@ fn string<'a>(f: &'a Value, key: &str) -> Option<&'a str> {
     f.get(key).and_then(Value::as_str)
 }
 
+fn pixels(f: &Value, key: &str) -> Option<u32> {
+    num(f, key)
+        .filter(|n| *n > 0.0 && *n < 100_000.0)
+        .map(|n| n.round() as u32)
+}
+
 /// The shorter side of a rendition, as yt-dlp's `res` sort field measures it.
 pub(crate) fn resolution(f: &Value) -> Option<u32> {
     let dims: Vec<f64> = ["height", "width"]
@@ -229,26 +409,49 @@ fn parse_format(f: &Value) -> Option<Format> {
         Some("none") => Some(NO_CODEC),
         Some(c) => Some(rank(c)),
     };
+    let dynamic_range = string(f, "dynamic_range")
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && d.len() <= 16);
+    let language = string(f, "language")
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && l.len() <= 16);
     Some(Format {
         res: resolution(f).unwrap_or(0),
         has_video,
         has_audio,
         vcodec: rank_codec(vcodec, vcodec_rank),
         acodec: rank_codec(acodec, acodec_rank),
+        vcodec_name: vcodec.unwrap_or("").to_owned(),
         acodec_name: acodec.unwrap_or("").to_owned(),
+        ext: ext.trim().to_ascii_lowercase(),
         video_ext: video_ext_rank(video_ext),
         audio_ext: audio_ext_rank(audio_ext),
+        width: pixels(f, "width"),
+        height: pixels(f, "height"),
         fps: num(f, "fps"),
-        hdr: string(f, "dynamic_range").map(hdr_rank),
+        hdr: dynamic_range.map(hdr_rank),
+        dynamic_range: dynamic_range.map(str::to_owned),
         channels: num(f, "audio_channels"),
+        asr: num(f, "asr").filter(|n| *n > 0.0),
+        language: language.map(str::to_owned),
         preference: num(f, "preference").unwrap_or(-1.0),
         language_preference: num(f, "language_preference").unwrap_or(-1.0),
         quality: num(f, "quality").unwrap_or(-1.0),
         reported_size: num(f, "filesize").or_else(|| num(f, "filesize_approx")),
         tbr: num(f, "tbr"),
-        abr: num(f, "abr"),
+        vbr: num(f, "vbr").filter(|n| *n > 0.0),
+        abr: num(f, "abr").filter(|n| *n > 0.0),
         proto: proto_rank(string(f, "protocol").unwrap_or("")),
     })
+}
+
+fn parse_formats(formats: Option<&Value>) -> Vec<Format> {
+    formats
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(parse_format)
+        .collect()
 }
 
 /// One sort field in yt-dlp's manner: unknown values last; with a limit, values at
@@ -328,65 +531,117 @@ fn audio_only(f: &Format) -> bool {
 
 /// `-f bv*+ba/b`: the best video (with or without sound) plus the best audio-only
 /// format; just the video when it already has sound; else the best single file.
-fn video_and_audio(formats: &[Format], sort: Sort, duration: Option<f64>) -> Option<(f64, u32)> {
+/// When every format lacks video, or every one lacks sound, `b` takes the best of
+/// them all (yt-dlp's rule for such "incomplete" format lists).
+fn video_and_audio(formats: &[Format], sort: Sort) -> Option<Vec<&Format>> {
     let video = best(formats, sort, |f| f.has_video);
     let audio = best(formats, sort, audio_only);
-    let chosen = match (video, audio) {
+    Some(match (video, audio) {
         (Some(v), Some(_)) if v.has_audio => vec![v],
         (Some(v), Some(a)) => vec![v, a],
-        _ => vec![best(formats, sort, |f| f.has_video && f.has_audio)?],
-    };
-    let bytes = chosen
-        .iter()
-        .map(|f| f.size(duration))
-        .sum::<Option<f64>>()?;
-    Some((bytes, chosen[0].res))
+        _ => {
+            let incomplete =
+                formats.iter().all(|f| !f.has_video) || formats.iter().all(|f| !f.has_audio);
+            let single = best(formats, sort, |f| f.has_video && f.has_audio)
+                .or_else(|| incomplete.then(|| best(formats, sort, |_| true)).flatten())?;
+            vec![single]
+        }
+    })
 }
 
-fn audio_preset(
+fn video_pick(
+    preset: Preset,
+    cap: Option<u32>,
+    chosen: &[&Format],
+    duration: Option<f64>,
+) -> FormatPick {
+    let video = chosen.iter().find(|f| f.has_video);
+    // The audio-only format when two are merged, else the single file's sound.
+    let audio = chosen.iter().rev().find(|f| f.has_audio);
+    let ext = if chosen.len() > 1 {
+        Some(
+            if preset == Preset::Compatible {
+                "mp4"
+            } else {
+                "mkv"
+            }
+            .to_owned(),
+        )
+    } else {
+        chosen
+            .first()
+            .map(|f| f.ext.clone())
+            .filter(|e| !e.is_empty())
+    };
+    FormatPick {
+        preset,
+        max_height: cap,
+        height: video.map(|f| f.res).filter(|r| *r > 0),
+        bytes: chosen.iter().map(|f| f.size(duration)).sum::<Option<f64>>(),
+        video: video.map(|f| f.video_stream()),
+        audio: audio.map(|f| f.audio_stream()),
+        ext,
+    }
+}
+
+fn audio_pick(
     preset: Preset,
     formats: &[Format],
     sort: Sort,
     duration: Option<f64>,
-) -> Option<f64> {
+) -> Option<FormatPick> {
     let any_audio = || best(formats, sort, audio_only);
     let single_file = || best(formats, sort, |f| f.has_video && f.has_audio);
-    match preset {
+    let (source, bytes, ext) = match preset {
         // `-f ba[acodec^=mp4a]/ba/b -x`: the stream is kept as it is.
         Preset::AudioOriginal => {
-            match best(formats, sort, |f| {
+            let source = best(formats, sort, |f| {
                 audio_only(f) && f.acodec_name.starts_with("mp4a")
             })
             .or_else(any_audio)
-            {
-                Some(f) => f.size(duration),
-                None => single_file()?.audio_size(duration),
-            }
+            .or_else(single_file)?;
+            let bytes = if audio_only(source) {
+                source.size(duration)
+            } else {
+                source.audio_size(duration)
+            };
+            let ext = extracted_ext(codec_family(&source.acodec_name).as_deref());
+            (source, bytes, ext)
         }
         // `-f ba/b -x --audio-format mp3 --audio-quality 0`: converted unless already MP3.
         _ => {
             let source = any_audio().or_else(single_file)?;
-            if audio_only(source) && source.acodec_name.to_ascii_lowercase().starts_with("mp3") {
-                return source.size(duration);
-            }
-            Some(duration? * MP3_V0_BITS_PER_SEC / 8.0).filter(|b| *b > 0.0)
+            let bytes = if audio_only(source)
+                && source.acodec_name.to_ascii_lowercase().starts_with("mp3")
+            {
+                source.size(duration)
+            } else {
+                duration
+                    .map(|d| d * MP3_V0_BITS_PER_SEC / 8.0)
+                    .filter(|b| *b > 0.0)
+            };
+            (source, bytes, Some("mp3".to_owned()))
         }
-    }
+    };
+    Some(FormatPick {
+        preset,
+        max_height: None,
+        height: None,
+        bytes,
+        video: None,
+        audio: source.has_audio.then(|| source.audio_stream()),
+        ext,
+    })
 }
 
-/// Estimates for every preset, for no cap and for each of `heights` and the
+/// What every preset would download, for no cap and for each of `heights` and the
 /// standard caps. `formats` is the `formats` array of `yt-dlp -J`.
-pub fn size_estimates(
+pub fn format_picks(
     formats: Option<&Value>,
     duration: Option<f64>,
     heights: &[u32],
-) -> Vec<SizeEstimate> {
-    let formats: Vec<Format> = formats
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(parse_format)
-        .collect();
+) -> Vec<FormatPick> {
+    let formats = parse_formats(formats);
     if formats.is_empty() {
         return Vec::new();
     }
@@ -414,13 +669,8 @@ pub fn size_estimates(
                     max_res: cap,
                 },
             };
-            if let Some((bytes, res)) = video_and_audio(&formats, sort, duration) {
-                out.push(SizeEstimate {
-                    preset,
-                    max_height: cap,
-                    height: (res > 0).then_some(res),
-                    bytes,
-                });
+            if let Some(chosen) = video_and_audio(&formats, sort) {
+                out.push(video_pick(preset, cap, &chosen, duration));
             }
         }
     }
@@ -429,16 +679,110 @@ pub fn size_estimates(
         max_res: None,
     };
     for preset in [Preset::AudioOriginal, Preset::Mp3] {
-        if let Some(bytes) = audio_preset(preset, &formats, plain, duration) {
-            out.push(SizeEstimate {
-                preset,
-                max_height: None,
-                height: None,
-                bytes,
-            });
-        }
+        out.extend(audio_pick(preset, &formats, plain, duration));
     }
     out
+}
+
+/// What one resolution offers, gathered over its formats.
+#[derive(Default)]
+struct Rendition {
+    fps: Option<f64>,
+    /// Codec families with their ranks.
+    codecs: Vec<(f64, String)>,
+    hdr: bool,
+}
+
+/// One audio track (codec and language), gathered over its formats.
+struct Track {
+    codec: String,
+    language: Option<String>,
+    rank: f64,
+    bitrate: Option<f64>,
+    channels: Option<u32>,
+}
+
+/// The resolutions (highest first) and audio codecs (best first) on offer.
+pub fn offers(formats: Option<&Value>) -> (Vec<VideoOffer>, Vec<AudioOffer>) {
+    let formats = parse_formats(formats);
+
+    let mut by_res: BTreeMap<u32, Rendition> = BTreeMap::new();
+    for f in formats.iter().filter(|f| f.has_video && f.res > 0) {
+        let seen = by_res.entry(f.res).or_default();
+        let rate = f.fps.filter(|n| *n > 0.0);
+        if rate > seen.fps {
+            seen.fps = rate;
+        }
+        if let Some(family) = codec_family(&f.vcodec_name)
+            && !seen.codecs.iter().any(|(_, c)| *c == family)
+        {
+            seen.codecs.push((vcodec_rank(&f.vcodec_name), family));
+        }
+        seen.hdr |= f
+            .dynamic_range
+            .as_deref()
+            .is_some_and(|d| !d.eq_ignore_ascii_case("sdr"));
+    }
+    let video = by_res
+        .into_iter()
+        .rev()
+        .take(MAX_VIDEO_OFFERS)
+        .map(|(height, mut seen)| {
+            seen.codecs.sort_by(|a, b| b.0.total_cmp(&a.0));
+            VideoOffer {
+                height,
+                fps: seen.fps,
+                codecs: seen.codecs.into_iter().map(|(_, c)| c).collect(),
+                hdr: seen.hdr,
+            }
+        })
+        .collect();
+
+    // DRC and other variants of a codec merge into one track per language.
+    let mut tracks: Vec<Track> = Vec::new();
+    for f in formats.iter().filter(|f| f.has_audio) {
+        let Some(codec) = codec_family(&f.acodec_name) else {
+            continue;
+        };
+        let stream = f.audio_stream();
+        match tracks
+            .iter_mut()
+            .find(|t| t.codec == codec && t.language == f.language)
+        {
+            Some(track) => {
+                if stream.bitrate > track.bitrate {
+                    track.bitrate = stream.bitrate;
+                }
+                if stream.channels > track.channels {
+                    track.channels = stream.channels;
+                }
+            }
+            None => tracks.push(Track {
+                codec,
+                language: f.language.clone(),
+                rank: acodec_rank(&f.acodec_name),
+                bitrate: stream.bitrate,
+                channels: stream.channels,
+            }),
+        }
+    }
+    tracks.sort_by(|a, b| {
+        a.language
+            .cmp(&b.language)
+            .then(b.rank.total_cmp(&a.rank))
+            .then(b.bitrate.partial_cmp(&a.bitrate).unwrap_or(Ordering::Equal))
+    });
+    let audio = tracks
+        .into_iter()
+        .take(MAX_AUDIO_OFFERS)
+        .map(|t| AudioOffer {
+            codec: t.codec,
+            bitrate: t.bitrate,
+            channels: t.channels,
+            language: t.language,
+        })
+        .collect();
+    (video, audio)
 }
 
 #[cfg(test)]
@@ -449,64 +793,109 @@ mod tests {
     fn youtube() -> Value {
         serde_json::json!([
             {"format_id":"sb0","ext":"mhtml","vcodec":"none","acodec":"none","protocol":"mhtml"},
-            {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":3_000_000,"tbr":129.5,"protocol":"https","audio_ext":"m4a","video_ext":"none"},
-            {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","filesize":3_200_000,"tbr":135.0,"protocol":"https","audio_ext":"webm","video_ext":"none"},
-            {"format_id":"18","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"filesize_approx":10_000_000,"protocol":"https"},
-            {"format_id":"134","ext":"mp4","vcodec":"avc1.4d401e","acodec":"none","width":640,"height":360,"filesize":5_000_000,"protocol":"https"},
-            {"format_id":"243","ext":"webm","vcodec":"vp9","acodec":"none","width":640,"height":360,"filesize":4_000_000,"protocol":"https"},
-            {"format_id":"136","ext":"mp4","vcodec":"avc1.4d401f","acodec":"none","width":1280,"height":720,"filesize":20_000_000,"protocol":"https"},
-            {"format_id":"247","ext":"webm","vcodec":"vp9","acodec":"none","width":1280,"height":720,"filesize":15_000_000,"protocol":"https"},
-            {"format_id":"137","ext":"mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"filesize":40_000_000,"protocol":"https"},
-            {"format_id":"248","ext":"webm","vcodec":"vp9","acodec":"none","width":1920,"height":1080,"filesize":30_000_000,"protocol":"https"},
-            {"format_id":"399","ext":"mp4","vcodec":"av01.0.08M.08","acodec":"none","width":1920,"height":1080,"filesize":25_000_000,"protocol":"https"},
-            {"format_id":"313","ext":"webm","vcodec":"vp9","acodec":"none","width":3840,"height":2160,"filesize":150_000_000,"protocol":"https"},
-            {"format_id":"401","ext":"mp4","vcodec":"av01.0.12M.08","acodec":"none","width":3840,"height":2160,"filesize":120_000_000,"protocol":"https"}
+            {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","filesize":3_000_000,"tbr":129.5,"abr":129.5,"asr":44100,"audio_channels":2,"protocol":"https","audio_ext":"m4a","video_ext":"none"},
+            {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","filesize":3_200_000,"tbr":135.0,"abr":135.0,"asr":48000,"audio_channels":2,"protocol":"https","audio_ext":"webm","video_ext":"none"},
+            {"format_id":"251-drc","ext":"webm","vcodec":"none","acodec":"opus","filesize":3_100_000,"tbr":132.0,"abr":132.0,"asr":48000,"audio_channels":2,"protocol":"https","audio_ext":"webm","video_ext":"none","preference":-10},
+            {"format_id":"18","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"fps":30,"filesize_approx":10_000_000,"protocol":"https"},
+            {"format_id":"134","ext":"mp4","vcodec":"avc1.4d401e","acodec":"none","width":640,"height":360,"fps":30,"filesize":5_000_000,"protocol":"https"},
+            {"format_id":"243","ext":"webm","vcodec":"vp9","acodec":"none","width":640,"height":360,"fps":30,"filesize":4_000_000,"protocol":"https"},
+            {"format_id":"136","ext":"mp4","vcodec":"avc1.4d401f","acodec":"none","width":1280,"height":720,"fps":30,"filesize":20_000_000,"protocol":"https"},
+            {"format_id":"247","ext":"webm","vcodec":"vp9","acodec":"none","width":1280,"height":720,"fps":30,"filesize":15_000_000,"protocol":"https"},
+            {"format_id":"137","ext":"mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"fps":30,"vbr":4500.0,"filesize":40_000_000,"protocol":"https"},
+            {"format_id":"248","ext":"webm","vcodec":"vp9","acodec":"none","width":1920,"height":1080,"fps":30,"filesize":30_000_000,"protocol":"https"},
+            {"format_id":"399","ext":"mp4","vcodec":"av01.0.08M.08","acodec":"none","width":1920,"height":1080,"fps":30,"vbr":2600.0,"filesize":25_000_000,"protocol":"https"},
+            {"format_id":"313","ext":"webm","vcodec":"vp9","acodec":"none","width":3840,"height":2160,"fps":30,"filesize":150_000_000,"protocol":"https"},
+            {"format_id":"401","ext":"mp4","vcodec":"av01.0.12M.08","acodec":"none","width":3840,"height":2160,"fps":30,"filesize":120_000_000,"protocol":"https"}
         ])
     }
 
-    fn find(list: &[SizeEstimate], preset: Preset, cap: Option<u32>) -> &SizeEstimate {
+    fn find(list: &[FormatPick], preset: Preset, cap: Option<u32>) -> &FormatPick {
         list.iter()
             .find(|e| e.preset == preset && e.max_height == cap)
-            .unwrap_or_else(|| panic!("no estimate for {preset:?} {cap:?}"))
+            .unwrap_or_else(|| panic!("no pick for {preset:?} {cap:?}"))
     }
 
     #[test]
     fn mirrors_the_presets_format_choice() {
-        let list = size_estimates(Some(&youtube()), Some(600.0), &[2160, 1080, 720, 360]);
+        let list = format_picks(Some(&youtube()), Some(600.0), &[2160, 1080, 720, 360]);
 
         // Compatible: H.264 + AAC, never above 1080p.
         let e = find(&list, Preset::Compatible, None);
-        assert_eq!((e.bytes, e.height), (43_000_000.0, Some(1080)));
+        assert_eq!((e.bytes, e.height), (Some(43_000_000.0), Some(1080)));
         let e = find(&list, Preset::Compatible, Some(720));
-        assert_eq!((e.bytes, e.height), (23_000_000.0, Some(720)));
+        assert_eq!((e.bytes, e.height), (Some(23_000_000.0), Some(720)));
         assert_eq!(
             find(&list, Preset::Compatible, Some(2160)).bytes,
-            43_000_000.0
+            Some(43_000_000.0)
         );
         // At 360p the single file with sound (format 18) wins and nothing is merged.
         let e = find(&list, Preset::Compatible, Some(360));
-        assert_eq!((e.bytes, e.height), (10_000_000.0, Some(360)));
+        assert_eq!((e.bytes, e.height), (Some(10_000_000.0), Some(360)));
 
         // Best: AV1 over VP9 at the same size, Opus audio.
         let e = find(&list, Preset::Best, None);
-        assert_eq!((e.bytes, e.height), (123_200_000.0, Some(2160)));
+        assert_eq!((e.bytes, e.height), (Some(123_200_000.0), Some(2160)));
         let e = find(&list, Preset::Best, Some(1080));
-        assert_eq!((e.bytes, e.height), (28_200_000.0, Some(1080)));
+        assert_eq!((e.bytes, e.height), (Some(28_200_000.0), Some(1080)));
         // A cap the video doesn't offer: the tallest below it.
         let e = find(&list, Preset::Best, Some(1440));
         assert_eq!(e.height, Some(1080));
 
         // Audio: the AAC stream as it is; MP3 from its bitrate and the length.
-        assert_eq!(find(&list, Preset::AudioOriginal, None).bytes, 3_000_000.0);
+        assert_eq!(
+            find(&list, Preset::AudioOriginal, None).bytes,
+            Some(3_000_000.0)
+        );
         assert_eq!(
             find(&list, Preset::Mp3, None).bytes,
-            600.0 * 245_000.0 / 8.0
+            Some(600.0 * 245_000.0 / 8.0)
         );
         assert!(
             list.iter()
                 .filter(|e| e.preset.is_audio_only())
-                .all(|e| e.max_height.is_none() && e.height.is_none())
+                .all(|e| e.max_height.is_none() && e.height.is_none() && e.video.is_none())
         );
+    }
+
+    #[test]
+    fn describes_the_streams_and_the_file() {
+        let list = format_picks(Some(&youtube()), Some(600.0), &[2160, 1080, 720, 360]);
+
+        // Compatible at 1080p: H.264 video merged with AAC into MP4.
+        let e = find(&list, Preset::Compatible, None);
+        let video = e.video.as_ref().unwrap();
+        assert_eq!(
+            (video.codec.as_deref(), video.width, video.height),
+            (Some("h264"), Some(1920), Some(1080))
+        );
+        assert_eq!((video.fps, video.bitrate), (Some(30.0), Some(4500.0)));
+        let audio = e.audio.as_ref().unwrap();
+        assert_eq!(audio.codec.as_deref(), Some("aac"));
+        assert_eq!(
+            (audio.bitrate, audio.sample_rate),
+            (Some(129.5), Some(44100.0))
+        );
+        assert_eq!(audio.channels, Some(2));
+        assert_eq!(e.ext.as_deref(), Some("mp4"));
+
+        // Best at 1080p: AV1 + Opus, merged into MKV.
+        let e = find(&list, Preset::Best, Some(1080));
+        assert_eq!(e.video.as_ref().unwrap().codec.as_deref(), Some("av1"));
+        assert_eq!(e.audio.as_ref().unwrap().codec.as_deref(), Some("opus"));
+        assert_eq!(e.ext.as_deref(), Some("mkv"));
+
+        // A single file keeps its own container; its sound has no bitrate of its own.
+        let e = find(&list, Preset::Compatible, Some(360));
+        assert_eq!(e.ext.as_deref(), Some("mp4"));
+        assert_eq!(e.video.as_ref().unwrap().bitrate, None);
+        assert_eq!(e.audio.as_ref().unwrap().codec.as_deref(), Some("aac"));
+
+        // Audio: AAC kept as it is ends up as M4A; MP3 says what it converts.
+        let e = find(&list, Preset::AudioOriginal, None);
+        assert_eq!(e.ext.as_deref(), Some("m4a"));
+        let e = find(&list, Preset::Mp3, None);
+        assert_eq!(e.ext.as_deref(), Some("mp3"));
+        assert_eq!(e.audio.as_ref().unwrap().codec.as_deref(), Some("opus"));
     }
 
     #[test]
@@ -515,23 +904,109 @@ mod tests {
         let formats = serde_json::json!([
             {"format_id":"hd","ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":1280,"height":720,"tbr":2000.0,"abr":128.0}
         ]);
-        let list = size_estimates(Some(&formats), Some(100.0), &[720]);
+        let list = format_picks(Some(&formats), Some(100.0), &[720]);
         let e = find(&list, Preset::Compatible, None);
-        assert_eq!((e.bytes, e.height), (25_000_000.0, Some(720)));
-        assert_eq!(find(&list, Preset::Best, Some(720)).bytes, 25_000_000.0);
+        assert_eq!((e.bytes, e.height), (Some(25_000_000.0), Some(720)));
+        assert_eq!(
+            find(&list, Preset::Best, Some(720)).bytes,
+            Some(25_000_000.0)
+        );
         // Only the audio part of the single file is kept.
-        assert_eq!(find(&list, Preset::AudioOriginal, None).bytes, 1_600_000.0);
+        let e = find(&list, Preset::AudioOriginal, None);
+        assert_eq!(e.bytes, Some(1_600_000.0));
+        assert_eq!(e.audio.as_ref().unwrap().bitrate, Some(128.0));
     }
 
     #[test]
-    fn no_sizes_means_no_estimate() {
+    fn no_sizes_means_no_size() {
         let formats = serde_json::json!([
             {"format_id":"0","ext":"mp4","vcodec":"avc1","acodec":"none","height":720},
             {"format_id":"1","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2"}
         ]);
-        let list = size_estimates(Some(&formats), None, &[720]);
-        assert!(list.is_empty(), "{list:?}");
-        assert!(size_estimates(None, Some(10.0), &[]).is_empty());
+        let list = format_picks(Some(&formats), None, &[720]);
+        assert!(!list.is_empty(), "the formats are still described");
+        assert!(list.iter().all(|e| e.bytes.is_none()), "{list:?}");
+        assert!(format_picks(None, Some(10.0), &[]).is_empty());
+    }
+
+    #[test]
+    fn sources_without_pictures() {
+        // Audio-only sites: `b` falls back to the best audio format.
+        let formats = serde_json::json!([
+            {"format_id":"mp3","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128.0,"filesize":4_000_000},
+            {"format_id":"opus","ext":"opus","vcodec":"none","acodec":"opus","abr":64.0,"filesize":2_000_000}
+        ]);
+        let list = format_picks(Some(&formats), Some(250.0), &[]);
+        let e = find(&list, Preset::Best, None);
+        assert_eq!((e.height, e.video.as_ref()), (None, None));
+        assert_eq!(e.audio.as_ref().unwrap().codec.as_deref(), Some("opus"));
+        assert_eq!(e.ext.as_deref(), Some("opus"));
+        // MP3 converts the best stream (Opus ranks above MP3), sized from the length.
+        assert_eq!(
+            find(&list, Preset::Mp3, None).bytes,
+            Some(250.0 * 245_000.0 / 8.0)
+        );
+
+        // A stream that is MP3 already is kept as it is, at its own size.
+        let mp3 = serde_json::json!([
+            {"format_id":"mp3","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128.0,"filesize":4_000_000}
+        ]);
+        let list = format_picks(Some(&mp3), Some(250.0), &[]);
+        assert_eq!(find(&list, Preset::Mp3, None).bytes, Some(4_000_000.0));
+        assert_eq!(
+            find(&list, Preset::AudioOriginal, None).ext.as_deref(),
+            Some("mp3")
+        );
+    }
+
+    #[test]
+    fn sums_up_the_formats_on_offer() {
+        let mut formats = youtube();
+        formats.as_array_mut().unwrap().extend([
+            serde_json::json!({"format_id":"337","ext":"webm","vcodec":"vp09.02.51.10","acodec":"none","width":3840,"height":2160,"fps":60,"dynamic_range":"HDR10"}),
+            serde_json::json!({"format_id":"251-1","ext":"webm","vcodec":"none","acodec":"opus","abr":120.0,"language":"ja"}),
+        ]);
+        let (video, audio) = offers(Some(&formats));
+        let heights: Vec<u32> = video.iter().map(|v| v.height).collect();
+        assert_eq!(heights, [2160, 1080, 720, 360]);
+        let top = &video[0];
+        assert_eq!(top.codecs, ["av1", "vp9"]);
+        assert_eq!((top.fps, top.hdr), (Some(60.0), true));
+        assert_eq!(video[1].codecs, ["av1", "vp9", "h264"]);
+        assert!(!video[1].hdr);
+
+        // DRC variants merge into their codec; another language is its own track.
+        let tracks: Vec<(&str, Option<&str>, Option<f64>)> = audio
+            .iter()
+            .map(|a| (a.codec.as_str(), a.language.as_deref(), a.bitrate))
+            .collect();
+        assert_eq!(
+            tracks,
+            [
+                ("opus", None, Some(135.0)),
+                ("aac", None, Some(129.5)),
+                ("opus", Some("ja"), Some(120.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn codec_families() {
+        for (raw, family) in [
+            ("avc1.640028", Some("h264")),
+            ("vp09.00.40.08", Some("vp9")),
+            ("av01.0.08M.08", Some("av1")),
+            ("hvc1.2.4.L153", Some("h265")),
+            ("mp4a.40.2", Some("aac")),
+            ("opus", Some("opus")),
+            ("ec-3", Some("eac3")),
+            ("ac-3", Some("ac3")),
+            ("none", None),
+            ("", None),
+            ("prores.ks", Some("prores")),
+        ] {
+            assert_eq!(codec_family(raw).as_deref(), family, "{raw}");
+        }
     }
 
     #[test]

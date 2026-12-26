@@ -2,6 +2,7 @@
 // Types come from src/lib/bindings, generated from Rust (`npm run bindings`).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { ChannelDetails } from "./bindings/ChannelDetails";
 import type { DependencyReport } from "./bindings/DependencyReport";
 import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { FetchResponse } from "./bindings/FetchResponse";
@@ -32,6 +33,8 @@ export const api = {
   cancelInstall: () => invoke<boolean>("cancel_install"),
 
   fetchInfo: (url: string) => invoke<FetchResponse>("fetch_info", { url }),
+  /** A YouTube channel's picture and badges (one quick request, no cookies). */
+  fetchChannel: (url: string) => invoke<ChannelDetails>("fetch_channel", { url }),
   /** The links in pasted or dropped text, normalized and without repeats. */
   extractLinks: (text: string) => invoke<string[]>("extract_links", { text }),
   /** The links in the clipboard; nothing else of it is returned. */
@@ -60,6 +63,8 @@ export const api = {
   /** Play a finished download in the default player (video and audio files only). */
   openJobFile: (id: string) => invoke<void>("open_job_file", { id }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
+  /** The author's GitHub page, in the default browser. */
+  openGithub: () => invoke<void>("open_github"),
 };
 
 /** Commands reject with a SyphraError; anything else (IPC failure, bug) is wrapped. */

@@ -34,9 +34,11 @@ pub use queue::{
 pub use settings::{AppInfo, Settings};
 pub use store::{JobQuery, JobRecord, JobStatus, StatusCounts, StatusFilter, Store};
 pub use updater::{InstallProgress, InstalledTool, Tool, ToolUpdate};
-pub use ytdlp::estimate::SizeEstimate;
+pub use ytdlp::channel::ChannelDetails;
+pub use ytdlp::estimate::{AudioOffer, AudioStream, FormatPick, VideoOffer, VideoStream};
 pub use ytdlp::metadata::{
-    FetchResponse, License, PlaylistEntry, PlaylistSummary, ProbeResult, VideoInfo,
+    Chapter, FetchResponse, HeatPoint, License, Music, PlaylistEntry, PlaylistSummary, ProbeResult,
+    VideoInfo,
 };
 pub use ytdlp::progress::{ProgressSnapshot, Stage};
 

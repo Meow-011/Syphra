@@ -1,10 +1,28 @@
 <script lang="ts">
   import type { DownloadOptions } from "../bindings/DownloadOptions";
+  import type { FormatPick } from "../bindings/FormatPick";
   import type { Preset } from "../bindings/Preset";
-  import type { SizeEstimate } from "../bindings/SizeEstimate";
   import type { VideoInfo } from "../bindings/VideoInfo";
-  import { formatBytes, formatClock, formatClockPrecise, parseClock } from "../format";
-  import { COMPATIBLE_MAX_HEIGHT, HEIGHT_CHOICES, heightShort, isAudioPreset, presetOptions } from "../messages";
+  import {
+    formatBitrate,
+    formatBytes,
+    formatClock,
+    formatClockPrecise,
+    formatFps,
+    formatSampleRate,
+    parseClock,
+  } from "../format";
+  import {
+    COMPATIBLE_MAX_HEIGHT,
+    HEIGHT_CHOICES,
+    channelsText,
+    codecName,
+    fileTypeText,
+    heightShort,
+    isAudioPreset,
+    languageName,
+    presetOptions,
+  } from "../messages";
   import Icon from "./Icon.svelte";
   import PresetPicker from "./PresetPicker.svelte";
   import ResolutionSelect, { type Choice } from "./ResolutionSelect.svelte";
@@ -53,12 +71,12 @@
     return Math.min(1, Math.max(0, (t.end - t.start) / video.duration));
   });
 
-  function estimate(preset: Preset, cap: number | null): SizeEstimate | null {
-    return video?.sizeEstimates.find((e) => e.preset === preset && e.maxHeight === cap) ?? null;
+  function estimate(preset: Preset, cap: number | null): FormatPick | null {
+    return video?.picks.find((e) => e.preset === preset && e.maxHeight === cap) ?? null;
   }
 
-  function sizeText(e: SizeEstimate | null): string | null {
-    return e ? `~${formatBytes(e.bytes * share)}` : null;
+  function sizeText(e: FormatPick | null): string | null {
+    return e?.bytes != null ? `~${formatBytes(e.bytes * share)}` : null;
   }
 
   const choices = $derived.by((): Choice[] => {
@@ -81,6 +99,51 @@
   });
 
   const audioSize = $derived(audio ? sizeText(estimate(options.preset, null)) : null);
+
+  // ---- what the chosen preset and resolution would download ----
+  const pick = $derived(estimate(options.preset, audio ? null : options.maxHeight));
+  /** Several audio languages on offer: then the one picked is worth naming. */
+  const dubbed = $derived(new Set(video?.audioOffers.map((a) => a.language)).size > 1);
+
+  function streamText(codec: string | null, bitrate: number | null): string {
+    return [codec && codecName(codec), bitrate && formatBitrate(bitrate)].filter(Boolean).join(" ");
+  }
+
+  /** "1920×1080 · 30 fps · H.264 4.5 Mbit/s · AAC 130 kbit/s stereo · MP4 file". */
+  const spec = $derived.by((): string[] => {
+    if (!pick) return [];
+    const parts: string[] = [];
+    const v = pick.video;
+    if (v) {
+      if (v.width && v.height) parts.push(`${v.width}×${v.height}`);
+      else if (pick.height) parts.push(heightShort(pick.height));
+      if (v.fps) parts.push(formatFps(v.fps));
+      if (v.dynamicRange && v.dynamicRange.toUpperCase() !== "SDR") parts.push(v.dynamicRange);
+      const stream = streamText(v.codec, v.bitrate);
+      if (stream) parts.push(stream);
+    }
+    const a = pick.audio;
+    if (a) {
+      let stream = streamText(a.codec, a.bitrate);
+      if (audio && a.sampleRate) stream = [stream, formatSampleRate(a.sampleRate)].filter(Boolean).join(", ");
+      if (a.channels && stream) stream += ` ${channelsText(a.channels)}`;
+      if (a.language && dubbed) stream = [stream, languageName(a.language)].filter(Boolean).join(", ");
+      // MP3 is made from the best audio; what it starts from limits its quality.
+      if (stream && options.preset === "mp3" && a.codec !== "mp3") stream = `Converted from ${stream}`;
+      if (stream) parts.push(stream);
+    }
+    if (pick.ext) parts.push(fileTypeText(pick.ext));
+    return parts;
+  });
+
+  /** Fills in a time range and opens More options (a chapter's "Download only this part"). */
+  export function clipTo(start: number, end: number) {
+    if (!allowTrim) return;
+    startText = formatClockPrecise(start);
+    endText = formatClockPrecise(end);
+    trimOn = true;
+    extrasOpen = true;
+  }
 
   // ---- more options ----
   let extrasOpen = $state(false);
@@ -181,6 +244,16 @@
       <p class="res muted">Estimated size <span class="num">{audioSize}</span></p>
     {/if}
   </div>
+
+  {#if spec.length}
+    <p class="spec num" title="What the site lists for this choice. The finished file can differ a little.">
+      <span class="spec-label">You'll get</span>
+      {#each spec as part, i (i)}
+        {#if i > 0}<span class="sep" aria-hidden="true">·</span>{/if}
+        <span class="part">{part}</span>
+      {/each}
+    </p>
+  {/if}
 
   <div class="row">
     <p id="{id}-detail" class="detail">{presetDetail}</p>
@@ -329,6 +402,33 @@
     min-width: 240px;
     color: var(--muted);
     font-size: 13px;
+  }
+
+  /* One fact per piece; lines break between pieces, never inside one. */
+  .spec {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 7px;
+    padding: 7px 10px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-sm);
+    background: var(--well);
+    color: var(--text-2);
+    font-size: 13px;
+  }
+
+  .spec-label {
+    margin-right: 3px;
+    color: var(--muted);
+  }
+
+  .part {
+    white-space: nowrap;
+  }
+
+  .sep {
+    color: var(--subtle);
   }
 
   .toggle {

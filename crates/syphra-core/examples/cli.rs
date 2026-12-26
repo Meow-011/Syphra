@@ -5,6 +5,8 @@
 //! cargo run -p syphra-core --example cli -- updates
 //! cargo run -p syphra-core --example cli -- install yt-dlp|ffmpeg|deno [--bin DIR]
 //! cargo run -p syphra-core --example cli -- info <url> [--proxy URL]
+//! cargo run -p syphra-core --example cli -- parse <file>   (saved `yt-dlp -J` output)
+//! cargo run -p syphra-core --example cli -- channel <YouTube channel url> [--proxy URL]
 //! cargo run -p syphra-core --example cli -- download <url> [--preset compatible|best|audio|mp3]
 //!     [--height N] [--trim START-END] [--subs th,en] [--dest DIR] [--proxy URL]
 //!     [--reuse-info] [--job ID] [--pause-after SECS] [--cancel-after SECS] [--item N]
@@ -85,6 +87,53 @@ async fn main() -> ExitCode {
             };
             install(&bin_dir, tool, &network).await
         }
+        Some("parse") => {
+            let Some(path) = args.get(1) else {
+                eprintln!("usage: parse <file with yt-dlp -J output>");
+                return ExitCode::FAILURE;
+            };
+            let json = match std::fs::read_to_string(path) {
+                Ok(json) => json,
+                Err(e) => {
+                    eprintln!("cannot read {path}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match ytdlp::metadata::parse_probe(&json) {
+                Ok(result) => {
+                    println!("{}", serde_json::to_string_pretty(&result).unwrap());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e),
+            }
+        }
+        Some("channel") => {
+            let (_, toolchain) = deps::inspect(&bin_dir).await;
+            let Some(tools) = toolchain else {
+                eprintln!(
+                    "yt-dlp not found (looked in {} and PATH)",
+                    bin_dir.display()
+                );
+                return ExitCode::FAILURE;
+            };
+            let link = match args.get(1).map(|a| url::normalize_url(a)) {
+                Some(Ok(link)) => link,
+                Some(Err(e)) => return fail(&e),
+                None => {
+                    eprintln!("usage: channel <YouTube channel url>");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let started = Instant::now();
+            match ytdlp::channel::fetch_channel(&tools, &link, &network).await {
+                Ok(details) => {
+                    println!("{}", serde_json::to_string_pretty(&details).unwrap());
+                    eprintln!("took {:.1}s", started.elapsed().as_secs_f64());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e),
+            }
+        }
         Some(cmd @ ("info" | "download")) => {
             let (_, toolchain) = deps::inspect(&bin_dir).await;
             let Some(tools) = toolchain else {
@@ -106,7 +155,7 @@ async fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: cli deps | updates | install TOOL | info <url> | download <url> [flags]"
+                "usage: cli deps | updates | install TOOL | info <url> | parse <file> | channel <url> | download <url> [flags]"
             );
             ExitCode::FAILURE
         }

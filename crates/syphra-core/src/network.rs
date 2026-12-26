@@ -161,6 +161,14 @@ fn parse_proxy(text: &str) -> Result<Url, SyphraError> {
     Ok(url)
 }
 
+/// `--proxy URL` when the user set a proxy; nothing otherwise.
+pub fn proxy_args(net: &NetworkOptions) -> Vec<OsString> {
+    match net.proxy_url() {
+        Some(proxy) => vec!["--proxy".into(), proxy.into()],
+        None => Vec::new(),
+    }
+}
+
 /// Arguments for one yt-dlp run. With `use_cookies`, a cookies.txt source is first
 /// copied into `scratch_dir` (the job's private folder), and the copy is used.
 pub async fn ytdlp_args(
@@ -168,11 +176,7 @@ pub async fn ytdlp_args(
     use_cookies: bool,
     scratch_dir: &Path,
 ) -> Result<Vec<OsString>, SyphraError> {
-    let mut args = Vec::new();
-    if let Some(proxy) = net.proxy_url() {
-        args.push("--proxy".into());
-        args.push(proxy.into());
-    }
+    let mut args = proxy_args(net);
     if use_cookies && net.cookies_enabled() {
         match &net.cookie_source {
             CookieSource::Browser { browser, profile } => {

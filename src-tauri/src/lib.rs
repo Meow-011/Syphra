@@ -84,6 +84,7 @@ pub fn run() {
             commands::install_tool,
             commands::cancel_install,
             commands::fetch_info,
+            commands::fetch_channel,
             commands::extract_links,
             commands::clipboard_links,
             commands::subscribe_jobs,
@@ -102,6 +103,7 @@ pub fn run() {
             commands::reveal_path,
             commands::open_job_file,
             commands::open_folder,
+            commands::open_github,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Syphra");

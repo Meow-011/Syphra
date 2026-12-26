@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
+  import noDownloadsArt from "../../assets/brand/Syphra-No-downloads.svg";
   import { api, toSyphraError } from "../api";
   import type { StatusFilter } from "../bindings/StatusFilter";
   import { jobs } from "../jobs.svelte";
@@ -221,11 +222,15 @@
         </button>
       </div>
     {:else}
-      <div class="empty">
-        <span class="empty-icon"><Icon name="inbox" size={22} /></span>
-        <p class="strong">No downloads yet</p>
-        <p class="muted">Paste a link, or drag one in from your browser. Several links at once work too.</p>
-        <p class="muted small"><Icon name="shield" size={13} /> Only download content you have the right to download.</p>
+      <div class="welcome">
+        <!-- Not draggable: dropped on the window, its address would be taken for a link. -->
+        <img class="welcome-art" src={noDownloadsArt} alt="" width="1500" height="1500" draggable="false" />
+        <p class="welcome-title">No downloads yet</p>
+        <p class="welcome-text">Downloads you start show up here, with their progress.</p>
+        <!-- Wide windows have the how-to beside the list instead. -->
+        <p class="welcome-text narrow-only">Paste a link above, or drag one in from your browser.</p>
+        <!-- Only while the status bar has no room for its own. -->
+        <p class="welcome-rights"><Icon name="shield" size={13} /> Download only what you have the rights to</p>
       </div>
     {/if}
   {/if}
@@ -244,6 +249,9 @@
     gap: 10px;
     /* Set by the page when the list has a column of its own. */
     padding-top: var(--queue-top, 0px);
+    /* Fills that column, so an empty list can put its picture in the middle.
+       Under the link box the page's height is open, and this does nothing. */
+    min-height: 100%;
   }
 
   /* Tabs and search stay in view while the list scrolls under them. */
@@ -435,27 +443,65 @@
     text-align: center;
   }
 
-  .empty-icon {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    margin-bottom: 6px;
-    border-radius: var(--radius);
-    background: var(--field);
-    color: var(--muted);
+  /* Nothing downloaded yet: the picture straight on the page, no box, like the
+     link column beside it. */
+  .welcome {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    /* More room below than above: the middle of the column reads a little low. */
+    padding: 24px 24px 56px;
+    text-align: center;
   }
 
-  .strong {
+  .welcome-art {
+    display: block;
+    width: min(260px, 70%);
+    height: auto;
+    margin-bottom: 12px;
+    user-select: none;
+  }
+
+  .welcome-title {
+    font-size: 16px;
     font-weight: 600;
   }
 
-  .small {
-    display: flex;
+  .welcome-text {
+    max-width: 360px;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+
+  .welcome-rights {
+    display: none;
     align-items: center;
     gap: 6px;
-    margin-top: 6px;
+    margin-top: 10px;
+    color: var(--subtle);
     font-size: 12.5px;
+  }
+
+  .welcome-rights :global(svg) {
+    flex: none;
+  }
+
+  /* The page's wide layout (the same width as in App.svelte). */
+  @media (min-width: 1200px) {
+    .narrow-only {
+      display: none;
+    }
+  }
+
+  /* The status bar drops its rights reminder at this width (StatusBar.svelte). */
+  @media (max-width: 1100px) {
+    .welcome-rights {
+      display: flex;
+    }
   }
 
   .load-more {

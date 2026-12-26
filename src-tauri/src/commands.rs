@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use syphra_core::{
-    AppInfo, DependencyReport, DownloadRequest, ErrorCode, FetchResponse, InstallProgress,
-    InstalledTool, JobPage, JobQuery, JobStatus, JobUpdate, NewJob, ProbeResult, Settings,
-    SyphraError, Tool, ToolUpdate, fsutil, job, updater,
+    AppInfo, ChannelDetails, DependencyReport, DownloadRequest, ErrorCode, FetchResponse,
+    InstallProgress, InstalledTool, JobPage, JobQuery, JobStatus, JobUpdate, NewJob, ProbeResult,
+    Settings, SyphraError, Tool, ToolUpdate, fsutil, job, updater,
     url::{find_links, normalize_url},
     ytdlp,
     ytdlp::metadata::MAX_PLAYLIST_ENTRIES,
@@ -142,6 +142,15 @@ pub async fn fetch_info(state: State<'_, AppState>, url: String) -> CmdResult<Fe
         result: probe.result,
         used_cookies: probe.used_cookies,
     })
+}
+
+/// A YouTube channel's picture and badges, which its videos' information lacks.
+/// Shown when it arrives; the UI treats a failure as "no picture".
+#[tauri::command]
+pub async fn fetch_channel(state: State<'_, AppState>, url: String) -> CmdResult<ChannelDetails> {
+    let url = normalize_url(&url)?;
+    let (tools, _in_use) = state.tools.acquire().await?;
+    ytdlp::channel::fetch_channel(&tools, &url, &state.network()).await
 }
 
 /// The links in pasted or dropped text.
@@ -358,6 +367,23 @@ pub async fn open_folder(path: String) -> CmdResult<()> {
         ));
     }
     run_blocking(move || tauri_plugin_opener::open_path(&path, None::<&str>)).await
+}
+
+/// The author's GitHub page: the one web page Syphra opens.
+const GITHUB_PAGE: &str = "https://github.com/Meow-011";
+
+/// Open the author's GitHub page in the default browser. The address is fixed
+/// here, so the page can't ask Syphra to open any other.
+#[tauri::command]
+pub async fn open_github() -> CmdResult<()> {
+    run_blocking(|| tauri_plugin_opener::open_url(GITHUB_PAGE, None::<&str>))
+        .await
+        .map_err(|e| {
+            SyphraError::new(
+                ErrorCode::Unknown,
+                format!("couldn't open the browser: {}", e.message),
+            )
+        })
 }
 
 /// Shell calls can block (and initialise COM on Windows): keep them off async workers.

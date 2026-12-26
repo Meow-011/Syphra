@@ -1,126 +1,220 @@
 <script lang="ts">
+  import type { DownloadOptions } from "../bindings/DownloadOptions";
+  import type { SyphraError } from "../bindings/SyphraError";
+  import { COMPATIBLE_MAX_HEIGHT, heightShort, isAudioPreset, languageName, presetTitle } from "../messages";
+  import { settings } from "../settings.svelte";
   import { tools } from "../tools.svelte";
+  import ErrorBox from "./ErrorBox.svelte";
   import Icon from "./Icon.svelte";
   import type { SettingsTab } from "./SettingsDialog.svelte";
 
-  let { onOpenSettings }: { onOpenSettings: (tab: SettingsTab) => void } = $props();
+  let {
+    options,
+    folderError = null,
+    onChooseFolder,
+    onOpenSettings,
+  }: {
+    /** What the next link starts with: the options used last. */
+    options: DownloadOptions;
+    folderError?: SyphraError | null;
+    onChooseFolder: () => void;
+    onOpenSettings: (tab: SettingsTab) => void;
+  } = $props();
 
   const mod = $derived(tools.os === "macos" ? "⌘" : "Ctrl");
+  const audio = $derived(isAudioPreset(options.preset));
+
+  /** "MP4 video · up to 1080p · Thai subtitles". */
+  const format = $derived.by(() => {
+    const parts = [presetTitle(options.preset)];
+    if (!audio) {
+      const cap =
+        options.preset === "compatible"
+          ? Math.min(options.maxHeight ?? COMPATIBLE_MAX_HEIGHT, COMPATIBLE_MAX_HEIGHT)
+          : options.maxHeight;
+      parts.push(cap ? `up to ${heightShort(cap)}` : "highest resolution");
+    }
+    const subs = options.subtitleLangs;
+    if (subs.length === 1) parts.push(`${languageName(subs[0])} subtitles`);
+    else if (subs.length > 1) parts.push(`subtitles in ${subs.length} languages`);
+    return parts.join(" · ");
+  });
 </script>
 
 <!-- Fills the link column on wide windows while nothing is open in it. -->
-<section class="card intro" aria-labelledby="intro-title">
-  <h2 id="intro-title">Getting started</h2>
-  <ol class="steps">
+<section class="intro" aria-labelledby="intro-title">
+  <div class="hero">
+    <h2 id="intro-title">Paste a link to start</h2>
+    <p class="lead">
+      Save video or audio from YouTube, Vimeo, SoundCloud and many other sites. Pick videos from a playlist, trim a clip
+      or add subtitles along the way.
+    </p>
+  </div>
+
+  <ul class="ways" aria-label="Ways to add links">
     <li>
-      <span class="n num" aria-hidden="true">1</span>
-      <div>
-        <p class="step-title">Paste a link</p>
-        <p class="step-text">
-          Use the box above, press <kbd>{mod}</kbd>+<kbd>V</kbd> anywhere, or drag a link in from your browser. Several
-          links at once work too.
-        </p>
-      </div>
+      <span class="way-icon"><Icon name="clipboard" size={18} /></span>
+      <p class="way-title">Paste anywhere</p>
+      <p class="way-text">Press <kbd>{mod}</kbd>+<kbd>V</kbd> anywhere in the window. No need to click the box first.</p>
     </li>
     <li>
-      <span class="n num" aria-hidden="true">2</span>
-      <div>
-        <p class="step-title">Choose a format</p>
-        <p class="step-text">
-          MP4 plays almost anywhere, Best quality keeps the highest resolution, or save just the audio. You can also trim
-          a clip or embed subtitles.
-        </p>
-      </div>
+      <span class="way-icon"><Icon name="pointer" size={18} /></span>
+      <p class="way-title">Drag it in</p>
+      <p class="way-text">Drop a link from your browser's address bar, or straight off a page.</p>
     </li>
     <li>
-      <span class="n num" aria-hidden="true">3</span>
-      <div>
-        <p class="step-title">Download</p>
-        <p class="step-text">
-          Downloads run in the queue on the right. If you close Syphra, they pause and pick up where they left off.
-        </p>
-      </div>
+      <span class="way-icon"><Icon name="layers" size={18} /></span>
+      <p class="way-title">Several at once</p>
+      <p class="way-text">Paste or drop a whole list. Syphra fetches and queues the links one after another.</p>
     </li>
-  </ol>
-  <div class="links">
+  </ul>
+
+  <div class="setup">
+    <h3 class="sr-only">Before you start</h3>
+    <div class="row">
+      <Icon name="folder" size={16} class="row-icon" />
+      <span class="row-label">Saves to</span>
+      <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
+      <span class="value path" title={settings.destDir}>
+        <span dir="ltr">{settings.destDir || "No folder chosen"}</span>
+      </span>
+      <button type="button" class="btn btn-xs" onclick={onChooseFolder}>Change…</button>
+    </div>
+    <div class="row">
+      <Icon name={audio ? "music" : "video"} size={16} class="row-icon" />
+      <span class="row-label">Format</span>
+      <span class="value" title={format}>{format}</span>
+      <span class="note" title="You can pick another format once a link is fetched.">Last used</span>
+    </div>
+  </div>
+  {#if folderError}
+    <ErrorBox error={folderError} variant="compact" />
+  {/if}
+
+  <div class="more">
     <button type="button" class="btn btn-xs" onclick={() => onOpenSettings("help")}>
       <Icon name="help" size={14} /> Help and shortcuts
     </button>
-    <button type="button" class="btn btn-xs" onclick={() => onOpenSettings("legal")}>
-      <Icon name="scale" size={14} /> Legal &amp; privacy
-    </button>
   </div>
-  <p class="rights"><Icon name="shield" size={13} /> Only download content you have the right to download.</p>
 </section>
 
 <style>
+  /* On the page like the rest of the link column: no box. The status bar
+     below carries the rights reminder and the legal link. */
   .intro {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 18px 20px 20px;
+    gap: 28px;
+    padding-top: 14px;
+  }
+
+  .hero {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 
   h2 {
-    font-size: 15px;
+    font-size: 22px;
     font-weight: 600;
+    letter-spacing: -0.01em;
   }
 
-  .steps {
+  .lead {
+    max-width: 600px;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+
+  /* ---- ways to add links: side by side while there's room ---- */
+
+  .ways {
     list-style: none;
     margin: 0;
     padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 24px;
+  }
+
+  .ways li {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 4px;
   }
 
-  .steps li {
-    display: flex;
-    gap: 12px;
-  }
-
-  .n {
-    flex: none;
+  .way-icon {
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
+    width: 36px;
+    height: 36px;
+    margin-bottom: 8px;
+    border-radius: 10px;
     background: var(--accent-soft);
     color: var(--accent-text);
-    font-size: 12.5px;
+  }
+
+  .way-title {
     font-weight: 600;
   }
 
-  .step-title {
-    font-weight: 600;
-  }
-
-  .step-text {
+  .way-text {
     color: var(--muted);
     font-size: 13px;
-    text-align: justify;
-    hyphens: auto;
+    line-height: 1.5;
   }
 
-  .links {
+  /* ---- where files go and what they start as ---- */
+
+  .setup {
     display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
+    flex-direction: column;
+    border-top: 1px solid var(--hairline);
   }
 
-  .rights {
+  .row {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding-top: 14px;
-    border-top: 1px solid var(--hairline);
+    gap: 10px;
+    min-height: 50px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .row :global(.row-icon) {
+    flex: none;
+    color: var(--subtle);
+  }
+
+  .row-label {
+    flex: none;
+    width: 70px;
     color: var(--muted);
+    font-size: 13px;
+  }
+
+  .value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+    font-size: 13.5px;
+  }
+
+  .path {
+    direction: rtl;
+    text-align: left;
+  }
+
+  .note {
+    flex: none;
+    color: var(--subtle);
     font-size: 12.5px;
   }
 
-  .rights :global(svg) {
-    flex: none;
+  .more {
+    display: flex;
   }
 </style>

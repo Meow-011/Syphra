@@ -235,6 +235,7 @@
   }
 
   .thumb {
+    position: relative;
     flex: none;
     width: 88px;
     height: 50px;
@@ -246,7 +247,11 @@
     place-items: center;
   }
 
+  /* Pinned to the frame, so tall or square pictures are cropped around their
+     middle (as a grid item, height: 100% follows the picture's own height). */
   img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;

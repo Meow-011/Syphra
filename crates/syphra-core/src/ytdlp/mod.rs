@@ -1,6 +1,7 @@
 //! Everything specific to yt-dlp: command lines, output parsing, error mapping.
 
 pub mod args;
+pub mod channel;
 pub mod errors;
 pub mod estimate;
 pub mod metadata;

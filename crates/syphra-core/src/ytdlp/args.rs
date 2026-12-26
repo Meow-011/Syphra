@@ -92,6 +92,24 @@ pub fn probe_args(tools: &Toolchain, url: &Url, network: &[OsString]) -> Vec<OsS
     args
 }
 
+/// `yt-dlp -J` for a channel page: the channel's own details, none of its videos.
+pub fn channel_args(tools: &Toolchain, url: &Url, network: &[OsString]) -> Vec<OsString> {
+    let mut args = base_args(tools);
+    args.extend_from_slice(network);
+    args.extend(
+        [
+            "--flat-playlist",
+            "--playlist-items",
+            "0",
+            "-J",
+            "--",
+            url.as_str(),
+        ]
+        .map(OsString::from),
+    );
+    args
+}
+
 /// Format selection and extras (time range, subtitles, embedding) for `options`.
 fn option_args(options: &DownloadOptions) -> Vec<OsString> {
     let mut args: Vec<OsString> = options

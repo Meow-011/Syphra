@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import navbarLogo from "./assets/brand/Syphra-logo-navbar.svg";
   import { api, toSyphraError } from "./lib/api";
   import { batch } from "./lib/batch.svelte";
   import type { DownloadOptions } from "./lib/bindings/DownloadOptions";
@@ -18,8 +19,10 @@
   import OptionsPanel from "./lib/components/OptionsPanel.svelte";
   import PlaylistPicker from "./lib/components/PlaylistPicker.svelte";
   import SettingsDialog, { type SettingsTab } from "./lib/components/SettingsDialog.svelte";
+  import StatusBar from "./lib/components/StatusBar.svelte";
   import StatusButton from "./lib/components/StatusButton.svelte";
   import VideoCard from "./lib/components/VideoCard.svelte";
+  import VideoDetails from "./lib/components/VideoDetails.svelte";
   import { jobs } from "./lib/jobs.svelte";
   import { plural, shortLink } from "./lib/messages";
   import { settings } from "./lib/settings.svelte";
@@ -36,6 +39,7 @@
   let fetchSeq = 0;
 
   let options = $state<DownloadOptions | null>(null);
+  let optionsPanel = $state<ReturnType<typeof OptionsPanel>>();
   let trimError = $state<string | null>(null);
   const selected = new SvelteSet<number>();
   let enqueuing = $state(false);
@@ -47,6 +51,7 @@
 
   let settingsOpen = $state(false);
   let settingsTab = $state<SettingsTab>("general");
+  let appVersion = $state<string | null>(null);
   let consentOpen = $state(false);
   let afterConsent: (() => void) | null = null;
 
@@ -147,7 +152,10 @@
     void jobs.init().catch((error) => (jobs.error = toSyphraError(error)));
     api
       .appInfo()
-      .then((i) => (tools.os = i.os))
+      .then((i) => {
+        tools.os = i.os;
+        appVersion = i.version;
+      })
       .catch(() => {});
   });
 
@@ -211,6 +219,13 @@
   function openFromBatch(link: string) {
     url = link;
     void fetchInfo(link);
+  }
+
+  /** A chapter's scissors button: download just that part, shown in the format options. */
+  async function clipChapter(start: number, end: number) {
+    optionsPanel?.clipTo(start, end);
+    await tick();
+    document.querySelector(".format-part")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   // ---- links from paste, drop and the clipboard ----
@@ -447,10 +462,12 @@
 <div class="app">
   <header class="topbar">
     <div class="bar">
-      <div class="brand">
-        <span class="logo" aria-hidden="true"><Icon name="download" size={16} /></span>
-        <h1>Syphra</h1>
-      </div>
+      <!-- Not draggable: dropped on the window, its address would be taken for a link. -->
+      <h1 class="brand">
+        <img src={navbarLogo} alt="Syphra" width="176" height="44" draggable="false" />
+        <!-- The same logo lit up, seen only through a band that crosses it when pointed at. -->
+        <img class="lit" src={navbarLogo} alt="" width="176" height="44" draggable="false" aria-hidden="true" />
+      </h1>
       <div class="top-actions">
         <StatusButton onOpen={() => openSettings("tools")} />
         <button
@@ -544,7 +561,7 @@
 
         {#if showCard}
           <section
-            class="card preview"
+            class="preview"
             aria-label={batch.active ? "Multiple links" : playlist ? "Fetched playlist" : "Fetched video"}
           >
             <div class="part">
@@ -568,11 +585,15 @@
               {:else if fetching}
                 <div class="skeleton" role="status" aria-label="Fetching details">
                   <div class="sk-thumb"></div>
-                  <div class="sk-lines">
-                    <div class="sk-line wide"></div>
-                    <div class="sk-line"></div>
-                    <div class="sk-line short"></div>
+                  <div class="sk-line wide"></div>
+                  <div class="sk-channel">
+                    <div class="sk-avatar"></div>
+                    <div class="sk-lines">
+                      <div class="sk-line"></div>
+                      <div class="sk-line short"></div>
+                    </div>
                   </div>
+                  <div class="sk-line stats"></div>
                 </div>
               {:else if video}
                 {#key video.id}
@@ -592,7 +613,13 @@
 
             {#if !fetchError}
               <div class="part format-part">
-                <OptionsPanel bind:options bind:trimError {video} allowTrim={!playlist && !batch.active} />
+                <OptionsPanel
+                  bind:this={optionsPanel}
+                  bind:options
+                  bind:trimError
+                  {video}
+                  allowTrim={!playlist && !batch.active}
+                />
               </div>
 
               <div class="part actions-row">
@@ -628,10 +655,17 @@
                 </div>
               {/if}
             {/if}
+
+            <!-- In here so its rule follows the download row like the parts above. -->
+            {#if video}
+              {#key video.id}
+                <VideoDetails {video} onClip={isLive ? undefined : clipChapter} />
+              {/key}
+            {/if}
           </section>
         {:else}
           <div class="intro-slot">
-            <IntroPanel onOpenSettings={openSettings} />
+            <IntroPanel {options} {folderError} onChooseFolder={chooseFolder} onOpenSettings={openSettings} />
           </div>
         {/if}
       {/if}
@@ -641,6 +675,8 @@
       <JobList />
     </div>
   </main>
+
+  <StatusBar version={appVersion} onOpenSettings={openSettings} />
 </div>
 
 {#if dragging}
@@ -683,26 +719,59 @@
     gap: 16px;
   }
 
+  /* The logo's artwork has a little room on its left; the margin lines the
+     artwork itself up with the page below. */
   .brand {
+    position: relative;
+    flex: none;
     display: flex;
-    align-items: center;
-    gap: 10px;
+    margin-left: -5px;
   }
 
-  .logo {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    background: var(--accent);
-    color: var(--on-accent);
+  .brand img {
+    display: block;
+    width: auto;
+    height: 44px;
   }
 
-  h1 {
-    font-size: 16px;
-    font-weight: 700;
-    letter-spacing: 0.2px;
+  /* Pointed at: a sharp band of light crosses the logo once, left to right,
+     lighting its dots like LEDs. The mask's hard stops make a band with clean
+     edges, not a gradient: no blur, no glow. */
+  .lit {
+    position: absolute;
+    top: 0;
+    left: 0;
+    filter: brightness(2.6);
+    /* A fifth of the logo wide, parked just off its left end. */
+    -webkit-mask-image: linear-gradient(90deg, transparent 46.67%, #000 46.67% 53.33%, transparent 53.33%);
+    mask-image: linear-gradient(90deg, transparent 46.67%, #000 46.67% 53.33%, transparent 53.33%);
+    -webkit-mask-size: 300% 100%;
+    mask-size: 300% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: 80% 0;
+    mask-position: 80% 0;
+    pointer-events: none;
+  }
+
+  .brand:hover .lit {
+    animation: led-sweep 0.9s ease-in-out;
+  }
+
+  /* Ends just off the logo's right end. */
+  @keyframes led-sweep {
+    to {
+      -webkit-mask-position: 20% 0;
+      mask-position: 20% 0;
+    }
+  }
+
+  /* Plays with system animations turned off too (app.css cuts them short),
+     as the user asked: it is short and only follows the pointer. */
+  @media (prefers-reduced-motion: reduce) {
+    .brand:hover .lit {
+      animation-duration: 0.9s !important;
+    }
   }
 
   .top-actions {
@@ -711,8 +780,17 @@
     gap: 6px;
   }
 
+  /* Blood red like the scrollbars, brighter when touched. */
   .settings-button {
-    color: var(--muted);
+    color: var(--blood);
+  }
+
+  .settings-button:hover:not(:disabled) {
+    color: var(--blood-hover);
+  }
+
+  .settings-button:active:not(:disabled) {
+    color: var(--blood-active);
   }
 
   main {
@@ -737,6 +815,12 @@
     display: none;
   }
 
+  /* Narrow windows: a rule between the link column and the queue under it. */
+  .queue {
+    padding-top: 14px;
+    border-top: 1px solid var(--hairline);
+  }
+
   /* ---- wide windows: link column on the left, queue on the right ---- */
 
   @media (min-width: 1200px) {
@@ -747,13 +831,17 @@
       overflow: hidden;
     }
 
+    /* The queue's scrollbar sits at the window's edge, so no padding on the right. */
     main {
       min-height: 0;
       display: grid;
-      grid-template-columns: clamp(480px, 34vw, 640px) minmax(0, 1fr);
+      /* +20px: the column also holds the room before its scrollbar. */
+      grid-template-columns: clamp(540px, calc(46vw + 20px), 960px) minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr);
-      column-gap: 28px;
+      /* None: the middle scrollbar sits right against the rule. */
+      column-gap: 0;
       padding-top: 0;
+      padding-right: 0;
       padding-bottom: 0;
     }
 
@@ -762,17 +850,24 @@
       min-height: 0;
       overflow-y: auto;
       scrollbar-gutter: stable;
-      scrollbar-width: thin;
     }
 
+    /* Room between the link column and its scrollbar, the one in the middle.
+       The 6px on the left, taken back by the margin, keeps the focus ring of
+       a control at the column's edge from being cut off by the scroll box. */
     .compose {
-      padding: 18px 0 24px;
+      margin-left: -6px;
+      padding: 18px 20px 24px 6px;
     }
 
+    /* A rule between the columns. On the right, 8px plus the 12px scrollbar
+       makes the page's usual 20px, so the cards line up with the top bar. */
     .queue {
       /* Room above the list; its sticky tab bar covers rows scrolled under it. */
       --queue-top: 18px;
-      padding-bottom: 24px;
+      padding: 0 8px 24px 24px;
+      border-top: 0;
+      border-left: 1px solid var(--hairline);
       /* A new row scrolled into view stops below the tab bar, not under it. */
       scroll-padding-top: 48px;
     }
@@ -905,15 +1000,21 @@
     font-size: 13px;
   }
 
-  /* ---- the card under the link box ---- */
+  /* ---- the fetched video under the link box ---- */
 
+  /* The fetched video, its options, the download row and the details sit
+     straight on the page with rules between them: no box around them. */
   .preview {
     display: flex;
     flex-direction: column;
   }
 
   .part {
-    padding: 16px;
+    padding: 16px 0;
+  }
+
+  .part:first-child {
+    padding-top: 4px;
   }
 
   .part + .part {
@@ -921,14 +1022,14 @@
   }
 
   .format-part {
-    padding: 14px 16px;
+    padding: 14px 0;
   }
 
   .actions-row {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 16px;
+    padding: 12px 0;
   }
 
   .actions-row :global(.folder-icon) {
@@ -972,44 +1073,64 @@
     flex-wrap: wrap;
   }
 
+  /* The shape of the video card: picture, title, channel, numbers. */
   .skeleton {
     display: flex;
-    gap: 16px;
+    flex-direction: column;
+    gap: 14px;
   }
 
   .sk-thumb,
-  .sk-line {
+  .sk-line,
+  .sk-avatar {
     border-radius: var(--radius-sm);
     background: var(--field);
     animation: pulse 1.4s ease-in-out infinite;
   }
 
   .sk-thumb {
+    width: min(100%, calc(60vh * 16 / 9));
+    margin-inline: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius);
+  }
+
+  .sk-channel {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .sk-avatar {
     flex: none;
-    width: 176px;
-    height: 99px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
   }
 
   .sk-lines {
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 4px;
+    gap: 8px;
   }
 
   .sk-line {
-    width: 45%;
-    height: 14px;
+    width: 40%;
+    height: 13px;
   }
 
   .sk-line.wide {
-    width: 80%;
-    height: 18px;
+    width: 75%;
+    height: 20px;
   }
 
   .sk-line.short {
-    width: 25%;
+    width: 24%;
+  }
+
+  .sk-line.stats {
+    width: 55%;
   }
 
   @keyframes pulse {

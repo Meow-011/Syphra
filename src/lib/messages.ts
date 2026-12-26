@@ -157,6 +157,69 @@ export function siteName(extractor: string, pageUrl: string): string {
   return SITE_NAMES[extractor] ?? extractor;
 }
 
+// Codec families as Rust names them (see estimate.rs `codec_family`).
+const CODEC_NAMES: Record<string, string> = {
+  av1: "AV1",
+  vp9: "VP9",
+  h265: "H.265",
+  h264: "H.264",
+  vp8: "VP8",
+  mpeg4: "MPEG-4",
+  theora: "Theora",
+  aac: "AAC",
+  opus: "Opus",
+  vorbis: "Vorbis",
+  mp3: "MP3",
+  flac: "FLAC",
+  alac: "ALAC",
+  ac3: "AC-3",
+  eac3: "E-AC-3",
+  ac4: "AC-4",
+  dts: "DTS",
+  pcm: "PCM",
+};
+
+export function codecName(codec: string): string {
+  return CODEC_NAMES[codec] ?? codec.toUpperCase();
+}
+
+export function channelsText(channels: number): string {
+  if (channels === 1) return "mono";
+  if (channels === 2) return "stereo";
+  if (channels === 6) return "5.1";
+  if (channels === 8) return "7.1";
+  return `${channels} channels`;
+}
+
+/** "mkv" → "MKV file". */
+export function fileTypeText(ext: string): string {
+  return `${ext.toUpperCase()} file`;
+}
+
+const AVAILABILITY: Record<string, string> = {
+  unlisted: "Unlisted",
+  private: "Private",
+  needs_auth: "Sign-in required",
+  subscriber_only: "Members only",
+  premium_only: "Premium only",
+};
+
+/** Anything but a public video, in words; null for public or unknown. */
+export function availabilityText(availability: string | null): string | null {
+  return availability ? (AVAILABILITY[availability] ?? null) : null;
+}
+
+const LANGUAGES = new Intl.DisplayNames(["en"], { type: "language" });
+
+/** "ja" → "Japanese", "en-US" → "American English"; the code itself when unknown. */
+export function languageName(code: string): string {
+  try {
+    return LANGUAGES.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
 /** A link as a short line: host and path, no scheme. */
 export function shortLink(link: string): string {
   try {

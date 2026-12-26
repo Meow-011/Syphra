@@ -46,6 +46,43 @@ export function parseClock(text: string): number | null {
   return Number.isFinite(seconds) ? seconds : null;
 }
 
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const whole = new Intl.NumberFormat("en");
+
+/** 1234567 → "1.2M". */
+export function formatCompact(count: number): string {
+  return compact.format(count);
+}
+
+/** 1234567 → "1,234,567". */
+export function formatCount(count: number): string {
+  return whole.format(count);
+}
+
+// A calendar day, the same everywhere: "12 Mar 2013".
+const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** "2013-03-12" → "12 Mar 2013". */
+export function formatDay(iso: string): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? iso : day.format(date);
+}
+
+/** Kbit/s → "2.6 Mbit/s" or "129 kbit/s". */
+export function formatBitrate(kbps: number): string {
+  return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbit/s` : `${Math.round(kbps)} kbit/s`;
+}
+
+/** 44100 → "44.1 kHz". */
+export function formatSampleRate(hz: number): string {
+  return `${Number((hz / 1000).toFixed(1))} kHz`;
+}
+
+/** 29.97 → "30 fps". */
+export function formatFps(fps: number): string {
+  return `${Math.round(fps)} fps`;
+}
+
 export function formatPercent(percent: number | null | undefined): string {
   if (percent == null) return "";
   return `${percent >= 99.95 ? 100 : percent.toFixed(1)}%`;
@@ -74,4 +111,17 @@ export function formatWhen(ms: number, now = Date.now()): string {
 
 export function formatDateTime(ms: number): string {
   return dateTime.format(ms);
+}
+
+/** "2021-11-05" → "5 years ago", "3 months ago", "yesterday"; null for a future or bad date. */
+export function formatAge(iso: string, now = Date.now()): string | null {
+  const then = Date.parse(`${iso}T00:00:00Z`);
+  if (Number.isNaN(then)) return null;
+  const days = Math.floor((now - then) / 86_400_000);
+  if (days < 0) return null;
+  if (days < 1) return "today";
+  if (days < 30) return relative.format(-days, "day");
+  const months = Math.floor(days / 30.44);
+  if (months < 12) return relative.format(-months, "month");
+  return relative.format(-Math.floor(days / 365.25), "year");
 }
