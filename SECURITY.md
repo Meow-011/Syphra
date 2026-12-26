@@ -16,10 +16,11 @@
 Please report security problems **privately**, never with the details in a
 public issue, pull request or discussion.
 
-- Once the repository is public, use its **Security** tab and choose
-  **Report a vulnerability**. That opens a private advisory that only the
-  maintainers can see.
-- Until then, or if that option isn't there, open an issue that says only
+- Use the repository's **Security** tab and choose **Report a vulnerability**,
+  or go straight to the
+  [private report form](https://github.com/Meow-011/Syphra/security/advisories/new).
+  That opens a private advisory that only the maintainers can see.
+- If that option isn't there, open an issue that says only
   *"Security issue, requesting a private channel"*, with no details, and you'll
   be given one.
 

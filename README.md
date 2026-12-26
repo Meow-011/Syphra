@@ -79,7 +79,7 @@ sets up yt-dlp, FFmpeg and Deno for you. No account, no ads and no tracking.
 
 ## Get started
 
-1. Download the installer for your system from **[Releases](https://github.com/Meow-011/Syphra/releases)**: `.msi` or `.exe` for Windows, `.dmg` for macOS (Apple silicon and Intel), and `.deb`, `.rpm` or `.AppImage` for Linux. The installers aren't signed yet, so Windows and macOS warn the first time you open one: [what to do about it](docs/INSTALL.md#before-you-open-it). If there's no release yet, [build it from source](docs/DEVELOPMENT.md#building-from-source).
+1. Download the installer for your system from **[Releases](https://github.com/Meow-011/Syphra/releases)**: `.msi` or `.exe` for Windows, `.dmg` for macOS (Apple silicon and Intel), and `.deb`, `.rpm` or `.AppImage` for Linux. The installers aren't signed yet, so Windows and macOS warn the first time you open one: [what to do about it](docs/INSTALL.md#before-you-open-it). You can also [build it from source](docs/DEVELOPMENT.md#building-from-source).
 2. Open Syphra and press **Install** on the notice at the top. It sets up yt-dlp, FFmpeg and Deno.
 3. Copy a video's link, press **Ctrl+V** (**⌘V** on a Mac) anywhere in the window, choose a format and press **Download**.
 

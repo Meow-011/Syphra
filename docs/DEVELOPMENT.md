@@ -148,14 +148,14 @@ To make a release:
 4. Commit, then tag and push:
 
    ```sh
-   git tag v0.9.0
-   git push origin main v0.9.0
+   git tag v1.0.1
+   git push origin main v1.0.1
    ```
 
 5. The tag makes a **draft** release with every installer attached. Paste the
    version's notes from the changelog, try the installers, and publish it.
 
-Use plain numbers for versions, like `0.9.0` or `1.0.1`. The Windows `.msi`
+Use plain numbers for versions, like `1.0.1` or `1.1.0`. The Windows `.msi`
 installer can't carry a pre-release label such as `1.0.0-beta.1`, and the build
 fails.
 

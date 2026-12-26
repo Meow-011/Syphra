@@ -143,8 +143,10 @@ the window open at its default size again.
    macOS, by moving Syphra from Applications to the Trash; on Linux, with your
    package manager, or by deleting the AppImage.
 2. Uninstalling leaves your data behind, in case you reinstall. To remove
-   everything, delete the app data, logs and window folders from the table above.
-   That removes your history, settings, the tools Syphra installed and its logs.
+   everything, delete the app data, logs and window folders from the table above,
+   or on Windows, tick **Delete the application data** in the uninstaller of the
+   `.exe` version. That removes your history, settings, the tools Syphra
+   installed and its logs.
    A saved proxy password is kept in your system's keychain instead: press
    **Forget the password** in **Settings › Network & cookies** before you
    uninstall, or delete Syphra's entry from the keychain afterwards.
