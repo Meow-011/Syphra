@@ -103,6 +103,7 @@ drawing it down for you to keep.
 | **[Changelog](CHANGELOG.md)** | What's new in each version |
 | **[Architecture](docs/ARCHITECTURE.md)** · **[Development](docs/DEVELOPMENT.md)** | For developers: how it's built, building from source, tests and releases |
 | **[Security and privacy](SECURITY.md)** · **[Third-party notices](THIRD-PARTY-NOTICES.md)** | What leaves the machine, reporting a problem, and the software Syphra uses |
+| **[Code signing policy](docs/CODE_SIGNING.md)** | How the installers are built and approved, and the plan to sign the Windows ones |
 
 ## Support Syphra
 

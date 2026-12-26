@@ -39,7 +39,8 @@ downloads it if it's missing.
 The installers aren't code-signed yet, so the first time you open one, the
 system warns that it doesn't know who made it. That's expected for an unsigned
 app; [check the download](#check-what-you-downloaded) if you want to be sure it's
-the file that was published.
+the file that was published. How the installers are made, and the plan to sign
+the Windows ones, is in the [code signing policy](CODE_SIGNING.md).
 
 - **Windows.** SmartScreen shows "Windows protected your PC". Choose
   **More info**, then **Run anyway**.
