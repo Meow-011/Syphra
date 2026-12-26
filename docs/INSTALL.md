@@ -77,8 +77,6 @@ If the two don't match, don't run the file: download it again.
    **Settings › Tools**. Each tool comes from its project's official GitHub
    releases and is checked with SHA-256 before it's used. Together they take
    about 330 MB on Windows.
-   - **On macOS**, FFmpeg is installed with [Homebrew](https://brew.sh/):
-     `brew install ffmpeg`, then press **Check again**.
    - **If there's no build for your system**, install the tool with your
      system's package manager instead. Syphra finds copies that are already on
      your system.

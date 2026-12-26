@@ -33,7 +33,8 @@ The first public version.
   moved over when it's done. A name that's taken gets a number, and the free
   space on the drive is shown before you download.
 - **Tools.** yt-dlp, FFmpeg and Deno are installed and updated from their GitHub
-  releases, and each download is checked with SHA-256 before it's used.
+  releases on Windows, macOS and Linux, and each download is checked with SHA-256
+  before it's used.
 - **Bot checks.** When a site asks for proof that you're not a bot, Syphra tries
   again by itself after 5, 10 and 20 seconds, then explains what helps.
 - **Cookies and a proxy**, used only where they're needed.

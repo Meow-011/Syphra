@@ -53,8 +53,11 @@
           checked with SHA-256 before use.
         </p>
       {/if}
-      {#if manualOnly.includes("ffmpeg")}
-        <p class="text">On macOS, install FFmpeg with Homebrew: <code>brew install ffmpeg</code>, then check again.</p>
+      {#if manualOnly.length}
+        <p class="text">
+          There's no ready-made {manualOnly.map((t) => toolText[t].name).join(" or ")} for this system. Install
+          {manualOnly.length === 1 ? "it" : "them"} with your system's package manager, then check again.
+        </p>
       {/if}
       {#if tools.installError}
         <ErrorBox error={tools.installError.error} label="Install failed" variant="compact" />
@@ -148,14 +151,5 @@
     gap: 6px;
     margin-top: 6px;
     flex-wrap: wrap;
-  }
-
-  code {
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: var(--well);
-    font-family: var(--mono);
-    font-size: 12px;
-    user-select: text;
   }
 </style>

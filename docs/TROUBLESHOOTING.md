@@ -52,7 +52,7 @@ yt-dlp's own message.
 |---|---|---|
 | **Downloads that used to work now fail** | Sites change often, and yt-dlp has to keep up | Update yt-dlp in Settings › Tools. That fixes most of these |
 | **YouTube errors, or only low quality** | Deno is missing. yt-dlp needs it for YouTube | Install Deno in Settings › Tools |
-| **"FFmpeg wasn't found"**, or video and audio aren't merged | FFmpeg is missing | Install it in Settings › Tools (on macOS, `brew install ffmpeg`) |
+| **"FFmpeg wasn't found"**, or video and audio aren't merged | FFmpeg is missing | Install it in Settings › Tools |
 | **"The server refused the download (403)"** | The site turned down the request, often because a link expired | Press **Retry**. If it keeps failing, update yt-dlp |
 | **"No file in the chosen format"** | The site doesn't offer that format or resolution for this video | Choose another format or resolution |
 | **"Couldn't connect to the network"** | The connection dropped | Check your internet connection and press **Retry** |
@@ -81,7 +81,7 @@ yt-dlp's own message.
 | **"yt-dlp … is too old"** | Many YouTube videos won't download with an old yt-dlp | Press **Update yt-dlp** |
 | **"The tool is in use"** | Tools can't be updated while a download uses them | Pause the running downloads or let them finish, then update |
 | **"The downloaded file failed the SHA-256 check"** | The file that arrived isn't the one GitHub published | Syphra didn't install it. Try again later |
-| **"No build for this system"** | The project publishes no ready-made build for your system, such as FFmpeg for macOS | Install the tool with your system's package manager (on macOS, Homebrew), then press **Check again** |
+| **"No build for this system"** | The project publishes no ready-made build for your kind of computer | Install the tool with your system's package manager (on macOS, Homebrew), then press **Check again** |
 | **Installing tools fails on a network that needs a proxy** | Tool downloads go through the proxy too | Set the proxy in Settings › Network & cookies, then try again |
 
 ## The app itself

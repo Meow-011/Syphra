@@ -209,11 +209,11 @@ Syphra runs three free tools:
 | **FFmpeg** | Merges video with audio, converts audio, trims, and embeds subtitles, chapters and cover art |
 | **Deno** | Runs the JavaScript yt-dlp needs for YouTube. Without it, some YouTube videos fail or come only in low quality |
 
-- **Installed for you** from each project's official GitHub releases (yt-dlp,
-  yt-dlp/FFmpeg-Builds and Deno) over HTTPS. Each file's SHA-256 is checked
-  against the digest GitHub publishes while it downloads, and yt-dlp is checked
-  once more against its own `SHA2-256SUMS` list. On macOS, FFmpeg comes from
-  Homebrew instead (`brew install ffmpeg`).
+- **Installed for you** from official GitHub releases over HTTPS: yt-dlp's,
+  Deno's, and for FFmpeg the builds yt-dlp makes (yt-dlp/FFmpeg-Builds), or on
+  macOS, where those don't exist, Jellyfin's (jellyfin-ffmpeg). Each file's
+  SHA-256 is checked against the digest GitHub publishes while it downloads, and
+  yt-dlp is checked once more against its own `SHA2-256SUMS` list.
 - **All or nothing.** A new version goes into place as a whole folder. If
   anything fails halfway, the old one is put back. Tools are never updated while
   a download is using them.

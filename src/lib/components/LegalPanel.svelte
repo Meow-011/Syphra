@@ -90,8 +90,8 @@
       <div>
         <dt>FFmpeg</dt>
         <dd>
-          LGPL and GPL. Syphra installs the GPL builds from yt-dlp/FFmpeg-Builds on Windows and Linux; on macOS it's
-          installed with Homebrew. Source code is available at ffmpeg.org.
+          LGPL and GPL. Syphra installs GPL builds: yt-dlp/FFmpeg-Builds on Windows and Linux, and jellyfin-ffmpeg on
+          macOS. Source code is available at ffmpeg.org and from those projects.
         </dd>
       </div>
       <div>

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { app } from "../app.svelte";
   import type { Tool } from "../bindings/Tool";
   import { formatBytes } from "../format";
   import { jobs } from "../jobs.svelte";
@@ -89,11 +88,7 @@
     {#if installing}
       <button type="button" class="btn btn-xs" onclick={() => tools.cancelInstall()}>Cancel</button>
     {:else if !tools.installable(tool)}
-      {#if tool === "ffmpeg" && app.os === "macos"}
-        <span class="small muted manual">Install with Homebrew:<br /><code>brew install ffmpeg</code></span>
-      {:else}
-        <span class="small muted manual">No build for this system</span>
-      {/if}
+      <span class="small muted manual">No build for this system</span>
     {:else}
       <button
         type="button"
@@ -187,11 +182,6 @@
 
   .manual {
     text-align: right;
-  }
-
-  code {
-    font-family: var(--mono);
-    user-select: text;
   }
 
   .progress {

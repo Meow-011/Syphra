@@ -16,7 +16,7 @@ You can also use copies already installed on your system.
 | Tool | License | Where it comes from |
 |---|---|---|
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | The Unlicense (public domain) | yt-dlp's GitHub releases |
-| [FFmpeg](https://ffmpeg.org/) | LGPL and GPL. Syphra installs the GPL builds | [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) on Windows and Linux; on macOS you install it with Homebrew. Its source code is available at [ffmpeg.org](https://ffmpeg.org/download.html) |
+| [FFmpeg](https://ffmpeg.org/) | LGPL and GPL. Syphra installs the GPL builds | [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) on Windows and Linux, [jellyfin-ffmpeg](https://github.com/jellyfin/jellyfin-ffmpeg) on macOS. The source code is available at [ffmpeg.org](https://ffmpeg.org/download.html) and from those projects |
 | [Deno](https://deno.com/) | MIT License | Deno's GitHub releases |
 
 ## Built into Syphra

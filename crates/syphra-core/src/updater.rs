@@ -1,5 +1,7 @@
 //! The dependency manager: installs and updates yt-dlp, FFmpeg and Deno in Syphra's
-//! own `bin/` folder from their official GitHub releases.
+//! own `bin/` folder from their official GitHub releases. FFmpeg comes from the
+//! builds yt-dlp publishes, and on macOS, where yt-dlp publishes none, from
+//! Jellyfin's.
 //!
 //! Every download is checked against the SHA-256 digest GitHub publishes for the
 //! release asset (yt-dlp is also checked against its SHA2-256SUMS file) before
@@ -54,19 +56,29 @@ impl Tool {
     }
 
     fn release_url(self) -> &'static str {
-        match self {
-            Self::YtDlp => "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest",
-            // yt-dlp's FFmpeg builds (patched for yt-dlp), republished daily under "latest".
-            Self::Ffmpeg => {
-                "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/tags/latest"
-            }
-            Self::Deno => "https://api.github.com/repos/denoland/deno/releases/latest",
-        }
+        release_url_for(self, std::env::consts::OS)
     }
 
-    /// Release assets for this OS and CPU, preferred first.
+    /// Release assets for this OS and CPU, preferred first. A `*` in a name
+    /// stands for the version number some projects put there.
     pub fn assets(self) -> &'static [&'static str] {
         assets_for(self, std::env::consts::OS, std::env::consts::ARCH)
+    }
+}
+
+fn release_url_for(tool: Tool, os: &str) -> &'static str {
+    match (tool, os) {
+        (Tool::YtDlp, _) => "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest",
+        // Jellyfin's portable builds: numbered releases, signed, and needing only the
+        // libraries every Mac has.
+        (Tool::Ffmpeg, "macos") => {
+            "https://api.github.com/repos/jellyfin/jellyfin-ffmpeg/releases/latest"
+        }
+        // yt-dlp's FFmpeg builds (patched for yt-dlp), republished daily under "latest".
+        (Tool::Ffmpeg, _) => {
+            "https://api.github.com/repos/yt-dlp/FFmpeg-Builds/releases/tags/latest"
+        }
+        (Tool::Deno, _) => "https://api.github.com/repos/denoland/deno/releases/latest",
     }
 }
 
@@ -83,6 +95,8 @@ fn assets_for(tool: Tool, os: &str, arch: &str) -> &'static [&'static str] {
         (Tool::Ffmpeg, "windows", "aarch64") => &["ffmpeg-master-latest-winarm64-gpl-shared.zip"],
         (Tool::Ffmpeg, "linux", "x86_64") => &["ffmpeg-master-latest-linux64-gpl.tar.xz"],
         (Tool::Ffmpeg, "linux", "aarch64") => &["ffmpeg-master-latest-linuxarm64-gpl.tar.xz"],
+        (Tool::Ffmpeg, "macos", "aarch64") => &["jellyfin-ffmpeg_*_portable_macarm64-gpl.tar.xz"],
+        (Tool::Ffmpeg, "macos", "x86_64") => &["jellyfin-ffmpeg_*_portable_mac64-gpl.tar.xz"],
         (Tool::Deno, "windows", "x86_64") => &["deno-x86_64-pc-windows-msvc.zip"],
         (Tool::Deno, "windows", "aarch64") => &["deno-aarch64-pc-windows-msvc.zip"],
         (Tool::Deno, "macos", "x86_64") => &["deno-x86_64-apple-darwin.zip"],
@@ -127,7 +141,7 @@ pub enum InstallProgress {
 #[ts(export, export_to = crate::BINDINGS_DIR)]
 pub struct InstalledTool {
     pub tool: Tool,
-    /// Release tag (FFmpeg: "latest" plus the asset date).
+    /// Release tag (yt-dlp's FFmpeg snapshots: "latest" plus the asset date).
     pub version: String,
     pub asset: String,
     pub sha256: String,
@@ -220,9 +234,24 @@ async fn fetch_release(client: &reqwest::Client, tool: Tool) -> Result<Release, 
 }
 
 fn pick_asset<'a>(release: &'a Release, candidates: &[&str]) -> Option<&'a Asset> {
-    candidates
-        .iter()
-        .find_map(|name| release.assets.iter().find(|a| a.name == *name))
+    candidates.iter().find_map(|pattern| {
+        release
+            .assets
+            .iter()
+            .find(|a| name_matches(pattern, &a.name))
+    })
+}
+
+/// An asset's name against a candidate in which one `*` stands for any text.
+fn name_matches(pattern: &str, name: &str) -> bool {
+    match pattern.split_once('*') {
+        Some((prefix, suffix)) => {
+            name.len() >= prefix.len() + suffix.len()
+                && name.starts_with(prefix)
+                && name.ends_with(suffix)
+        }
+        None => name == pattern,
+    }
 }
 
 /// `sha256:<64 hex digits>` → the hex digits, lower-case.
@@ -297,6 +326,11 @@ fn asset_date(asset: Option<&Asset>) -> Option<&str> {
 
 fn latest_label(tool: Tool, release: &Release, asset: Option<&Asset>) -> String {
     match tool {
+        // Jellyfin's releases (macOS) are numbered: "v8.1.3-2" → "8.1.3-2".
+        Tool::Ffmpeg if parse_semver(&release.tag_name).is_some() => {
+            release.tag_name.trim_start_matches('v').to_owned()
+        }
+        // yt-dlp's snapshots all share the tag "latest": the date tells them apart.
         Tool::Ffmpeg => asset_date(asset).unwrap_or(&release.tag_name).to_owned(),
         Tool::Deno => release.tag_name.trim_start_matches('v').to_owned(),
         Tool::YtDlp => release.tag_name.clone(),
@@ -316,7 +350,16 @@ fn is_newer(tool: Tool, installed: &str, release: &Release, asset: Option<&Asset
             (Some(have), Some(latest)) => have < latest,
             _ => false,
         },
-        // Release builds from a package manager carry no date: leave those alone.
+        // Jellyfin's builds (macOS) call themselves "8.1.3-Jellyfin": compare the
+        // version with the release's ("v8.1.4-1").
+        Tool::Ffmpeg if installed.to_ascii_lowercase().contains("jellyfin") => {
+            match (parse_semver(installed), parse_semver(&release.tag_name)) {
+                (Some(have), Some(latest)) => have < latest,
+                _ => false,
+            }
+        }
+        // Snapshots carry a build date. Release builds from a package manager carry
+        // none: leave those alone.
         Tool::Ffmpeg => {
             let have = ffmpeg_build_date(installed).and_then(days_from_yyyymmdd);
             let latest = asset_date(asset)
@@ -383,7 +426,9 @@ pub async fn install(
         let installed = InstalledTool {
             tool,
             version: match tool {
-                Tool::Ffmpeg => format!("latest ({})", asset_date(Some(asset)).unwrap_or("?")),
+                Tool::Ffmpeg if release.tag_name == "latest" => {
+                    format!("latest ({})", asset_date(Some(asset)).unwrap_or("?"))
+                }
                 _ => release.tag_name.clone(),
             },
             asset: asset.name.clone(),
@@ -532,9 +577,9 @@ async fn unpack(archive: &Path, dest: &Path) -> Result<(), SyphraError> {
         .map_err(|e| SyphraError::new(ErrorCode::Unknown, e.to_string()))?
         .map_err(|e| SyphraError::new(ErrorCode::FileSystem, format!("cannot unpack {name}: {e}")))
     } else if name.ends_with(".tar.xz") {
-        // Linux only: every distribution ships tar with xz support.
+        // FFmpeg for Linux and macOS: both systems' tar unpack xz.
         let args = ["-xJf".into(), archive.into(), "-C".into(), dest.into()];
-        let out = process::run_capture(Path::new("tar"), &args, Duration::from_secs(600))
+        let out = process::run_capture(Path::new(TAR), &args, Duration::from_secs(600))
             .await
             .map_err(|e| {
                 SyphraError::new(ErrorCode::DependencyMissing, format!("cannot run tar: {e}"))
@@ -555,6 +600,14 @@ async fn unpack(archive: &Path, dest: &Path) -> Result<(), SyphraError> {
             .map_err(|e| SyphraError::io("cannot copy the download", e))
     }
 }
+
+/// The system's tar. macOS's own copy is named in full, so nothing earlier on
+/// `PATH` stands in for it.
+const TAR: &str = if cfg!(target_os = "macos") {
+    "/usr/bin/tar"
+} else {
+    "tar"
+};
 
 /// First file under `dir` (breadth-first) whose name satisfies `matches`.
 fn find_file(dir: &Path, matches: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
@@ -710,20 +763,58 @@ mod tests {
     }
 
     #[test]
-    fn every_desktop_platform_gets_ytdlp_and_deno() {
+    fn every_desktop_platform_gets_every_tool() {
         for (os, arch) in [
             ("windows", "x86_64"),
+            ("windows", "aarch64"),
             ("macos", "aarch64"),
             ("macos", "x86_64"),
             ("linux", "x86_64"),
             ("linux", "aarch64"),
         ] {
-            assert!(!assets_for(Tool::YtDlp, os, arch).is_empty(), "{os}/{arch}");
-            assert!(!assets_for(Tool::Deno, os, arch).is_empty(), "{os}/{arch}");
+            for tool in [Tool::YtDlp, Tool::Ffmpeg, Tool::Deno] {
+                assert!(
+                    !assets_for(tool, os, arch).is_empty(),
+                    "{tool:?} {os}/{arch}"
+                );
+            }
         }
-        // No trustworthy FFmpeg build on GitHub for macOS: Homebrew's is used instead.
-        assert!(assets_for(Tool::Ffmpeg, "macos", "aarch64").is_empty());
-        assert!(!assets_for(Tool::Ffmpeg, "linux", "x86_64").is_empty());
+        assert!(release_url_for(Tool::Ffmpeg, "macos").contains("/jellyfin/jellyfin-ffmpeg/"));
+        for os in ["windows", "linux"] {
+            assert!(release_url_for(Tool::Ffmpeg, os).contains("/yt-dlp/FFmpeg-Builds/"));
+        }
+    }
+
+    #[test]
+    fn matches_names_with_a_version_in_them() {
+        let r = release(
+            "v8.1.3-2",
+            &[
+                ("jellyfin-ffmpeg_8.1.3-2_portable_linux64-gpl.tar.xz", None),
+                ("jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz", None),
+                ("jellyfin-ffmpeg_8.1.3-2_portable_mac64-gpl.tar.xz", None),
+                ("jellyfin-ffmpeg_8.1.3-2_portable_win64-clang-gpl.zip", None),
+            ],
+        );
+        let arm = pick_asset(&r, assets_for(Tool::Ffmpeg, "macos", "aarch64")).unwrap();
+        assert_eq!(
+            arm.name,
+            "jellyfin-ffmpeg_8.1.3-2_portable_macarm64-gpl.tar.xz"
+        );
+        let intel = pick_asset(&r, assets_for(Tool::Ffmpeg, "macos", "x86_64")).unwrap();
+        assert_eq!(
+            intel.name,
+            "jellyfin-ffmpeg_8.1.3-2_portable_mac64-gpl.tar.xz"
+        );
+
+        assert!(name_matches("a_*_b.zip", "a_1.0_b.zip"));
+        assert!(
+            !name_matches("a_*_b.zip", "a_b.zip"),
+            "prefix and suffix may not overlap"
+        );
+        assert!(!name_matches("a_*_b.zip", "a_1.0_b.zip.sig"));
+        assert!(name_matches("exact.zip", "exact.zip"));
+        assert!(!name_matches("exact.zip", "exact.zip2"));
     }
 
     #[test]
@@ -770,6 +861,16 @@ mod tests {
         assert!(!is_newer(Tool::Ffmpeg, "N-1-gabc-20270201", &r, asset));
         assert!(!is_newer(Tool::Ffmpeg, "7.1.1", &r, asset));
         assert_eq!(latest_label(Tool::Ffmpeg, &r, asset), "2027-03-01");
+
+        // Jellyfin's numbered releases (macOS).
+        let r = release("v8.1.4-1", &[("ff.tar.xz", Some("2027-03-01T05:00:00Z"))]);
+        let asset = r.assets.first();
+        assert!(is_newer(Tool::Ffmpeg, "8.1.3-Jellyfin", &r, asset));
+        assert!(!is_newer(Tool::Ffmpeg, "8.1.4-Jellyfin", &r, asset));
+        assert!(!is_newer(Tool::Ffmpeg, "9.0.0-Jellyfin", &r, asset));
+        // A copy from Homebrew is left alone.
+        assert!(!is_newer(Tool::Ffmpeg, "7.1.1", &r, asset));
+        assert_eq!(latest_label(Tool::Ffmpeg, &r, asset), "8.1.4-1");
     }
 
     #[tokio::test]
@@ -819,6 +920,39 @@ mod tests {
         place(Tool::Ffmpeg, &unpacked, &bin).await.unwrap();
         assert!(bin.join("ffmpeg").join(exe("ffprobe")).is_file());
         assert!(!bin.join("ffmpeg").join(exe("ffplay")).exists());
+    }
+
+    /// FFmpeg for Linux and macOS comes as .tar.xz, unpacked by the system's tar.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unpacks_tar_xz_archives() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        for name in ["ffmpeg", "ffprobe"] {
+            std::fs::write(src.join(name), name).unwrap();
+        }
+        let archive = tmp.path().join("ff.tar.xz");
+        let made = std::process::Command::new(TAR)
+            .arg("-cJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&src)
+            .args(["ffmpeg", "ffprobe"])
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let dest = tmp.path().join("out");
+        unpack(&archive, &dest).await.unwrap();
+        assert_eq!(std::fs::read(dest.join("ffmpeg")).unwrap(), b"ffmpeg");
+        assert!(dest.join("ffprobe").is_file());
+
+        // Jellyfin's archives hold the two programs at the top: they become bin/ffmpeg/.
+        let bin = tmp.path().join("bin");
+        place(Tool::Ffmpeg, &dest, &bin).await.unwrap();
+        assert!(bin.join("ffmpeg").join("ffmpeg").is_file());
+        assert!(bin.join("ffmpeg").join("ffprobe").is_file());
     }
 
     #[tokio::test]

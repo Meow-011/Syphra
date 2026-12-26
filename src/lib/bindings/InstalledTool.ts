@@ -3,7 +3,7 @@ import type { Tool } from "./Tool";
 
 export type InstalledTool = { tool: Tool, 
 /**
- * Release tag (FFmpeg: "latest" plus the asset date).
+ * Release tag (yt-dlp's FFmpeg snapshots: "latest" plus the asset date).
  */
 version: string, asset: string, sha256: string, 
 /**

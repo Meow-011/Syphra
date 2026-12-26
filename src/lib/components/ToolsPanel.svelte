@@ -10,8 +10,9 @@
 <div class="tools">
   <div class="head">
     <p class="muted">
-      Each tool is downloaded straight from its project's official GitHub releases and checked with SHA-256 before
-      it's installed. Copies installed by Syphra are used before copies found on your system.
+      Each tool is downloaded straight from official GitHub releases and checked with SHA-256 before it's installed.
+      FFmpeg comes from the builds yt-dlp makes, or Jellyfin's on macOS. Copies installed by Syphra are used before
+      copies found on your system.
     </p>
     <div class="buttons">
       <button type="button" class="btn btn-xs" onclick={() => tools.refresh()} disabled={tools.loading}>

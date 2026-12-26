@@ -1,6 +1,5 @@
 // yt-dlp / FFmpeg / Deno: what is installed, what is newer, and installing.
 import { api, toSyphraError } from "./api";
-import { app } from "./app.svelte";
 import type { DependencyReport } from "./bindings/DependencyReport";
 import type { InstallProgress } from "./bindings/InstallProgress";
 import type { SyphraError } from "./bindings/SyphraError";
@@ -39,9 +38,7 @@ class ToolsStore {
 
   /** Whether Syphra can install `tool` here (as far as known before checking). */
   installable(tool: Tool): boolean {
-    const known = this.update(tool);
-    if (known) return known.supported;
-    return !(tool === "ffmpeg" && app.os === "macos");
+    return this.update(tool)?.supported ?? true;
   }
 
   /** Installed tools with a newer release. */
