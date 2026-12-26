@@ -1,29 +1,58 @@
 // Typed wrappers around the Rust commands in src-tauri/src/commands.rs.
 // Types come from src/lib/bindings, generated from Rust (`npm run bindings`).
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { AppInfo } from "./bindings/AppInfo";
 import type { DependencyReport } from "./bindings/DependencyReport";
 import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { FetchResponse } from "./bindings/FetchResponse";
-import type { JobEvent } from "./bindings/JobEvent";
+import type { InstalledTool } from "./bindings/InstalledTool";
+import type { InstallProgress } from "./bindings/InstallProgress";
+import type { JobPage } from "./bindings/JobPage";
+import type { JobQuery } from "./bindings/JobQuery";
+import type { JobUpdate } from "./bindings/JobUpdate";
+import type { Settings } from "./bindings/Settings";
 import type { SyphraError } from "./bindings/SyphraError";
+import type { Tool } from "./bindings/Tool";
+import type { ToolUpdate } from "./bindings/ToolUpdate";
 
 export const api = {
-  checkDependencies: () => invoke<DependencyReport>("check_dependencies"),
-
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  appInfo: () => invoke<AppInfo>("app_info"),
   defaultDownloadDir: () => invoke<string>("default_download_dir"),
+
+  checkDependencies: () => invoke<DependencyReport>("check_dependencies"),
+  /** Cached for an hour on the Rust side unless `force`. */
+  checkToolUpdates: (force: boolean) => invoke<ToolUpdate[]>("check_tool_updates", { force }),
+  installTool: (tool: Tool, onProgress: (progress: InstallProgress) => void) =>
+    invoke<InstalledTool>("install_tool", {
+      tool,
+      onProgress: new Channel<InstallProgress>(onProgress),
+    }),
+  cancelInstall: () => invoke<boolean>("cancel_install"),
 
   fetchInfo: (url: string) => invoke<FetchResponse>("fetch_info", { url }),
 
-  /** Resolves with the job id once queued; events keep arriving on `onEvent`. */
-  startDownload: (request: DownloadRequest, onEvent: (event: JobEvent) => void) =>
-    invoke<string>("start_download", { request, onEvent: new Channel<JobEvent>(onEvent) }),
-
-  cancelDownload: (jobId: string) => invoke<boolean>("cancel_download", { jobId }),
+  /** Live job updates; calling again (after a reload) replaces the previous channel. */
+  subscribeJobs: (onUpdate: (update: JobUpdate) => void) =>
+    invoke<void>("subscribe_jobs", { channel: new Channel<JobUpdate>(onUpdate) }),
+  listJobs: (query: JobQuery) => invoke<JobPage>("list_jobs", { query }),
+  /** Resolves with the new job ids, in order. */
+  enqueueDownloads: (requests: DownloadRequest[]) =>
+    invoke<string[]>("enqueue_downloads", { requests }),
+  pauseJob: (id: string) => invoke<void>("pause_job", { id }),
+  resumeJob: (id: string) => invoke<void>("resume_job", { id }),
+  cancelJob: (id: string) => invoke<void>("cancel_job", { id }),
+  retryJob: (id: string) => invoke<void>("retry_job", { id }),
+  /** Resolves with the ids actually removed (running jobs are skipped). */
+  removeJobs: (ids: string[]) => invoke<string[]>("remove_jobs", { ids }),
+  clearFinished: () => invoke<string[]>("clear_finished"),
+  pauseAll: () => invoke<void>("pause_all"),
+  resumeAll: () => invoke<void>("resume_all"),
 
   pickFolder: (current: string | null) => invoke<string | null>("pick_folder", { current }),
-
+  pickCookieFile: () => invoke<string | null>("pick_cookie_file"),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
-
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
 };
 

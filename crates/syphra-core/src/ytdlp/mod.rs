@@ -5,19 +5,22 @@ pub mod errors;
 pub mod metadata;
 pub mod progress;
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use url::Url;
 
 use crate::{
     deps::Toolchain,
     error::{ErrorCode, SyphraError},
+    fsutil,
+    network::{self, NetworkOptions},
     process,
 };
 use metadata::ProbeResult;
 
-/// Extraction can take several seconds (JS challenge solving, multiple player clients).
-const PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Extraction can take several seconds (JS challenge solving, multiple player clients);
+/// long playlists take longer still.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Result of fetching metadata, with the raw JSON kept so a download can reuse it
 /// via `--load-info-json` instead of extracting the video a second time.
@@ -25,21 +28,53 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(120);
 pub struct Probe {
     pub result: ProbeResult,
     pub raw_json: String,
+    /// The site only answered once cookies were sent.
+    pub used_cookies: bool,
 }
 
-/// Run `yt-dlp -J` for `url` and parse the result.
-pub async fn probe(tools: &Toolchain, url: &Url) -> Result<Probe, SyphraError> {
+/// Run `yt-dlp -J` for `url` and parse the result. Cookies follow `net`: sent from
+/// the start in "always" mode, or only after the site asks for a signed-in user in
+/// "when needed" mode. `scratch_dir` is a private, empty folder (a cookies.txt copy
+/// may be placed there); it is removed afterwards.
+pub async fn probe(
+    tools: &Toolchain,
+    url: &Url,
+    net: &NetworkOptions,
+    scratch_dir: &Path,
+) -> Result<Probe, SyphraError> {
     let started = std::time::Instant::now();
-    let result = probe_inner(tools, url).await;
+    let mut use_cookies = net.cookies_upfront(false);
+    let mut result = probe_once(tools, url, net, use_cookies, scratch_dir).await;
+    if let Err(e) = &result
+        && !use_cookies
+        && net.retry_with_cookies(e.code)
+    {
+        tracing::info!(code = ?e.code, "the site wants a signed-in user; fetching again with cookies");
+        use_cookies = true;
+        result = probe_once(tools, url, net, use_cookies, scratch_dir).await;
+    }
+    let _ = fsutil::remove_dir_all_retry(scratch_dir).await;
     match &result {
-        Ok(_) => tracing::debug!(elapsed = ?started.elapsed(), "probe succeeded"),
+        Ok(_) => tracing::debug!(elapsed = ?started.elapsed(), use_cookies, "probe succeeded"),
         Err(e) => tracing::warn!(code = ?e.code, message = %e.message, "probe failed"),
     }
-    result
+    result.map(|(result, raw_json)| Probe {
+        result,
+        raw_json,
+        used_cookies: use_cookies,
+    })
 }
 
-async fn probe_inner(tools: &Toolchain, url: &Url) -> Result<Probe, SyphraError> {
-    let args = args::probe_args(tools, url);
+async fn probe_once(
+    tools: &Toolchain,
+    url: &Url,
+    net: &NetworkOptions,
+    use_cookies: bool,
+    scratch_dir: &Path,
+) -> Result<(ProbeResult, String), SyphraError> {
+    let network = network::ytdlp_args(net, use_cookies, scratch_dir).await?;
+    let args = args::probe_args(tools, url, &network);
+    tracing::debug!(args = ?args::redact_for_log(&args), "probing");
     let out = process::run_capture(&tools.yt_dlp, &args, PROBE_TIMEOUT)
         .await
         .map_err(|e| match e {
@@ -57,8 +92,5 @@ async fn probe_inner(tools: &Toolchain, url: &Url) -> Result<Probe, SyphraError>
     }
     let result =
         metadata::parse_probe(&out.stdout).map_err(|e| e.with_detail(out.stderr.join("\n")))?;
-    Ok(Probe {
-        result,
-        raw_json: out.stdout,
-    })
+    Ok((result, out.stdout))
 }

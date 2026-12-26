@@ -1,99 +1,136 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import { api, toSyphraError } from "./lib/api";
-  import type { DependencyReport } from "./lib/bindings/DependencyReport";
+  import type { DownloadOptions } from "./lib/bindings/DownloadOptions";
+  import type { DownloadRequest } from "./lib/bindings/DownloadRequest";
   import type { FetchResponse } from "./lib/bindings/FetchResponse";
-  import type { Preset } from "./lib/bindings/Preset";
   import type { SyphraError } from "./lib/bindings/SyphraError";
   import DependencyChips from "./lib/components/DependencyChips.svelte";
   import DependencyNotice from "./lib/components/DependencyNotice.svelte";
   import ErrorBox from "./lib/components/ErrorBox.svelte";
   import Icon from "./lib/components/Icon.svelte";
-  import JobCard from "./lib/components/JobCard.svelte";
+  import JobList from "./lib/components/JobList.svelte";
+  import OptionsPanel from "./lib/components/OptionsPanel.svelte";
+  import PlaylistPicker from "./lib/components/PlaylistPicker.svelte";
   import PresetPicker from "./lib/components/PresetPicker.svelte";
+  import SettingsDialog, { type SettingsTab } from "./lib/components/SettingsDialog.svelte";
   import VideoCard from "./lib/components/VideoCard.svelte";
   import { jobs } from "./lib/jobs.svelte";
-  import { presetOptions } from "./lib/messages";
-
-  // Small UI preferences only; settings and history move to SQLite in the next step.
-  const KEY = { consent: "syphra.consent.v1", destDir: "syphra.destDir", preset: "syphra.preset" };
-
-  function savedPreset(): Preset {
-    const saved = localStorage.getItem(KEY.preset);
-    return presetOptions.find((p) => p.id === saved)?.id ?? "compatible";
-  }
-
-  let deps = $state<DependencyReport | null>(null);
-  let depsLoading = $state(true);
-  let depsError = $state<SyphraError | null>(null);
+  import { settings } from "./lib/settings.svelte";
+  import { tools } from "./lib/tools.svelte";
 
   let url = $state("");
+  let fetchedUrl = $state("");
   let fetching = $state(false);
   let fetchError = $state<SyphraError | null>(null);
   let info = $state<FetchResponse | null>(null);
   let fetchSeq = 0;
 
-  let preset = $state<Preset>(savedPreset());
-  let destDir = $state(localStorage.getItem(KEY.destDir) ?? "");
+  let options = $state<DownloadOptions | null>(null);
+  let trimError = $state<string | null>(null);
+  const selected = new SvelteSet<number>();
+  let enqueuing = $state(false);
   let folderError = $state<SyphraError | null>(null);
-  let consent = $state(localStorage.getItem(KEY.consent) === "1");
   let urlInput = $state<HTMLInputElement>();
 
-  $effect(() => localStorage.setItem(KEY.preset, preset));
-  $effect(() => {
-    if (destDir) localStorage.setItem(KEY.destDir, destDir);
-  });
+  let settingsOpen = $state(false);
+  let settingsTab = $state<SettingsTab>("general");
 
+  const consent = $derived(settings.value?.consentAccepted ?? false);
   const video = $derived(info?.result.kind === "video" ? info.result.data : null);
-  const isLive = $derived(
-    ["is_live", "is_upcoming", "post_live"].includes(video?.liveStatus ?? ""),
+  const playlist = $derived(info?.result.kind === "playlist" ? info.result.data : null);
+  const isLive = $derived(["is_live", "is_upcoming", "post_live"].includes(video?.liveStatus ?? ""));
+  const playlistUrl = $derived(video ? playlistLink(fetchedUrl) : null);
+  const selectedCount = $derived(
+    playlist ? playlist.entries.filter((e) => e.available && selected.has(e.index)).length : 0,
   );
+
   const blockReason = $derived.by(() => {
     if (!consent) return "กด “รับทราบ” ที่แถบด้านบนก่อนเริ่มดาวน์โหลด";
-    if (!deps) return depsLoading ? "กำลังตรวจสอบเครื่องมือ…" : "ตรวจสอบเครื่องมือไม่สำเร็จ";
-    if (!deps.ready) return "ติดตั้งเครื่องมือที่ขาดก่อน";
+    if (!tools.report) return tools.loading ? "กำลังตรวจสอบเครื่องมือ…" : "ตรวจสอบเครื่องมือไม่สำเร็จ";
+    if (!tools.report.ready) return "ติดตั้งเครื่องมือที่ขาดก่อน";
+    if (tools.installing) return "รอติดตั้งเครื่องมือให้เสร็จก่อน";
     if (!info) return fetchError ? "ดึงข้อมูลไม่สำเร็จ" : "วางลิงก์แล้วกด “ดึงข้อมูล” ก่อน";
-    if (!video) return "ยังไม่รองรับเพลย์ลิสต์";
     if (isLive) return "ยังไม่รองรับไลฟ์";
-    if (!destDir) return "เลือกโฟลเดอร์ปลายทางก่อน";
+    if (playlist && selectedCount === 0) return "เลือกอย่างน้อย 1 รายการ";
+    if (trimError) return "ช่วงเวลาไม่ถูกต้อง";
+    if (!settings.destDir) return "เลือกโฟลเดอร์ปลายทางก่อน";
     return null;
   });
 
-  onMount(() => {
-    urlInput?.focus();
-    void refreshDeps();
-    if (!destDir) {
-      api
-        .defaultDownloadDir()
-        .then((dir) => {
-          if (!destDir) destDir = dir;
-        })
-        .catch(() => {});
-    }
-  });
-
-  async function refreshDeps() {
-    depsLoading = true;
-    depsError = null;
+  /** A YouTube video opened from a playlist → that playlist's own page. */
+  function playlistLink(input: string): string | null {
     try {
-      deps = await api.checkDependencies();
-    } catch (error) {
-      depsError = toSyphraError(error);
-    } finally {
-      depsLoading = false;
+      const u = new URL(input.includes("://") ? input : `https://${input}`);
+      const list = u.searchParams.get("list");
+      if (!list || u.pathname === "/playlist") return null;
+      if (!/(^|\.)youtube\.com$|^youtu\.be$/.test(u.hostname)) return null;
+      // Mixes ("RD…") are made per viewer and can't be opened as a playlist.
+      if (list.startsWith("RD")) return null;
+      return `https://www.youtube.com/playlist?list=${encodeURIComponent(list)}`;
+    } catch {
+      return null;
     }
   }
 
-  async function fetchInfo() {
-    const target = url.trim();
+  // ---- remembered options (everything but the time range) ----
+  let lastSavedDefaults = "";
+
+  function defaultsKey(o: DownloadOptions): string {
+    const { trim: _trim, ...rest } = $state.snapshot(o) as DownloadOptions;
+    return JSON.stringify(rest);
+  }
+
+  $effect(() => {
+    if (!options) return;
+    const key = defaultsKey(options);
+    if (key === lastSavedDefaults) return;
+    const timer = setTimeout(() => {
+      lastSavedDefaults = key;
+      void settings.update((d) => {
+        d.defaults = { ...JSON.parse(key), trim: null };
+      });
+    }, 500);
+    return () => clearTimeout(timer);
+  });
+
+  onMount(() => {
+    void (async () => {
+      await settings.load();
+      if (settings.value) {
+        const defaults = $state.snapshot(settings.value.defaults) as DownloadOptions;
+        options = { ...defaults, trim: null };
+        lastSavedDefaults = defaultsKey(options);
+        await tick();
+        urlInput?.focus();
+      }
+      await tools.refresh();
+      if (settings.value?.checkUpdatesOnStart) void tools.checkUpdates(false);
+    })();
+    void jobs.init().catch((error) => (jobs.error = toSyphraError(error)));
+    api
+      .appInfo()
+      .then((i) => (tools.os = i.os))
+      .catch(() => {});
+  });
+
+  async function fetchInfo(target = url.trim()) {
     if (!target) return;
     const seq = ++fetchSeq;
     fetching = true;
     fetchError = null;
     info = null;
+    selected.clear();
     try {
       const response = await api.fetchInfo(target);
-      if (seq === fetchSeq) info = response;
+      if (seq !== fetchSeq) return;
+      info = response;
+      fetchedUrl = target;
+      // Playlists start with every available entry chosen.
+      if (response.result.kind === "playlist") {
+        for (const e of response.result.data.entries) if (e.available) selected.add(e.index);
+      }
     } catch (error) {
       if (seq === fetchSeq) fetchError = toSyphraError(error);
     } finally {
@@ -113,17 +150,48 @@
     }, 0);
   }
 
+  function openPlaylist() {
+    if (!playlistUrl) return;
+    url = playlistUrl;
+    void fetchInfo(playlistUrl);
+  }
+
   async function startDownload() {
-    if (blockReason || !video || !info) return;
-    jobs.start({
-      url: video.webpageUrl,
-      probeId: info.probeId,
-      preset,
-      destDir,
-      title: video.title,
-      thumbnail: video.thumbnail,
-    });
-    // Keep the card so another format can be queued; a paste replaces the link.
+    if (blockReason || !info || !options) return;
+    const opts = $state.snapshot(options) as DownloadOptions;
+    const common = { destDir: settings.destDir, useCookies: info.usedCookies };
+    let requests: DownloadRequest[] = [];
+    if (video) {
+      requests = [
+        {
+          url: video.webpageUrl,
+          playlistItem: null,
+          title: video.title,
+          thumbnail: video.thumbnail,
+          probeId: info.probeId,
+          options: opts,
+          ...common,
+        },
+      ];
+    } else if (playlist) {
+      requests = playlist.entries
+        .filter((e) => e.available && selected.has(e.index))
+        .map((e) => ({
+          url: e.url,
+          playlistItem: e.playlistItem,
+          title: e.title,
+          thumbnail: e.thumbnail,
+          probeId: null,
+          options: { ...opts, trim: null },
+          ...common,
+        }));
+    }
+    if (!requests.length) return;
+    enqueuing = true;
+    const ok = await jobs.enqueue(requests);
+    enqueuing = false;
+    if (!ok) return;
+    // Keep the details so another format can be queued; a paste replaces the link.
     urlInput?.select();
     // The list sits below the form: bring the new job into view, scrolling as little as possible.
     await tick();
@@ -133,8 +201,8 @@
   async function chooseFolder() {
     folderError = null;
     try {
-      const picked = await api.pickFolder(destDir || null);
-      if (picked) destDir = picked;
+      const picked = await api.pickFolder(settings.destDir || null);
+      if (picked) await settings.update((d) => (d.destDir = picked));
     } catch (error) {
       folderError = toSyphraError(error);
     }
@@ -143,15 +211,15 @@
   async function openDestination() {
     folderError = null;
     try {
-      await api.openFolder(destDir);
+      await api.openFolder(settings.destDir);
     } catch (error) {
       folderError = toSyphraError(error);
     }
   }
 
-  function acceptTerms() {
-    consent = true;
-    localStorage.setItem(KEY.consent, "1");
+  function openSettings(tab: SettingsTab) {
+    settingsTab = tab;
+    settingsOpen = true;
   }
 </script>
 
@@ -161,11 +229,22 @@
       <span class="logo" aria-hidden="true"><Icon name="download" size={17} /></span>
       <span class="name">Syphra</span>
     </div>
-    <DependencyChips report={deps} loading={depsLoading} onRefresh={refreshDeps} />
+    <div class="top-actions">
+      <DependencyChips onOpen={() => openSettings("tools")} />
+      <button
+        type="button"
+        class="btn btn-ghost btn-icon"
+        onclick={() => openSettings("general")}
+        title="การตั้งค่า"
+        aria-label="การตั้งค่า"
+      >
+        <Icon name="settings" size={17} />
+      </button>
+    </div>
   </header>
 
   <main>
-    {#if !consent}
+    {#if settings.value && !consent}
       <section class="consent" aria-label="เงื่อนไขการใช้งาน">
         <Icon name="shield" size={22} class="consent-icon" />
         <div class="consent-text">
@@ -175,122 +254,141 @@
             โปรดเคารพลิขสิทธิ์และข้อกำหนดการใช้งานของแต่ละเว็บไซต์
           </p>
         </div>
-        <button type="button" class="btn btn-primary" onclick={acceptTerms}>รับทราบ</button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          onclick={() => settings.update((d) => (d.consentAccepted = true))}
+        >
+          รับทราบ
+        </button>
       </section>
     {/if}
 
-    {#if depsError}
-      <ErrorBox error={depsError} />
-    {:else if deps}
-      <DependencyNotice report={deps} />
+    {#if tools.error}
+      <ErrorBox error={tools.error} />
+    {:else if tools.report}
+      <DependencyNotice report={tools.report} onOpenTools={() => openSettings("tools")} />
     {/if}
 
-    <section class="card panel">
-      <form class="url-row" onsubmit={onSubmit}>
-        <label for="url" class="sr-only">ลิงก์วิดีโอ</label>
-        <div class="url-field">
-          <Icon name="link" class="url-icon" />
-          <input
-            id="url"
-            class="input"
-            type="text"
-            inputmode="url"
-            placeholder="วางลิงก์วิดีโอ เช่น https://www.youtube.com/watch?v=…"
-            autocomplete="off"
-            spellcheck="false"
-            bind:value={url}
-            bind:this={urlInput}
-            onpaste={onPaste}
-          />
-        </div>
-        <button type="submit" class="btn btn-primary" disabled={!url.trim() || fetching}>
-          {#if fetching}
-            <Icon name="refresh" class="spin" /> กำลังดึงข้อมูล
-          {:else}
-            ดึงข้อมูล
-          {/if}
-        </button>
-      </form>
-
-      {#if fetchError}
-        <ErrorBox error={fetchError} />
-      {:else if fetching}
-        <div class="skeleton" aria-hidden="true">
-          <div class="sk-thumb"></div>
-          <div class="sk-lines">
-            <div class="sk-line wide"></div>
-            <div class="sk-line"></div>
-          </div>
-        </div>
-      {:else if info}
-        <VideoCard result={info.result} />
+    {#if !settings.value}
+      {#if settings.error}
+        <ErrorBox error={settings.error} />
       {/if}
+    {:else if options}
+      <section class="card panel">
+        <form class="url-row" onsubmit={onSubmit}>
+          <label for="url" class="sr-only">ลิงก์วิดีโอหรือเพลย์ลิสต์</label>
+          <div class="url-field">
+            <Icon name="link" class="url-icon" />
+            <input
+              id="url"
+              class="input"
+              type="text"
+              inputmode="url"
+              placeholder="วางลิงก์วิดีโอหรือเพลย์ลิสต์ เช่น https://www.youtube.com/watch?v=…"
+              autocomplete="off"
+              spellcheck="false"
+              bind:value={url}
+              bind:this={urlInput}
+              onpaste={onPaste}
+            />
+          </div>
+          <button type="submit" class="btn btn-primary" disabled={!url.trim() || fetching}>
+            {#if fetching}
+              <Icon name="refresh" class="spin" /> กำลังดึงข้อมูล
+            {:else}
+              ดึงข้อมูล
+            {/if}
+          </button>
+        </form>
 
-      <div class="field">
-        <h2 class="label">รูปแบบไฟล์</h2>
-        <PresetPicker bind:value={preset} />
-      </div>
+        {#if fetchError}
+          <ErrorBox error={fetchError} />
+          {#if ["loginRequired", "ageRestricted", "membersOnly", "botCheck"].includes(fetchError.code) && settings.value.network.cookieMode === "off"}
+            <p class="cookie-tip">
+              <button type="button" class="btn btn-sm" onclick={() => openSettings("network")}>
+                <Icon name="cookie" size={14} /> ตั้งค่าคุกกี้
+              </button>
+            </p>
+          {/if}
+        {:else if fetching}
+          <div class="skeleton" aria-hidden="true">
+            <div class="sk-thumb"></div>
+            <div class="sk-lines">
+              <div class="sk-line wide"></div>
+              <div class="sk-line"></div>
+            </div>
+          </div>
+        {:else if video}
+          {#key video.id}
+            <VideoCard
+              {video}
+              usedCookies={info?.usedCookies}
+              onOpenPlaylist={playlistUrl ? openPlaylist : undefined}
+            />
+          {/key}
+        {:else if playlist}
+          {#key playlist.id ?? fetchedUrl}
+            <PlaylistPicker {playlist} {selected} />
+          {/key}
+        {/if}
 
-      <div class="field">
-        <h2 class="label">บันทึกที่</h2>
-        <div class="folder-row">
-          <Icon name="folder" class="folder-icon" />
-          <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
-          <span class="path" title={destDir}><span dir="ltr">{destDir || "ยังไม่ได้เลือกโฟลเดอร์"}</span></span>
-          <button type="button" class="btn btn-sm" onclick={chooseFolder}>เปลี่ยน…</button>
+        <div class="field">
+          <h2 class="label">รูปแบบไฟล์</h2>
+          <PresetPicker bind:value={options.preset} />
+        </div>
+
+        <OptionsPanel bind:options bind:trimError {video} allowTrim={!playlist} />
+
+        <div class="field">
+          <h2 class="label">บันทึกที่</h2>
+          <div class="folder-row">
+            <Icon name="folder" class="folder-icon" />
+            <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
+            <span class="path" title={settings.destDir}>
+              <span dir="ltr">{settings.destDir || "ยังไม่ได้เลือกโฟลเดอร์"}</span>
+            </span>
+            <button type="button" class="btn btn-sm" onclick={chooseFolder}>เปลี่ยน…</button>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              onclick={openDestination}
+              disabled={!settings.destDir}
+            >
+              <Icon name="folderOpen" size={14} /> เปิด
+            </button>
+          </div>
+          {#if folderError}
+            <ErrorBox error={folderError} compact />
+          {/if}
+        </div>
+
+        <div class="download-row">
+          {#if blockReason}
+            <p class="muted">{blockReason}</p>
+          {/if}
           <button
             type="button"
-            class="btn btn-sm btn-ghost"
-            onclick={openDestination}
-            disabled={!destDir}
+            class="btn btn-primary download"
+            onclick={startDownload}
+            disabled={blockReason != null || enqueuing}
           >
-            <Icon name="folderOpen" size={14} /> เปิด
+            <Icon name="download" />
+            {playlist ? `ดาวน์โหลด ${selectedCount} รายการ` : "ดาวน์โหลด"}
           </button>
         </div>
-        {#if folderError}
-          <ErrorBox error={folderError} compact />
-        {/if}
-      </div>
+      </section>
+    {/if}
 
-      <div class="download-row">
-        {#if blockReason}
-          <p class="muted">{blockReason}</p>
-        {/if}
-        <button
-          type="button"
-          class="btn btn-primary download"
-          onclick={startDownload}
-          disabled={blockReason != null}
-        >
-          <Icon name="download" /> ดาวน์โหลด
-        </button>
-      </div>
-    </section>
-
-    <section class="jobs" aria-label="รายการดาวน์โหลด">
-      <div class="jobs-head">
-        <h2>
-          รายการดาวน์โหลด
-          {#if jobs.items.length}<span class="count">{jobs.items.length}</span>{/if}
-        </h2>
-        {#if jobs.hasFinished}
-          <button type="button" class="btn btn-sm btn-ghost" onclick={() => jobs.clearFinished()}>
-            ล้างรายการที่จบแล้ว
-          </button>
-        {/if}
-      </div>
-      {#each jobs.items as job (job.key)}
-        <JobCard {job} />
-      {:else}
-        <p class="empty muted">ยังไม่มีรายการ วางลิงก์ด้านบนเพื่อเริ่ม</p>
-      {/each}
-    </section>
+    <JobList />
   </main>
 
   <footer class="muted">
     ใช้กับเนื้อหาที่คุณได้รับอนุญาตเท่านั้น · ทำงานด้วย yt-dlp และ FFmpeg
   </footer>
 </div>
+
+<SettingsDialog bind:open={settingsOpen} bind:tab={settingsTab} />
 
 <style>
   .app {
@@ -317,6 +415,12 @@
     display: flex;
     align-items: center;
     gap: 10px;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .logo {
@@ -406,6 +510,10 @@
   .url-row .btn {
     height: 40px;
     min-width: 112px;
+  }
+
+  .cookie-tip {
+    margin-top: -8px;
   }
 
   .skeleton {
@@ -498,42 +606,6 @@
     height: 42px;
     padding: 0 22px;
     font-size: 15px;
-  }
-
-  .jobs {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .jobs-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 32px;
-  }
-
-  .jobs-head h2 {
-    font-size: 15px;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .count {
-    padding: 0 8px;
-    border-radius: 999px;
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 12px;
-  }
-
-  .empty {
-    padding: 24px;
-    border: 1px dashed var(--border-strong);
-    border-radius: var(--radius);
-    text-align: center;
   }
 
   footer {

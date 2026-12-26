@@ -41,7 +41,28 @@ pub fn classify_text(text: &str) -> ErrorCode {
     let has = |needle: &str| text.contains(needle);
     let any = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
 
-    if has("not a bot") || has("http error 429") || has("too many requests") {
+    // Problems with the user's own cookies or proxy come first: they explain any
+    // failure that follows from them.
+    if any(&[
+        "cookie database",
+        "cookies database",
+        "failed to decrypt",
+        "dpapi",
+        "netscape format cookies",
+        "cookies are no longer valid",
+        "unsupported browser",
+        "keyring",
+    ]) {
+        ErrorCode::CookiesUnavailable
+    } else if any(&[
+        "proxyerror",
+        "unable to connect to proxy",
+        "tunnel connection failed",
+        "proxy connection",
+        "socks",
+    ]) {
+        ErrorCode::Proxy
+    } else if has("not a bot") || has("http error 429") || has("too many requests") {
         ErrorCode::BotCheck
     } else if any(&[
         "confirm your age",
@@ -80,6 +101,15 @@ pub fn classify_text(text: &str) -> ErrorCode {
         "http error 404",
     ]) {
         ErrorCode::Unavailable
+    } else if any(&[
+        "login required",
+        "requires login",
+        "log in to",
+        "sign in",
+        "--cookies",
+        "requires authentication",
+    ]) {
+        ErrorCode::LoginRequired
     } else if has("unsupported url") {
         ErrorCode::UnsupportedUrl
     } else if any(&[
@@ -107,6 +137,9 @@ pub fn classify_text(text: &str) -> ErrorCode {
         "incompleteread",
         "ssl",
         "http error 5",
+        // ffmpeg as the downloader (time ranges) runs silently; when it fails,
+        // it is almost always the connection (our -rw_timeout, a dropped link).
+        "ffmpeg exited with code",
     ]) {
         ErrorCode::Network
     } else {
@@ -225,6 +258,27 @@ mod tests {
                 "ERROR: [Errno 28] No space left on device",
                 ErrorCode::DiskFull,
             ),
+            (
+                "ERROR: Could not copy Chrome cookie database. See  https://github.com/yt-dlp/yt-dlp/issues/7271  for more info",
+                ErrorCode::CookiesUnavailable,
+            ),
+            (
+                "ERROR: Failed to decrypt with DPAPI. See  https://github.com/yt-dlp/yt-dlp/issues/10927  for more info",
+                ErrorCode::CookiesUnavailable,
+            ),
+            (
+                "ERROR: [youtube] x: The provided YouTube account cookies are no longer valid. They have likely been rotated in the browser as a security measure.",
+                ErrorCode::CookiesUnavailable,
+            ),
+            (
+                "ERROR: Unable to download webpage: ('Unable to connect to proxy', ConnectionRefusedError(10061))",
+                ErrorCode::Proxy,
+            ),
+            (
+                "ERROR: [vimeo] 123: This video requires login. Use --cookies-from-browser or --cookies for the authentication.",
+                ErrorCode::LoginRequired,
+            ),
+            ("ERROR: ffmpeg exited with code 1", ErrorCode::Network),
             ("ERROR: something new and strange", ErrorCode::Unknown),
         ] {
             assert_eq!(classify(&lines(text), Some(1)).code, code, "{text}");

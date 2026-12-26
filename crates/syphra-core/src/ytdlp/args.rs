@@ -4,7 +4,10 @@ use std::{ffi::OsString, path::Path};
 
 use url::Url;
 
-use crate::{deps::Toolchain, preset::Preset};
+use crate::{
+    deps::Toolchain,
+    options::{DownloadOptions, seconds_arg},
+};
 
 /// Prefixes of the machine-readable lines Syphra asks yt-dlp to print.
 pub(crate) const MARK_PROGRESS: &str = "SYPHRA_P|";
@@ -21,6 +24,12 @@ pub(crate) const MARK_FILE: &str = "SYPHRA_F ";
 pub const OUTPUT_TEMPLATE: &str = "%(title).100s [%(id)s].%(ext)s";
 #[cfg(not(windows))]
 pub const OUTPUT_TEMPLATE: &str = "%(title).150B [%(id)s].%(ext)s";
+/// For clips: the time range (whole seconds) goes into the name, so clips of one
+/// video don't look like the full download.
+#[cfg(windows)]
+pub const CLIP_TEMPLATE: &str = "%(title).90s [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
+#[cfg(not(windows))]
+pub const CLIP_TEMPLATE: &str = "%(title).140B [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
 
 /// Pipe-separated fields; missing values come out as `NA`.
 const PROGRESS_TEMPLATE: &str = "download:SYPHRA_P|%(info.format_id)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s";
@@ -75,19 +84,88 @@ fn base_args(tools: &Toolchain) -> Vec<OsString> {
 }
 
 /// `yt-dlp -J`: full metadata for a video, or a flat listing for a playlist.
-pub fn probe_args(tools: &Toolchain, url: &Url) -> Vec<OsString> {
+/// `network`: proxy / cookie arguments from [`crate::network::ytdlp_args`].
+pub fn probe_args(tools: &Toolchain, url: &Url, network: &[OsString]) -> Vec<OsString> {
     let mut args = base_args(tools);
+    args.extend_from_slice(network);
     args.extend(["--flat-playlist", "-J", "--", url.as_str()].map(OsString::from));
     args
 }
 
+/// Format selection and extras (time range, subtitles, embedding) for `options`.
+fn option_args(options: &DownloadOptions) -> Vec<OsString> {
+    let mut args: Vec<OsString> = options
+        .preset
+        .ytdlp_args(options.max_height)
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    let mut push = |items: &[&str]| args.extend(items.iter().map(OsString::from));
+
+    if let Some(trim) = options.trim {
+        // Only the requested range is fetched (yt-dlp hands it to ffmpeg).
+        let range = format!("*{}-{}", seconds_arg(trim.start), seconds_arg(trim.end));
+        push(&["--download-sections", &range]);
+        if trim.precise {
+            push(&["--force-keyframes-at-cuts"]);
+        }
+    }
+    if options.wants_subtitles() {
+        let langs = options.subtitle_langs.join(",");
+        push(&["--write-subs", "--sub-langs", &langs, "--embed-subs"]);
+        if options.auto_subtitles {
+            push(&["--write-auto-subs"]);
+        }
+        // A subtitle that fails to download (YouTube rate-limits them) should not
+        // cost the whole video: with -i it becomes a warning. Real download and
+        // extraction errors still exit non-zero.
+        push(&["--ignore-errors"]);
+    }
+    if options.embed_metadata {
+        push(&["--embed-metadata"]);
+        if options.trim.is_some() {
+            // Chapter times refer to the whole video.
+            push(&["--no-embed-chapters"]);
+        }
+    }
+    if options.embed_thumbnail {
+        if !options.preset.is_audio_only() {
+            // yt-dlp fails the whole download when the file's container can't hold
+            // a cover (WebM, Ogg video, MPEG, AVI...): move those into MKV first.
+            // Lossless (no re-encode); files that can hold one keep their format.
+            push(&["--remux-video", COVER_CONTAINERS]);
+        }
+        push(&["--embed-thumbnail"]);
+    }
+    args
+}
+
+/// `--remux-video` rules: containers that can hold cover art stay as they are
+/// (`m4v` and `aac` aren't remux targets, so they map to their family), the rest
+/// becomes MKV.
+const COVER_CONTAINERS: &str =
+    "mp4>mp4/m4v>mp4/mov>mov/m4a>m4a/aac>m4a/mp3>mp3/opus>opus/ogg>ogg/flac>flac/mkv";
+
+/// `playlist_item`: download only this position of the playlist at `source`
+/// (entries without a page of their own, see `PlaylistEntry::playlist_item`).
 pub fn download_args(
     tools: &Toolchain,
     source: Source<'_>,
-    preset: Preset,
+    playlist_item: Option<u32>,
+    options: &DownloadOptions,
+    network: &[OsString],
     paths: JobPaths<'_>,
 ) -> Vec<OsString> {
     let mut args = base_args(tools);
+    args.extend_from_slice(network);
+    if let (Source::Url(_), Some(item)) = (source, playlist_item) {
+        // Later options win over base_args' --no-playlist.
+        args.extend([
+            "--yes-playlist".into(),
+            "--playlist-items".into(),
+            item.to_string().into(),
+        ]);
+    }
     args.extend(
         [
             "--no-simulate",
@@ -97,6 +175,11 @@ pub fn download_args(
             "0.25",
             "--match-filters",
             "!is_live",
+            // When ffmpeg does the downloading (time ranges, some streams) it has no
+            // network timeout of its own, and a server that stops answering would
+            // hang the job forever. Give up after 30 s without data instead.
+            "--downloader-args",
+            "ffmpeg_i:-rw_timeout 30000000",
         ]
         .map(OsString::from),
     );
@@ -106,8 +189,13 @@ pub fn download_args(
     let mut temp = OsString::from("temp:");
     temp.push(paths.temp_dir);
     args.extend([OsString::from("-P"), home, OsString::from("-P"), temp]);
-    args.extend(["-o", OUTPUT_TEMPLATE].map(OsString::from));
-    args.extend(preset.ytdlp_args().iter().map(OsString::from));
+    let template = if options.trim.is_some() {
+        CLIP_TEMPLATE
+    } else {
+        OUTPUT_TEMPLATE
+    };
+    args.extend(["-o", template].map(OsString::from));
+    args.extend(option_args(options));
     args.extend(
         [
             "--progress-template",
@@ -246,41 +334,162 @@ mod tests {
         assert!(FILE_PRINT.starts_with(&format!("after_move:{MARK_FILE}")));
     }
 
+    fn paths() -> JobPaths<'static> {
+        JobPaths {
+            out_dir: Path::new("/jobs/1/out"),
+            temp_dir: Path::new("/jobs/1/tmp"),
+        }
+    }
+
+    fn has_pair(args: &[String], a: &str, b: &str) -> bool {
+        args.windows(2).any(|w| w[0] == a && w[1] == b)
+    }
+
     #[test]
     fn url_comes_last_after_double_dash() {
         let url = Url::parse("https://www.youtube.com/watch?v=jNQXAC9IVRw").unwrap();
-        let paths = JobPaths {
-            out_dir: Path::new("/jobs/1/out"),
-            temp_dir: Path::new("/jobs/1/tmp"),
-        };
+        let network: Vec<OsString> = ["--proxy", "http://10.0.0.1:3128"]
+            .map(OsString::from)
+            .into();
         for args in [
-            probe_args(&tools(), &url),
-            download_args(&tools(), Source::Url(&url), Preset::Compatible, paths),
+            probe_args(&tools(), &url, &network),
+            download_args(
+                &tools(),
+                Source::Url(&url),
+                None,
+                &DownloadOptions::default(),
+                &network,
+                paths(),
+            ),
         ] {
             let args = strings(&args);
             assert_eq!(args[0], "--ignore-config");
             assert_eq!(args[args.len() - 2], "--");
             assert_eq!(args[args.len() - 1], url.as_str());
             assert!(args.contains(&"deno:/opt/deno".to_owned()));
+            assert!(has_pair(&args, "--proxy", "http://10.0.0.1:3128"));
+            assert!(!args.contains(&"--yes-playlist".to_owned()));
         }
+        let args = strings(&download_args(
+            &tools(),
+            Source::Url(&url),
+            None,
+            &DownloadOptions::default(),
+            &[],
+            paths(),
+        ));
+        // The default video preset embeds a cover, so it needs a container for one.
+        assert!(has_pair(&args, "--remux-video", COVER_CONTAINERS));
+    }
+
+    #[test]
+    fn playlist_items_override_no_playlist() {
+        let url = Url::parse("https://archive.org/details/Election_Ads").unwrap();
+        let args = strings(&download_args(
+            &tools(),
+            Source::Url(&url),
+            Some(3),
+            &DownloadOptions::default(),
+            &[],
+            paths(),
+        ));
+        let no = args.iter().position(|a| a == "--no-playlist").unwrap();
+        let yes = args.iter().position(|a| a == "--yes-playlist").unwrap();
+        assert!(yes > no, "the later option wins");
+        assert!(has_pair(&args, "--playlist-items", "3"));
+        assert_eq!(args.last().map(String::as_str), Some(url.as_str()));
     }
 
     #[test]
     fn info_json_source_has_no_url() {
-        let paths = JobPaths {
-            out_dir: Path::new("/o"),
-            temp_dir: Path::new("/t"),
+        let options = DownloadOptions {
+            preset: crate::preset::Preset::Mp3,
+            ..DownloadOptions::default()
         };
         let args = strings(&download_args(
             &tools(),
             Source::InfoJson(Path::new("/jobs/1/info.json")),
-            Preset::Mp3,
-            paths,
+            Some(2),
+            &options,
+            &[],
+            paths(),
         ));
         assert_eq!(args[args.len() - 2], "--load-info-json");
         assert!(!args.contains(&"--".to_owned()));
-        assert!(args.contains(&"home:/o".to_owned()));
-        assert!(args.contains(&"temp:/t".to_owned()));
-        assert!(args.windows(2).any(|w| w == ["--audio-format", "mp3"]));
+        // Saved metadata is one video already: no playlist selection applies.
+        assert!(!args.contains(&"--playlist-items".to_owned()));
+        assert!(args.contains(&"home:/jobs/1/out".to_owned()));
+        assert!(args.contains(&"temp:/jobs/1/tmp".to_owned()));
+        assert!(has_pair(&args, "--audio-format", "mp3"));
+        assert!(has_pair(&args, "-o", OUTPUT_TEMPLATE));
+        // Defaults embed metadata and cover art; no subtitles were asked for.
+        assert!(args.contains(&"--embed-metadata".to_owned()));
+        assert!(args.contains(&"--embed-thumbnail".to_owned()));
+        assert!(!args.contains(&"--embed-subs".to_owned()));
+        assert!(!args.contains(&"--ignore-errors".to_owned()));
+        // MP3 holds a cover; audio isn't remuxed into a video container.
+        assert!(!args.contains(&"--remux-video".to_owned()));
+    }
+
+    #[test]
+    fn extras_map_to_flags() {
+        let url = Url::parse("https://example.com/v").unwrap();
+        let options = DownloadOptions {
+            max_height: Some(720),
+            subtitle_langs: vec!["th".into(), "en".into()],
+            auto_subtitles: true,
+            embed_thumbnail: false,
+            ..DownloadOptions::default()
+        };
+        let args = strings(&download_args(
+            &tools(),
+            Source::Url(&url),
+            None,
+            &options,
+            &[],
+            paths(),
+        ));
+        assert!(has_pair(
+            &args,
+            "-S",
+            "vcodec:h264,ext:mp4:m4a,res:720,acodec:aac"
+        ));
+        assert!(has_pair(&args, "--sub-langs", "th,en"));
+        for flag in [
+            "--write-subs",
+            "--write-auto-subs",
+            "--embed-subs",
+            "--ignore-errors",
+        ] {
+            assert!(args.contains(&flag.to_owned()), "{flag}");
+        }
+        assert!(!args.contains(&"--embed-thumbnail".to_owned()));
+        assert!(
+            !args.contains(&"--remux-video".to_owned()),
+            "no cover, no remux"
+        );
+
+        // A clip: time range in, subtitles and chapters out, clip file name.
+        let clip = DownloadOptions {
+            trim: Some(crate::options::TrimRange {
+                start: 83.5,
+                end: 120.0,
+                precise: true,
+            }),
+            ..options
+        };
+        let args = strings(&download_args(
+            &tools(),
+            Source::Url(&url),
+            None,
+            &clip,
+            &[],
+            paths(),
+        ));
+        assert!(has_pair(&args, "--download-sections", "*83.5-120"));
+        assert!(args.contains(&"--force-keyframes-at-cuts".to_owned()));
+        assert!(args.contains(&"--no-embed-chapters".to_owned()));
+        assert!(!args.contains(&"--embed-subs".to_owned()));
+        assert!(has_pair(&args, "-o", CLIP_TEMPLATE));
     }
 }

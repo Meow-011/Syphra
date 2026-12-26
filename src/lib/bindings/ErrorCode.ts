@@ -6,4 +6,4 @@
  * The UI maps each code to a localized message; `SyphraError::message`
  * keeps the technical English text for logs and "copy debug info".
  */
-export type ErrorCode = "invalidUrl" | "unsupportedUrl" | "dependencyMissing" | "ffmpegMissing" | "unavailable" | "ageRestricted" | "membersOnly" | "geoBlocked" | "botCheck" | "liveNotSupported" | "playlistNotSupported" | "forbidden" | "formatUnavailable" | "network" | "diskFull" | "fileSystem" | "timeout" | "cancelled" | "unknown";
+export type ErrorCode = "invalidUrl" | "invalidOptions" | "unsupportedUrl" | "dependencyMissing" | "ffmpegMissing" | "unavailable" | "ageRestricted" | "membersOnly" | "loginRequired" | "geoBlocked" | "botCheck" | "cookiesUnavailable" | "proxy" | "liveNotSupported" | "forbidden" | "formatUnavailable" | "network" | "diskFull" | "fileSystem" | "storage" | "timeout" | "cancelled" | "invalidState" | "busy" | "checksumMismatch" | "unsupportedPlatform" | "unknown";

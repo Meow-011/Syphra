@@ -5,4 +5,8 @@ import type { ProbeResult } from "./ProbeResult";
  * What the app returns for "fetch info": the result plus a handle to the cached
  * raw metadata, which a download can reuse instead of extracting again.
  */
-export type FetchResponse = { probeId: string | null, result: ProbeResult, };
+export type FetchResponse = { probeId: string | null, result: ProbeResult, 
+/**
+ * The site only answered with cookies; downloads from it should use them too.
+ */
+usedCookies: boolean, };

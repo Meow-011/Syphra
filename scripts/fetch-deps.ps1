@@ -9,7 +9,8 @@
   %LOCALAPPDATA%\com.syphra.desktop\bin, where Syphra looks before PATH.
   Nothing is installed system-wide and PATH is not touched.
 
-  Temporary until the in-app dependency manager exists (roadmap step 2).
+  Optional: the app installs and updates these itself (Settings > Tools). This
+  script is for setting up a dev machine from the command line.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\fetch-deps.ps1

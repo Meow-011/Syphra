@@ -27,7 +27,50 @@ export function formatClock(seconds: number | null | undefined): string {
   return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
 }
 
+/** Like formatClock, keeping tenths when present: 83.5 → "1:23.5". */
+export function formatClockPrecise(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const tenths = Math.round((seconds - whole) * 10);
+  if (tenths === 0 || tenths === 10) return formatClock(Math.round(seconds));
+  return `${formatClock(whole)}.${tenths}`;
+}
+
+/** "90", "1:30", "1:02:03", "1:23.5" → seconds; null when not a time. */
+export function parseClock(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+(:\d{1,2}){0,2}(\.\d+)?$/.test(trimmed)) return null;
+  const parts = trimmed.split(":");
+  const seconds = parts.reduce((total, part) => total * 60 + Number(part), 0);
+  // Minutes and seconds past the first field must be below 60.
+  if (parts.slice(1).some((p) => Number(p) >= 60)) return null;
+  return Number.isFinite(seconds) ? seconds : null;
+}
+
 export function formatPercent(percent: number | null | undefined): string {
   if (percent == null) return "";
   return `${percent >= 99.95 ? 100 : percent.toFixed(1)}%`;
+}
+
+const relative = new Intl.RelativeTimeFormat("th", { numeric: "auto" });
+const dateTime = new Intl.DateTimeFormat("th-TH", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** "เมื่อสักครู่", "5 นาทีที่ผ่านมา", then a date for anything older than a day. */
+export function formatWhen(ms: number, now = Date.now()): string {
+  const seconds = Math.round((ms - now) / 1000);
+  if (Math.abs(seconds) < 45) return "เมื่อสักครู่";
+  const minutes = Math.round(seconds / 60);
+  if (Math.abs(minutes) < 60) return relative.format(minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (Math.abs(hours) < 24) return relative.format(hours, "hour");
+  return dateTime.format(ms);
+}
+
+export function formatDateTime(ms: number): string {
+  return dateTime.format(ms);
 }

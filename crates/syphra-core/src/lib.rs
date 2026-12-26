@@ -11,16 +11,28 @@ pub mod deps;
 pub mod error;
 pub mod fsutil;
 pub mod job;
+pub mod network;
+pub mod options;
 pub mod preset;
 pub mod process;
+pub mod queue;
+pub mod settings;
+pub mod store;
+pub mod updater;
 pub mod url;
 pub mod ytdlp;
 
-pub use deps::{DependencyReport, ToolSource, ToolStatus, Toolchain};
+pub use deps::{DependencyReport, ToolBox, ToolSource, ToolStatus, Toolchain};
 pub use error::{ErrorCode, SyphraError};
-pub use job::{CompletedInfo, DownloadRequest, JobEvent, JobOutcome, JobSpec};
+pub use job::{CompletedInfo, DownloadRequest, JobOutcome, JobSpec, StopReason, StopSignal};
+pub use network::{Browser, CookieMode, CookieSource, NetworkOptions};
+pub use options::{DownloadOptions, TrimRange};
 pub use preset::Preset;
-pub use ytdlp::metadata::{FetchResponse, PlaylistSummary, ProbeResult, VideoInfo};
+pub use queue::{JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob, YtDlpRunner};
+pub use settings::{AppInfo, Settings};
+pub use store::{JobQuery, JobRecord, JobStatus, StatusCounts, StatusFilter, Store};
+pub use updater::{InstallProgress, InstalledTool, Tool, ToolUpdate};
+pub use ytdlp::metadata::{FetchResponse, PlaylistEntry, PlaylistSummary, ProbeResult, VideoInfo};
 pub use ytdlp::progress::{ProgressSnapshot, Stage};
 
 /// Folder name for app data; matches the Tauri bundle identifier so the CLI

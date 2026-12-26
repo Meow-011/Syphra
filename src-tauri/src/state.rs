@@ -1,31 +1,42 @@
 //! State shared by all commands.
 
 use std::{
-    collections::{HashMap, VecDeque},
-    path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    collections::{HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, RwLock},
     time::{Duration, Instant},
 };
 
-use syphra_core::{DependencyReport, ErrorCode, SyphraError, Toolchain, deps};
-use tokio::sync::Semaphore;
+use syphra_core::{
+    JobManager, JobUpdate, NetworkOptions, Settings, Store, SyphraError, ToolBox, ToolUpdate,
+    YtDlpRunner, queue::UpdateSink,
+};
+use tauri::ipc::Channel;
 use tokio_util::sync::CancellationToken;
 
-/// Downloads running at the same time; further ones wait their turn.
-/// (Also keeps request rates low enough to avoid YouTube's bot checks.)
-pub const PARALLEL_DOWNLOADS: usize = 2;
 /// How long a probe's metadata may be reused (YouTube stream links last about 6 h).
 const PROBE_TTL: Duration = Duration::from_secs(60 * 60);
 /// A probe's JSON can be around 1 MB, so only the latest few are kept.
 const PROBE_CAPACITY: usize = 10;
+/// GitHub allows 60 unauthenticated API requests an hour; a check costs three.
+const UPDATE_CHECK_TTL: Duration = Duration::from_secs(60 * 60);
 
 pub struct AppState {
-    pub bin_dir: PathBuf,
+    pub data_dir: PathBuf,
     pub jobs_dir: PathBuf,
-    pub slots: Arc<Semaphore>,
-    tools: tokio::sync::Mutex<Option<Toolchain>>,
+    pub log_dir: PathBuf,
+    pub store: Arc<Store>,
+    pub tools: Arc<ToolBox>,
+    pub network: Arc<RwLock<NetworkOptions>>,
+    pub manager: JobManager,
+    settings: Mutex<Settings>,
+    /// Where job updates go: the window's channel, replaced when the page reloads.
+    subscriber: Arc<Mutex<Option<Channel<JobUpdate>>>>,
     probes: Mutex<VecDeque<CachedProbe>>,
-    jobs: Mutex<HashMap<String, CancellationToken>>,
+    /// Scratch folders of probes in progress (kept by the startup sweep).
+    active_probes: Mutex<HashSet<String>>,
+    install: Mutex<Option<CancellationToken>>,
+    updates: Mutex<Option<(Instant, Vec<ToolUpdate>)>>,
 }
 
 struct CachedProbe {
@@ -37,39 +48,104 @@ struct CachedProbe {
 }
 
 /// A poisoned lock only means another task panicked; the data is still usable.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Open the history database. A damaged one (or one from a newer Syphra) is moved
+/// aside, not deleted, and a fresh one started, so the app still opens.
+fn open_store(path: &Path) -> Result<Store, SyphraError> {
+    match Store::open(path) {
+        Ok(store) => Ok(store),
+        Err(e) => {
+            tracing::error!(error = %e, "cannot open the history database; starting a new one");
+            let stamp = syphra_core::store::now_ms() as u64;
+            for suffix in ["", "-wal", "-shm"] {
+                let from = PathBuf::from(format!("{}{suffix}", path.display()));
+                if from.exists() {
+                    let to = PathBuf::from(format!("{}.broken-{stamp}{suffix}", path.display()));
+                    if let Err(e) = std::fs::rename(&from, &to) {
+                        tracing::warn!(error = %e, file = %from.display(), "could not move the old database");
+                    }
+                }
+            }
+            Store::open(path)
+        }
+    }
+}
+
 impl AppState {
-    pub fn new(bin_dir: PathBuf, jobs_dir: PathBuf) -> Self {
-        Self {
-            bin_dir,
+    pub fn new(data_dir: PathBuf, log_dir: PathBuf) -> Result<Self, SyphraError> {
+        let store = Arc::new(open_store(&data_dir.join("syphra.db"))?);
+        let settings = store.load_settings()?;
+        let tools = Arc::new(ToolBox::new(data_dir.join("bin")));
+        let network = Arc::new(RwLock::new(settings.network.clone()));
+        let jobs_dir = data_dir.join("jobs");
+
+        let subscriber: Arc<Mutex<Option<Channel<JobUpdate>>>> = Arc::default();
+        let sink: UpdateSink = {
+            let subscriber = subscriber.clone();
+            Arc::new(move |update| {
+                if let Some(channel) = lock(&subscriber).as_ref() {
+                    // Fails only while the page is reloading; it lists jobs again after.
+                    let _ = channel.send(update);
+                }
+            })
+        };
+        let runner = Arc::new(YtDlpRunner {
+            tools: tools.clone(),
+            network: network.clone(),
+        });
+        let manager = JobManager::new(
+            store.clone(),
+            jobs_dir.clone(),
+            runner,
+            sink,
+            settings.parallel_downloads,
+        );
+        Ok(Self {
+            data_dir,
             jobs_dir,
-            slots: Arc::new(Semaphore::new(PARALLEL_DOWNLOADS)),
-            tools: tokio::sync::Mutex::new(None),
+            log_dir,
+            store,
+            tools,
+            network,
+            manager,
+            settings: Mutex::new(settings),
+            subscriber,
             probes: Mutex::new(VecDeque::new()),
-            jobs: Mutex::new(HashMap::new()),
-        }
+            active_probes: Mutex::new(HashSet::new()),
+            install: Mutex::new(None),
+            updates: Mutex::new(None),
+        })
     }
 
-    /// Detect the tools again (after the user installed or updated one).
-    pub async fn refresh_tools(&self) -> DependencyReport {
-        let mut tools = self.tools.lock().await;
-        let (report, toolchain) = deps::inspect(&self.bin_dir).await;
-        *tools = toolchain;
-        report
+    pub fn settings(&self) -> Settings {
+        lock(&self.settings).clone()
     }
 
-    /// The detected tools, detecting them on first use.
-    pub async fn toolchain(&self) -> Result<Toolchain, SyphraError> {
-        let mut tools = self.tools.lock().await;
-        if tools.is_none() {
-            *tools = deps::inspect(&self.bin_dir).await.1;
+    /// Validate, store and apply new settings.
+    pub fn save_settings(&self, settings: Settings) -> Result<Settings, SyphraError> {
+        settings.validate()?;
+        let mut current = lock(&self.settings);
+        self.store.save_settings(&settings)?;
+        *self.network.write().unwrap_or_else(|e| e.into_inner()) = settings.network.clone();
+        if current.parallel_downloads != settings.parallel_downloads {
+            self.manager.set_limit(settings.parallel_downloads);
         }
-        tools
+        *current = settings.clone();
+        Ok(settings)
+    }
+
+    pub fn network(&self) -> NetworkOptions {
+        self.network
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
-            .ok_or_else(|| SyphraError::new(ErrorCode::DependencyMissing, "yt-dlp was not found"))
+    }
+
+    pub fn subscribe(&self, channel: Channel<JobUpdate>) {
+        *lock(&self.subscriber) = Some(channel);
     }
 
     /// Keep a probe's JSON for a later download; returns the handle the UI passes back.
@@ -97,29 +173,53 @@ impl AppState {
             .map(|p| p.raw_json.clone())
     }
 
-    pub fn register_job(&self, id: &str, cancel: CancellationToken) {
-        lock(&self.jobs).insert(id.to_owned(), cancel);
+    pub fn probe_started(&self, dir_name: &str) {
+        lock(&self.active_probes).insert(dir_name.to_owned());
     }
 
-    pub fn finish_job(&self, id: &str) {
-        lock(&self.jobs).remove(id);
+    pub fn probe_finished(&self, dir_name: &str) {
+        lock(&self.active_probes).remove(dir_name);
     }
 
-    pub fn has_job(&self, id: &str) -> bool {
-        lock(&self.jobs).contains_key(id)
+    /// Whether the folder `jobs/<name>` is still needed (startup sweep).
+    pub fn keeps_dir(&self, name: &str) -> bool {
+        lock(&self.active_probes).contains(name) || self.manager.owns_dir(name)
     }
 
-    /// Returns false when the job is unknown or already finished.
-    pub fn cancel_job(&self, id: &str) -> bool {
-        lock(&self.jobs)
-            .get(id)
+    /// Mark an install as running; `None` if one already is.
+    pub fn begin_install(&self) -> Option<CancellationToken> {
+        let mut slot = lock(&self.install);
+        if slot.is_some() {
+            return None;
+        }
+        let token = CancellationToken::new();
+        *slot = Some(token.clone());
+        Some(token)
+    }
+
+    pub fn end_install(&self) {
+        lock(&self.install).take();
+        lock(&self.updates).take();
+    }
+
+    pub fn cancel_install(&self) -> bool {
+        lock(&self.install)
+            .as_ref()
             .map(CancellationToken::cancel)
             .is_some()
     }
 
-    pub fn cancel_all(&self) {
-        for token in lock(&self.jobs).values() {
-            token.cancel();
+    pub fn cached_updates(&self) -> Option<Vec<ToolUpdate>> {
+        lock(&self.updates)
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < UPDATE_CHECK_TTL)
+            .map(|(_, updates)| updates.clone())
+    }
+
+    pub fn remember_updates(&self, updates: &[ToolUpdate]) {
+        // Failed checks (offline, rate limit) aren't worth keeping.
+        if updates.iter().all(|u| u.error.is_none()) {
+            *lock(&self.updates) = Some((Instant::now(), updates.to_vec()));
         }
     }
 }

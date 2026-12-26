@@ -1,18 +1,25 @@
 //! Locating and versioning the external tools Syphra drives.
 //!
-//! Lookup order: Syphra's own `bin/` directory first (where the future dependency
-//! manager installs verified copies), then the system `PATH`.
+//! Lookup order: Syphra's own `bin/` directory first (where the dependency manager
+//! installs verified copies), then the system `PATH`, then the usual install
+//! folders (apps started from the macOS Dock don't get the shell's `PATH`, so
+//! Homebrew's folder has to be checked by name).
 
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
 use serde::Serialize;
+use tokio::sync::{Mutex, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use ts_rs::TS;
 
-use crate::process;
+use crate::{
+    error::{ErrorCode, SyphraError},
+    process,
+};
 
 /// Oldest yt-dlp release Syphra supports: the first one using an external JS runtime
 /// (Deno) for YouTube, which is also when `--js-runtimes` appeared.
@@ -66,6 +73,76 @@ pub struct Toolchain {
     pub ffmpeg_dir: Option<PathBuf>,
     /// Deno binary, passed as `--js-runtimes deno:<path>`.
     pub deno: Option<PathBuf>,
+}
+
+/// The detected tools, cached, plus a lock that keeps them from being replaced
+/// while a download or probe runs them (Windows can't overwrite a running exe).
+pub struct ToolBox {
+    bin_dir: PathBuf,
+    cache: Mutex<Option<(DependencyReport, Option<Toolchain>)>>,
+    in_use: Arc<RwLock<()>>,
+}
+
+impl ToolBox {
+    pub fn new(bin_dir: PathBuf) -> Self {
+        Self {
+            bin_dir,
+            cache: Mutex::new(None),
+            in_use: Arc::new(RwLock::new(())),
+        }
+    }
+
+    pub fn bin_dir(&self) -> &Path {
+        &self.bin_dir
+    }
+
+    /// Detect the tools again (after installing or updating one).
+    pub async fn refresh(&self) -> DependencyReport {
+        let mut cache = self.cache.lock().await;
+        let detected = inspect(&self.bin_dir).await;
+        let report = detected.0.clone();
+        *cache = Some(detected);
+        report
+    }
+
+    /// The last detection result, detecting on first use.
+    pub async fn report(&self) -> DependencyReport {
+        let mut cache = self.cache.lock().await;
+        match cache.as_ref() {
+            Some((report, _)) => report.clone(),
+            None => {
+                let detected = inspect(&self.bin_dir).await;
+                let report = detected.0.clone();
+                *cache = Some(detected);
+                report
+            }
+        }
+    }
+
+    /// The detected tools. While yt-dlp is missing, every call looks again, so a
+    /// copy installed in the meantime (say, with a package manager) is picked up.
+    pub async fn toolchain(&self) -> Result<Toolchain, SyphraError> {
+        let mut cache = self.cache.lock().await;
+        if cache.as_ref().is_none_or(|(_, tools)| tools.is_none()) {
+            *cache = Some(inspect(&self.bin_dir).await);
+        }
+        cache
+            .as_ref()
+            .and_then(|(_, tools)| tools.clone())
+            .ok_or_else(|| SyphraError::new(ErrorCode::DependencyMissing, "yt-dlp was not found"))
+    }
+
+    /// The tools plus a guard to hold while running them. Waits while an update
+    /// is replacing them.
+    pub async fn acquire(&self) -> Result<(Toolchain, OwnedRwLockReadGuard<()>), SyphraError> {
+        let guard = self.in_use.clone().read_owned().await;
+        Ok((self.toolchain().await?, guard))
+    }
+
+    /// Exclusive access for replacing the tools; `None` while any are in use.
+    pub fn try_exclusive(&self) -> Option<OwnedRwLockWriteGuard<()>> {
+        self.in_use.clone().try_write_owned().ok()
+    }
 }
 
 /// Find every tool, query versions concurrently, and build a [`Toolchain`] if usable.
@@ -148,6 +225,30 @@ fn locate(bin_dir: &Path, relative: &[&str], name: &str) -> Option<(PathBuf, Too
         .find(|p| p.is_file())
         .map(|p| (p, ToolSource::App))
         .or_else(|| which::which(name).ok().map(|p| (p, ToolSource::System)))
+        .or_else(|| {
+            well_known_dirs()
+                .into_iter()
+                .map(|dir| dir.join(exe(name)))
+                .find(|p| p.is_file())
+                .map(|p| (p, ToolSource::System))
+        })
+}
+
+/// Install folders of package managers that a GUI app's `PATH` may not include.
+fn well_known_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(PathBuf::from));
+    } else if cfg!(unix) {
+        dirs.extend(["/usr/local/bin", "/usr/bin", "/snap/bin"].map(PathBuf::from));
+    }
+    if cfg!(unix)
+        && let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+    {
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join(".deno/bin"));
+    }
+    dirs
 }
 
 fn sibling(path: &Path, name: &str) -> Option<PathBuf> {
@@ -209,6 +310,22 @@ pub fn parse_ytdlp_version(v: &str) -> Option<(u32, u32, u32)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
+/// `v2.9.10`, `2.9.10` or `2.9.10-rc.1` → `(2, 9, 10)`.
+pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
+    let core = v.trim().trim_start_matches('v');
+    let core = core.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|p| p.parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
+/// Build date of an FFmpeg snapshot build: `N-130744-g271954a4f8-20261224` →
+/// `20261224`. Release builds (`7.1.1`) carry no date.
+pub fn ffmpeg_build_date(version: &str) -> Option<u32> {
+    let last = version.trim().rsplit('-').next()?;
+    let date: u32 = (last.len() == 8).then(|| last.parse().ok())??;
+    (20_000_101..=21_001_231).contains(&date).then_some(date)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +347,15 @@ mod tests {
         );
         let deno = "deno 2.9.10 (stable, release, x86_64-pc-windows-msvc)\nv8 14.0";
         assert_eq!(first_token(deno, 1).as_deref(), Some("2.9.10"));
+
+        assert_eq!(parse_semver("v2.9.10"), Some((2, 9, 10)));
+        assert_eq!(parse_semver("2.10.0-rc.1"), Some((2, 10, 0)));
+        assert_eq!(parse_semver("latest"), None);
+        assert_eq!(
+            ffmpeg_build_date("N-130744-g271954a4f8-20261224"),
+            Some(20_261_224)
+        );
+        assert_eq!(ffmpeg_build_date("7.1.1"), None);
+        assert_eq!(ffmpeg_build_date("n7.1-12345678"), None);
     }
 }

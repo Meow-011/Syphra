@@ -10,6 +10,8 @@ use ts_rs::TS;
 #[ts(export, export_to = crate::BINDINGS_DIR)]
 pub enum ErrorCode {
     InvalidUrl,
+    /// Download options or settings that can't be used (bad time range, proxy URL...).
+    InvalidOptions,
     UnsupportedUrl,
     DependencyMissing,
     FfmpegMissing,
@@ -17,19 +19,34 @@ pub enum ErrorCode {
     Unavailable,
     AgeRestricted,
     MembersOnly,
+    /// The site wants a signed-in user (cookies).
+    LoginRequired,
     GeoBlocked,
     /// "Sign in to confirm you're not a bot" or HTTP 429: rate limited.
     BotCheck,
+    /// The browser's cookies (or the cookies file) could not be read.
+    CookiesUnavailable,
+    /// The configured proxy refused or could not be reached.
+    Proxy,
     LiveNotSupported,
-    PlaylistNotSupported,
     /// HTTP 403, usually expired or rejected stream URLs.
     Forbidden,
     FormatUnavailable,
     Network,
     DiskFull,
     FileSystem,
+    /// The history database could not be read or written.
+    Storage,
     Timeout,
     Cancelled,
+    /// The action doesn't fit the job's current state (e.g. pausing a finished job).
+    InvalidState,
+    /// The tools are in use (a download is running), so they can't be replaced now.
+    Busy,
+    /// A downloaded tool did not match the SHA-256 digest its publisher lists.
+    ChecksumMismatch,
+    /// No build of the tool exists for this operating system / CPU.
+    UnsupportedPlatform,
     Unknown,
 }
 
@@ -38,12 +55,26 @@ impl ErrorCode {
     pub fn is_retryable(self) -> bool {
         matches!(
             self,
-            Self::Network | Self::Forbidden | Self::Timeout | Self::BotCheck | Self::Unknown
+            Self::Network
+                | Self::Forbidden
+                | Self::Timeout
+                | Self::BotCheck
+                | Self::Proxy
+                | Self::Busy
+                | Self::Unknown
+        )
+    }
+
+    /// Errors that a signed-in session (browser cookies) can get past.
+    pub fn needs_login(self) -> bool {
+        matches!(
+            self,
+            Self::BotCheck | Self::AgeRestricted | Self::MembersOnly | Self::LoginRequired
         )
     }
 }
 
-#[derive(Debug, Clone, Serialize, TS, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = crate::BINDINGS_DIR)]
 #[error("{code:?}: {message}")]
@@ -80,5 +111,15 @@ impl SyphraError {
             ErrorCode::FileSystem
         };
         Self::new(code, format!("{context}: {err}"))
+    }
+
+    pub fn invalid_options(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidOptions, message)
+    }
+}
+
+impl From<rusqlite::Error> for SyphraError {
+    fn from(err: rusqlite::Error) -> Self {
+        Self::new(ErrorCode::Storage, format!("database error: {err}"))
     }
 }

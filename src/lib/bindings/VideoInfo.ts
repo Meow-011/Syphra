@@ -18,6 +18,18 @@ liveStatus: string | null,
  */
 maxHeight: number | null, 
 /**
+ * Distinct video heights on offer, tallest first.
+ */
+heights: Array<number>, 
+/**
  * False for audio-only sources.
  */
-hasVideo: boolean, };
+hasVideo: boolean, 
+/**
+ * Languages with real (uploaded) subtitles.
+ */
+subtitleLangs: Array<string>, 
+/**
+ * Languages of auto-generated captions in the spoken language (not translations).
+ */
+autoCaptionLangs: Array<string>, };

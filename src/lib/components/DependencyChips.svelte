@@ -1,61 +1,64 @@
 <script lang="ts">
-  import type { DependencyReport } from "../bindings/DependencyReport";
+  import type { Tool } from "../bindings/Tool";
   import type { ToolStatus } from "../bindings/ToolStatus";
+  import { toolText } from "../messages";
+  import { tools } from "../tools.svelte";
   import Icon from "./Icon.svelte";
 
-  let {
-    report,
-    loading,
-    onRefresh,
-  }: { report: DependencyReport | null; loading: boolean; onRefresh: () => void } = $props();
+  let { onOpen }: { onOpen: () => void } = $props();
 
   type Level = "ok" | "warn" | "missing";
+  const ORDER: Tool[] = ["ytDlp", "ffmpeg", "deno"];
 
-  function level(tool: ToolStatus, optional = false): Level {
-    if (tool.found && !tool.error) return "ok";
-    return optional ? "warn" : "missing";
-  }
-
-  function tooltip(tool: ToolStatus): string {
-    if (!tool.found) return `ไม่พบ ${tool.name}`;
-    const where = tool.source === "app" ? "ของ Syphra" : "จากระบบ (PATH)";
-    return [`${tool.name} ${tool.version ?? ""}`.trim(), `${where}: ${tool.path}`, tool.error]
+  function tooltip(tool: ToolStatus, outdated: boolean): string {
+    if (!tool.found) return `ไม่พบ ${tool.name} · คลิกเพื่อติดตั้ง`;
+    const where = tool.source === "app" ? "ของ Syphra" : "จากระบบ";
+    return [
+      `${tool.name} ${tool.version ?? ""}`.trim(),
+      `${where}: ${tool.path}`,
+      tool.error,
+      outdated ? "มีเวอร์ชันใหม่ · คลิกเพื่ออัปเดต" : null,
+    ]
       .filter(Boolean)
       .join("\n");
   }
 
-  const chips = $derived(
-    report
-      ? [
-          {
-            label: "yt-dlp",
-            tool: report.ytDlp,
-            level: report.ytDlpOutdated ? ("warn" as Level) : level(report.ytDlp),
-          },
-          { label: "FFmpeg", tool: report.ffmpeg, level: level(report.ffmpeg) },
-          { label: "Deno", tool: report.deno, level: level(report.deno, true) },
-        ]
-      : [],
-  );
+  const chips = $derived.by(() => {
+    const report = tools.report;
+    if (!report) return [];
+    return ORDER.map((tool) => {
+      const status = tools.status(tool)!;
+      const missing = tools.missing.includes(tool);
+      const outdated = tools.outdated.includes(tool) || (tool === "ytDlp" && report.ytDlpOutdated);
+      const level: Level = missing ? (tool === "deno" ? "warn" : "missing") : outdated ? "warn" : "ok";
+      return { tool, status, level, outdated };
+    });
+  });
 </script>
 
 <div class="deps" aria-label="สถานะเครื่องมือ">
-  {#each chips as chip (chip.label)}
-    <span class="chip {chip.level}" title={tooltip(chip.tool)}>
+  {#each chips as chip (chip.tool)}
+    <button
+      type="button"
+      class="chip {chip.level}"
+      title={tooltip(chip.status, chip.outdated)}
+      onclick={onOpen}
+    >
       <span class="dot" aria-hidden="true"></span>
-      {chip.label}
-      <span class="version">{chip.tool.found ? (chip.tool.version ?? "") : "ไม่พบ"}</span>
-    </span>
+      {toolText[chip.tool].name}
+      <span class="version">{chip.status.found ? (chip.status.version ?? "") : "ไม่พบ"}</span>
+      {#if chip.outdated}<Icon name="arrowUp" size={13} class="up" />{/if}
+    </button>
   {/each}
   <button
     type="button"
     class="btn btn-ghost btn-icon"
-    onclick={onRefresh}
-    disabled={loading}
+    onclick={() => tools.refresh()}
+    disabled={tools.loading}
     title="ตรวจสอบเครื่องมืออีกครั้ง"
     aria-label="ตรวจสอบเครื่องมืออีกครั้ง"
   >
-    <Icon name="refresh" class={loading ? "spin" : ""} />
+    <Icon name="refresh" class={tools.loading ? "spin" : ""} />
   </button>
 </div>
 
@@ -79,7 +82,11 @@
     background: var(--surface);
     font-size: 12px;
     font-weight: 600;
-    cursor: default;
+    cursor: pointer;
+  }
+
+  .chip:hover {
+    border-color: var(--border-strong);
   }
 
   .version {
@@ -89,6 +96,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .chip :global(.up) {
+    color: var(--warn);
   }
 
   .dot {

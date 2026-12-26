@@ -2,12 +2,19 @@
 //!
 //! Each job gets a private directory `<jobs_root>/<job_id>/{out,tmp}`. yt-dlp writes
 //! only there; on success Syphra moves the file into the destination folder itself
-//! (renaming on collision), and the job directory is always removed afterwards.
+//! (renaming on collision). The directory is removed when the job completes, fails
+//! or is cancelled. A paused job keeps it: the partial files let yt-dlp continue
+//! where it stopped.
 
 use std::{
     collections::VecDeque,
+    ffi::OsString,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -18,7 +25,8 @@ use crate::{
     deps::Toolchain,
     error::{ErrorCode, SyphraError},
     fsutil,
-    preset::Preset,
+    network::{self, NetworkOptions},
+    options::DownloadOptions,
     process::{self, StreamLine},
     url::normalize_url,
     ytdlp::{
@@ -32,18 +40,29 @@ use crate::{
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
 /// Trailing stderr lines kept for error reports.
 const STDERR_KEEP: usize = 200;
+/// Saved metadata is reused for this long (YouTube stream links last about 6 h).
+const INFO_JSON_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
-/// What the UI asks for.
+/// What the UI asks to download.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = crate::BINDINGS_DIR)]
 pub struct DownloadRequest {
     pub url: String,
-    pub preset: Preset,
+    /// Shown in the list until the file exists.
+    pub title: String,
+    pub thumbnail: Option<String>,
+    pub options: DownloadOptions,
     pub dest_dir: String,
     /// Handle from a previous "fetch info" whose metadata can be reused.
     #[serde(default)]
     pub probe_id: Option<String>,
+    /// Fetching the details needed cookies (see `FetchResponse::used_cookies`).
+    #[serde(default)]
+    pub use_cookies: bool,
+    /// See `PlaylistEntry::playlist_item`.
+    #[serde(default)]
+    pub playlist_item: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -55,22 +74,57 @@ pub struct CompletedInfo {
     pub size_bytes: Option<f64>,
 }
 
-/// Streamed to the UI while a job runs. Exactly one terminal event ends the stream.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(tag = "type", content = "data", rename_all = "camelCase")]
-#[ts(export, export_to = crate::BINDINGS_DIR)]
-pub enum JobEvent {
-    Progress(ProgressSnapshot),
-    Completed(CompletedInfo),
-    Failed(SyphraError),
-    Cancelled,
-}
-
 #[derive(Debug, Clone)]
 pub enum JobOutcome {
     Completed(CompletedInfo),
     Failed(SyphraError),
     Cancelled,
+    /// Stopped with partial files kept, to be resumed later.
+    Paused,
+}
+
+/// Why a running job is being stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    Pause,
+    Cancel,
+}
+
+/// Asks a running job to stop. A cancel wins over a pause sent before it.
+#[derive(Debug, Clone, Default)]
+pub struct StopSignal {
+    token: CancellationToken,
+    reason: Arc<AtomicU8>,
+}
+
+impl StopSignal {
+    const PAUSE: u8 = 1;
+    const CANCEL: u8 = 2;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn stop(&self, reason: StopReason) {
+        let code = match reason {
+            StopReason::Pause => Self::PAUSE,
+            StopReason::Cancel => Self::CANCEL,
+        };
+        self.reason.fetch_max(code, Ordering::SeqCst);
+        self.token.cancel();
+    }
+
+    pub fn reason(&self) -> Option<StopReason> {
+        match self.reason.load(Ordering::SeqCst) {
+            Self::PAUSE => Some(StopReason::Pause),
+            Self::CANCEL => Some(StopReason::Cancel),
+            _ => None,
+        }
+    }
+
+    pub async fn stopped(&self) {
+        self.token.cancelled().await;
+    }
 }
 
 /// Inputs for [`run_download`].
@@ -78,7 +132,12 @@ pub enum JobOutcome {
 pub struct JobSpec<'a> {
     pub job_id: &'a str,
     pub url: &'a str,
-    pub preset: Preset,
+    /// Only this position of the playlist at `url` (see `PlaylistEntry::playlist_item`).
+    pub playlist_item: Option<u32>,
+    pub options: &'a DownloadOptions,
+    pub network: &'a NetworkOptions,
+    /// Start with cookies (the probe needed them).
+    pub use_cookies: bool,
     pub dest_dir: &'a Path,
     /// Raw `yt-dlp -J` output from a recent probe, if available.
     pub info_json: Option<&'a str>,
@@ -92,33 +151,32 @@ pub fn new_job_id() -> String {
     id
 }
 
-/// Run a download, emitting progress and exactly one terminal event.
+/// Run a download until it completes, fails, or `stop` is signalled. Progress goes
+/// to `emit`; the outcome is returned.
 pub async fn run_download(
     tools: &Toolchain,
     jobs_root: &Path,
     spec: JobSpec<'_>,
-    cancel: CancellationToken,
-    emit: &(dyn Fn(JobEvent) + Send + Sync),
+    stop: StopSignal,
+    emit: &(dyn Fn(ProgressSnapshot) + Send + Sync),
 ) -> JobOutcome {
     let job_dir = jobs_root.join(spec.job_id);
-    let outcome = run_in_dir(tools, &job_dir, spec, &cancel, emit).await;
-    if let Err(e) = fsutil::remove_dir_all_retry(&job_dir).await {
+    let outcome = run_in_dir(tools, &job_dir, spec, &stop, emit).await;
+
+    if !matches!(outcome, JobOutcome::Paused)
+        && let Err(e) = fsutil::remove_dir_all_retry(&job_dir).await
+    {
         tracing::warn!(job = spec.job_id, error = %e, "could not remove job directory");
     }
-
     match &outcome {
         JobOutcome::Completed(info) => {
             tracing::info!(job = spec.job_id, file = %info.file_path, "download completed");
-            emit(JobEvent::Completed(info.clone()));
         }
         JobOutcome::Failed(err) => {
             tracing::warn!(job = spec.job_id, code = ?err.code, message = %err.message, "download failed");
-            emit(JobEvent::Failed(err.clone()));
         }
-        JobOutcome::Cancelled => {
-            tracing::info!(job = spec.job_id, "download cancelled");
-            emit(JobEvent::Cancelled);
-        }
+        JobOutcome::Cancelled => tracing::info!(job = spec.job_id, "download cancelled"),
+        JobOutcome::Paused => tracing::info!(job = spec.job_id, "download paused"),
     }
     outcome
 }
@@ -127,13 +185,16 @@ async fn run_in_dir(
     tools: &Toolchain,
     job_dir: &Path,
     spec: JobSpec<'_>,
-    cancel: &CancellationToken,
-    emit: &(dyn Fn(JobEvent) + Send + Sync),
+    stop: &StopSignal,
+    emit: &(dyn Fn(ProgressSnapshot) + Send + Sync),
 ) -> JobOutcome {
     let url = match normalize_url(spec.url) {
         Ok(url) => url,
         Err(e) => return JobOutcome::Failed(e),
     };
+    if let Err(e) = spec.options.validate() {
+        return JobOutcome::Failed(e);
+    }
     if let Err(e) = tokio::fs::create_dir_all(spec.dest_dir).await {
         return JobOutcome::Failed(SyphraError::io("cannot create the destination folder", e));
     }
@@ -144,37 +205,80 @@ async fn run_in_dir(
         temp_dir: &temp_dir,
     };
 
-    // Reusing the probe's metadata saves a second YouTube extraction (fewer requests
-    // means fewer bot checks, and the download starts seconds sooner). Its stream
-    // URLs expire after a few hours, so fall back to a fresh extraction on failure.
-    if let Some(json) = spec.info_json {
-        let info_path = job_dir.join("info.json");
-        let written = async {
+    // Reusing the probe's metadata saves a second extraction (fewer requests means
+    // fewer bot checks, and the download starts seconds sooner). A resumed job finds
+    // the copy saved by its first run. Stream URLs expire, so fall back to a fresh
+    // extraction when they fail; partial files are kept for it to continue.
+    let info_path = job_dir.join("info.json");
+    let have_info = match spec.info_json {
+        Some(json) => async {
             tokio::fs::create_dir_all(job_dir).await?;
             tokio::fs::write(&info_path, json).await
         }
+        .await
+        .is_ok(),
+        None => is_fresh(&info_path).await,
+    };
+
+    let mut use_cookies = spec.network.cookies_upfront(spec.use_cookies);
+    let mut sources = Vec::with_capacity(2);
+    if have_info {
+        sources.push(Source::InfoJson(&info_path));
+    }
+    sources.push(Source::Url(&url));
+
+    let mut outcome = JobOutcome::Failed(SyphraError::new(ErrorCode::Unknown, "nothing to run"));
+    for (i, source) in sources.iter().enumerate() {
+        let last = i + 1 == sources.len();
+        outcome = attempt(
+            tools,
+            *source,
+            spec,
+            use_cookies,
+            paths,
+            job_dir,
+            stop,
+            emit,
+        )
         .await;
-        if written.is_ok() {
-            match attempt(
+        if let JobOutcome::Failed(err) = &outcome
+            && !use_cookies
+            && spec.network.retry_with_cookies(err.code)
+        {
+            tracing::info!(job = spec.job_id, code = ?err.code, "the site wants a signed-in user; retrying with cookies");
+            use_cookies = true;
+            outcome = attempt(
                 tools,
-                Source::InfoJson(&info_path),
+                *source,
                 spec,
+                use_cookies,
                 paths,
-                cancel,
+                job_dir,
+                stop,
                 emit,
             )
-            .await
-            {
-                JobOutcome::Failed(err) if worth_fresh_retry(err.code) => {
-                    tracing::info!(job = spec.job_id, code = ?err.code, "cached metadata failed; extracting again");
-                    let _ = fsutil::remove_dir_all_retry(&out_dir).await;
-                    let _ = fsutil::remove_dir_all_retry(&temp_dir).await;
-                }
-                outcome => return outcome,
+            .await;
+        }
+        match &outcome {
+            JobOutcome::Failed(err) if !last && worth_fresh_retry(err.code) => {
+                tracing::info!(job = spec.job_id, code = ?err.code, "saved metadata failed; extracting again");
+                let _ = tokio::fs::remove_file(&info_path).await;
             }
+            _ => break,
         }
     }
-    attempt(tools, Source::Url(&url), spec, paths, cancel, emit).await
+    outcome
+}
+
+/// Whether `path` exists and is recent enough to reuse.
+async fn is_fresh(path: &Path) -> bool {
+    let Ok(meta) = tokio::fs::metadata(path).await else {
+        return false;
+    };
+    meta.modified()
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < INFO_JSON_MAX_AGE)
 }
 
 fn worth_fresh_retry(code: ErrorCode) -> bool {
@@ -187,21 +291,35 @@ fn worth_fresh_retry(code: ErrorCode) -> bool {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn attempt(
     tools: &Toolchain,
     source: Source<'_>,
     spec: JobSpec<'_>,
+    use_cookies: bool,
     paths: JobPaths<'_>,
-    cancel: &CancellationToken,
-    emit: &(dyn Fn(JobEvent) + Send + Sync),
+    job_dir: &Path,
+    stop: &StopSignal,
+    emit: &(dyn Fn(ProgressSnapshot) + Send + Sync),
 ) -> JobOutcome {
     for dir in [paths.out_dir, paths.temp_dir] {
         if let Err(e) = tokio::fs::create_dir_all(dir).await {
             return JobOutcome::Failed(SyphraError::io("cannot create the job directory", e));
         }
     }
-
-    let args = ytdlp::args::download_args(tools, source, spec.preset, paths);
+    let network: Vec<OsString> = match network::ytdlp_args(spec.network, use_cookies, job_dir).await
+    {
+        Ok(args) => args,
+        Err(e) => return JobOutcome::Failed(e),
+    };
+    let args = ytdlp::args::download_args(
+        tools,
+        source,
+        spec.playlist_item,
+        spec.options,
+        &network,
+        paths,
+    );
     tracing::debug!(job = spec.job_id, args = ?ytdlp::args::redact_for_log(&args), "starting yt-dlp");
     let mut child = match process::spawn(&tools.yt_dlp, &args) {
         Ok(child) => child,
@@ -217,15 +335,18 @@ async fn attempt(
     let mut throttle = Throttle::default();
     let mut stderr_tail: VecDeque<String> = VecDeque::with_capacity(STDERR_KEEP);
     let mut final_path: Option<PathBuf> = None;
-    emit(JobEvent::Progress(tracker.snapshot()));
+    emit(tracker.snapshot());
 
     loop {
         tokio::select! {
             biased;
-            () = cancel.cancelled() => {
+            () = stop.stopped() => {
                 let _ = child.kill();
                 let _ = child.wait().await;
-                return JobOutcome::Cancelled;
+                return match stop.reason() {
+                    Some(StopReason::Pause) => JobOutcome::Paused,
+                    _ => JobOutcome::Cancelled,
+                };
             }
             line = child.lines.recv() => {
                 let Some(line) = line else { break };
@@ -252,7 +373,7 @@ async fn attempt(
                     }
                 }
                 if throttle.ready(tracker.stage()) {
-                    emit(JobEvent::Progress(tracker.snapshot()));
+                    emit(tracker.snapshot());
                 }
             }
         }
@@ -287,7 +408,7 @@ async fn attempt(
     };
 
     tracker.set_finalizing();
-    emit(JobEvent::Progress(tracker.snapshot()));
+    emit(tracker.snapshot());
     match fsutil::move_into_unique(&produced, spec.dest_dir).await {
         Ok(path) => {
             let size_bytes = tokio::fs::metadata(&path)
@@ -329,5 +450,22 @@ impl Throttle {
         } else {
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_wins_over_pause() {
+        let s = StopSignal::new();
+        assert_eq!(s.reason(), None);
+        s.stop(StopReason::Pause);
+        assert_eq!(s.reason(), Some(StopReason::Pause));
+        s.stop(StopReason::Cancel);
+        assert_eq!(s.reason(), Some(StopReason::Cancel));
+        s.stop(StopReason::Pause);
+        assert_eq!(s.reason(), Some(StopReason::Cancel));
     }
 }

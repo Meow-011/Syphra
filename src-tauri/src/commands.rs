@@ -1,23 +1,42 @@
 //! Commands the UI invokes. Every one is `async`, so none of them runs on the UI
-//! thread; downloads continue on background tasks after `start_download` returns.
+//! thread; downloads run on background tasks owned by the job manager.
 
 use std::path::{Path, PathBuf};
 
 use syphra_core::{
-    DependencyReport, DownloadRequest, ErrorCode, FetchResponse, JobEvent, JobSpec, ProbeResult,
-    ProgressSnapshot, SyphraError, job, url::normalize_url, ytdlp,
+    AppInfo, DependencyReport, DownloadRequest, ErrorCode, FetchResponse, InstallProgress,
+    InstalledTool, JobPage, JobQuery, JobUpdate, NewJob, ProbeResult, Settings, SyphraError, Tool,
+    ToolUpdate, job, updater, url::normalize_url, ytdlp, ytdlp::metadata::MAX_PLAYLIST_ENTRIES,
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
-use tokio_util::sync::CancellationToken;
 
 use crate::state::AppState;
 
 type CmdResult<T> = Result<T, SyphraError>;
 
+// ---- settings and app info ----
+
 #[tauri::command]
-pub async fn check_dependencies(state: State<'_, AppState>) -> CmdResult<DependencyReport> {
-    Ok(state.refresh_tools().await)
+pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
+    Ok(state.settings())
+}
+
+#[tauri::command]
+pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<Settings> {
+    state.save_settings(settings)
+}
+
+#[tauri::command]
+pub async fn app_info(state: State<'_, AppState>) -> CmdResult<AppInfo> {
+    Ok(AppInfo {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        data_dir: state.data_dir.display().to_string(),
+        log_dir: state.log_dir.display().to_string(),
+        bin_dir: state.tools.bin_dir().display().to_string(),
+        os: std::env::consts::OS.to_owned(),
+        arch: std::env::consts::ARCH.to_owned(),
+    })
 }
 
 #[tauri::command]
@@ -30,16 +49,84 @@ pub async fn default_download_dir(app: AppHandle) -> CmdResult<String> {
     Ok(dir.display().to_string())
 }
 
+// ---- tools ----
+
+#[tauri::command]
+pub async fn check_dependencies(state: State<'_, AppState>) -> CmdResult<DependencyReport> {
+    Ok(state.tools.refresh().await)
+}
+
+/// Compare the tools with their latest releases (cached for an hour unless `force`).
+#[tauri::command]
+pub async fn check_tool_updates(
+    state: State<'_, AppState>,
+    force: bool,
+) -> CmdResult<Vec<ToolUpdate>> {
+    if !force && let Some(cached) = state.cached_updates() {
+        return Ok(cached);
+    }
+    let report = state.tools.report().await;
+    let client = updater::http_client(state.network().proxy_url())?;
+    let updates = updater::check_updates(&client, &report).await;
+    state.remember_updates(&updates);
+    Ok(updates)
+}
+
+/// Download, verify and install the latest `tool`. Refused while downloads or
+/// lookups are using the tools (Windows can't replace a running program).
+#[tauri::command]
+pub async fn install_tool(
+    state: State<'_, AppState>,
+    tool: Tool,
+    on_progress: Channel<InstallProgress>,
+) -> CmdResult<InstalledTool> {
+    let Some(cancel) = state.begin_install() else {
+        return Err(SyphraError::new(
+            ErrorCode::Busy,
+            "another tool is being installed",
+        ));
+    };
+    let result = async {
+        let Some(_exclusive) = state.tools.try_exclusive() else {
+            return Err(SyphraError::new(
+                ErrorCode::Busy,
+                "the tools are in use by a download or a lookup",
+            ));
+        };
+        let client = updater::http_client(state.network().proxy_url())?;
+        let send = move |p: InstallProgress| {
+            let _ = on_progress.send(p);
+        };
+        updater::install(&client, state.tools.bin_dir(), tool, &send, &cancel).await
+    }
+    .await;
+    state.end_install();
+    state.tools.refresh().await;
+    result
+}
+
+#[tauri::command]
+pub async fn cancel_install(state: State<'_, AppState>) -> CmdResult<bool> {
+    Ok(state.cancel_install())
+}
+
+// ---- looking up a link ----
+
 #[tauri::command]
 pub async fn fetch_info(state: State<'_, AppState>, url: String) -> CmdResult<FetchResponse> {
     let url = normalize_url(&url)?;
-    let tools = state.toolchain().await?;
-    let probe = ytdlp::probe(&tools, &url).await?;
-    // Only single videos can be downloaded for now. Their JSON is kept so the
-    // download can skip a second extraction (faster, fewer requests to the site).
+    let (tools, _in_use) = state.tools.acquire().await?;
+    let network = state.network();
+    let dir_name = format!("probe-{}", job::new_job_id());
+    state.probe_started(&dir_name);
+    let probe = ytdlp::probe(&tools, &url, &network, &state.jobs_dir.join(&dir_name)).await;
+    state.probe_finished(&dir_name);
+    let probe = probe?;
+    // A single video's JSON is kept so its download can skip a second extraction
+    // (faster, and fewer requests to the site).
     let probe_id = match &probe.result {
         ProbeResult::Video(video) if !video.is_live_like() => {
-            // The UI downloads `webpage_url`; normalize it the way start_download will.
+            // The UI downloads `webpage_url`; normalize it the way enqueue will.
             let canonical = normalize_url(&video.webpage_url)
                 .map(String::from)
                 .unwrap_or_else(|_| video.webpage_url.clone());
@@ -50,98 +137,105 @@ pub async fn fetch_info(state: State<'_, AppState>, url: String) -> CmdResult<Fe
     Ok(FetchResponse {
         probe_id,
         result: probe.result,
+        used_cookies: probe.used_cookies,
     })
 }
 
-/// Queue a download; progress and the final result arrive on `on_event`.
+// ---- the queue ----
+
+/// Live job updates go to `channel` (one per window; a reload replaces it).
 #[tauri::command]
-pub async fn start_download(
-    app: AppHandle,
+pub async fn subscribe_jobs(
     state: State<'_, AppState>,
-    request: DownloadRequest,
-    on_event: Channel<JobEvent>,
-) -> CmdResult<String> {
-    let url = normalize_url(&request.url)?;
-    let dest = PathBuf::from(request.dest_dir.trim());
-    if !dest.is_absolute() {
-        return Err(SyphraError::new(
-            ErrorCode::FileSystem,
-            "choose a destination folder first",
-        ));
-    }
-    let tools = state.toolchain().await?;
-    if tools.ffmpeg_dir.is_none() {
-        // Every preset merges, extracts or converts with ffmpeg.
-        return Err(SyphraError::new(
-            ErrorCode::FfmpegMissing,
-            "ffmpeg was not found",
-        ));
-    }
-    let info_json = request
-        .probe_id
-        .as_deref()
-        .and_then(|id| state.cached_probe(id, url.as_str()));
-
-    let job_id = job::new_job_id();
-    let cancel = CancellationToken::new();
-    // Registered before the job creates its folder, so the startup sweep skips it.
-    state.register_job(&job_id, cancel.clone());
-
-    let worker = {
-        let (app, job_id, channel) = (app.clone(), job_id.clone(), on_event.clone());
-        tauri::async_runtime::spawn(async move {
-            let state = app.state::<AppState>();
-            let emit = move |event: JobEvent| {
-                // Fails only if the window is gone; nothing left to tell then.
-                let _ = channel.send(event);
-            };
-            let _slot = match state.slots.clone().try_acquire_owned() {
-                Ok(slot) => slot,
-                Err(_) => {
-                    emit(JobEvent::Progress(ProgressSnapshot::queued()));
-                    tokio::select! {
-                        slot = state.slots.clone().acquire_owned() => {
-                            slot.expect("download slots are never closed")
-                        }
-                        () = cancel.cancelled() => {
-                            emit(JobEvent::Cancelled);
-                            return;
-                        }
-                    }
-                }
-            };
-            let spec = JobSpec {
-                job_id: &job_id,
-                url: url.as_str(),
-                preset: request.preset,
-                dest_dir: &dest,
-                info_json: info_json.as_deref(),
-            };
-            job::run_download(&tools, &state.jobs_dir, spec, cancel, &emit).await;
-        })
-    };
-
-    // If the job task ever panics, say so instead of leaving the UI waiting.
-    {
-        let job_id = job_id.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = worker.await {
-                tracing::error!(job = %job_id, error = %e, "download task crashed");
-                let _ = on_event.send(JobEvent::Failed(SyphraError::new(
-                    ErrorCode::Unknown,
-                    "the download stopped unexpectedly",
-                )));
-            }
-            app.state::<AppState>().finish_job(&job_id);
-        });
-    }
-    Ok(job_id)
+    channel: Channel<JobUpdate>,
+) -> CmdResult<()> {
+    state.subscribe(channel);
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn cancel_download(state: State<'_, AppState>, job_id: String) -> CmdResult<bool> {
-    Ok(state.cancel_job(&job_id))
+pub async fn list_jobs(state: State<'_, AppState>, query: JobQuery) -> CmdResult<JobPage> {
+    state.manager.list(&query)
 }
+
+/// Add downloads to the queue (one video, or the chosen entries of a playlist).
+#[tauri::command]
+pub async fn enqueue_downloads(
+    state: State<'_, AppState>,
+    requests: Vec<DownloadRequest>,
+) -> CmdResult<Vec<String>> {
+    if requests.is_empty() || requests.len() > MAX_PLAYLIST_ENTRIES {
+        return Err(SyphraError::invalid_options(format!(
+            "between 1 and {MAX_PLAYLIST_ENTRIES} downloads can be added at once"
+        )));
+    }
+    let jobs = requests
+        .into_iter()
+        .map(|r| {
+            // A playlist position needs the playlist itself, never a saved probe.
+            let probe_id = r.probe_id.as_deref().filter(|_| r.playlist_item.is_none());
+            let info_json = probe_id.and_then(|id| {
+                let url = normalize_url(&r.url).ok()?;
+                state.cached_probe(id, url.as_str())
+            });
+            NewJob {
+                url: r.url,
+                playlist_item: r.playlist_item,
+                title: r.title,
+                thumbnail: r.thumbnail,
+                options: r.options,
+                dest_dir: r.dest_dir,
+                use_cookies: r.use_cookies,
+                info_json,
+            }
+        })
+        .collect();
+    let records = state.manager.enqueue(jobs)?;
+    Ok(records.into_iter().map(|r| r.id).collect())
+}
+
+#[tauri::command]
+pub async fn pause_job(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.manager.pause(&id)
+}
+
+#[tauri::command]
+pub async fn resume_job(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.manager.resume(&id)
+}
+
+#[tauri::command]
+pub async fn cancel_job(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.manager.cancel(&id).await
+}
+
+#[tauri::command]
+pub async fn retry_job(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.manager.retry(&id)
+}
+
+/// Delete from the history; returns the ids actually removed.
+#[tauri::command]
+pub async fn remove_jobs(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<String>> {
+    state.manager.remove(&ids).await
+}
+
+#[tauri::command]
+pub async fn clear_finished(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+    state.manager.clear_finished().await
+}
+
+#[tauri::command]
+pub async fn pause_all(state: State<'_, AppState>) -> CmdResult<()> {
+    state.manager.pause_all()
+}
+
+#[tauri::command]
+pub async fn resume_all(state: State<'_, AppState>) -> CmdResult<()> {
+    state.manager.resume_all()
+}
+
+// ---- native dialogs and the file manager ----
 
 /// Native folder picker, shown from Rust so the webview needs no dialog permission.
 #[tauri::command]
@@ -161,6 +255,23 @@ pub async fn pick_folder(
     dialog.pick_folder(move |picked| {
         let _ = tx.send(picked);
     });
+    let picked = rx.await.ok().flatten().and_then(|p| p.into_path().ok());
+    Ok(picked.map(|p| p.display().to_string()))
+}
+
+/// Pick a cookies.txt file (Netscape format) exported by the user.
+#[tauri::command]
+pub async fn pick_cookie_file(window: WebviewWindow) -> CmdResult<Option<String>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("เลือกไฟล์ cookies.txt")
+        .add_filter("cookies.txt", &["txt"])
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
     let picked = rx.await.ok().flatten().and_then(|p| p.into_path().ok());
     Ok(picked.map(|p| p.display().to_string()))
 }
