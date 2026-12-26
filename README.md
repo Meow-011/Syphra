@@ -4,6 +4,7 @@
   <p><b>Paste a link, see exactly what you'll get, and save the video or audio you have the right to keep.</b></p>
 
   <p>
+    <a href="https://github.com/Meow-011/Syphra/releases/latest"><img src="https://img.shields.io/github/v/release/Meow-011/Syphra?color=dc2626" alt="Latest release" /></a>
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-dc2626.svg" alt="Windows | macOS | Linux" />
     <img src="https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Svelte%205-dc2626.svg" alt="Built with Tauri 2 and Svelte 5" />
     <img src="https://img.shields.io/badge/powered%20by-yt--dlp%20%2B%20FFmpeg-dc2626.svg" alt="Powered by yt-dlp and FFmpeg" />
