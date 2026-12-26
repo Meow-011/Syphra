@@ -268,7 +268,13 @@
       </label>
       <label class="check">
         <input type="checkbox" checked={s.checkUpdatesOnStart} onchange={toggle("checkUpdatesOnStart")} />
-        <span>Check for new versions of yt-dlp, FFmpeg and Deno</span>
+        <span>
+          Check for new versions of Syphra and its tools
+          <span class="hint block">
+            Asks GitHub whether there's a newer Syphra, yt-dlp, FFmpeg or Deno, and tells you. Nothing is installed
+            unless you ask.
+          </span>
+        </span>
       </label>
     </section>
 

@@ -95,6 +95,7 @@ pub fn run() {
             commands::settings::default_download_dir,
             commands::tools::check_dependencies,
             commands::tools::check_tool_updates,
+            commands::tools::check_app_update,
             commands::tools::install_tool,
             commands::tools::cancel_install,
             commands::lookup::fetch_info,
@@ -126,6 +127,8 @@ pub fn run() {
             commands::system::folder_space,
             commands::system::open_folder,
             commands::system::open_github,
+            commands::system::open_repository,
+            commands::system::open_releases_page,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Syphra");

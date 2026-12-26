@@ -8,8 +8,8 @@ use std::{
 };
 
 use syphra_core::{
-    DownloadPrefs, JobManager, JobRecord, JobStatus, JobUpdate, NetworkOptions, Settings, Store,
-    SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
+    AppUpdate, DownloadPrefs, JobManager, JobRecord, JobStatus, JobUpdate, NetworkOptions,
+    Settings, Store, SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
     fsutil::random_id,
     job,
     queue::{FinishSink, UpdateSink},
@@ -30,7 +30,8 @@ pub struct Finished {
 const PROBE_TTL: Duration = job::INFO_JSON_MAX_AGE;
 /// A probe's JSON can be around 1 MB, so only the latest few are kept.
 const PROBE_CAPACITY: usize = 10;
-/// GitHub allows 60 unauthenticated API requests an hour; a check costs three.
+/// GitHub allows 60 unauthenticated API requests an hour. Checking the tools costs
+/// three, and checking for a newer Syphra one more.
 const UPDATE_CHECK_TTL: Duration = Duration::from_secs(60 * 60);
 
 pub struct AppState {
@@ -51,6 +52,8 @@ pub struct AppState {
     active_probes: Mutex<HashSet<String>>,
     install: Mutex<Option<CancellationToken>>,
     updates: Mutex<Option<(Instant, Vec<ToolUpdate>)>>,
+    /// The last check for a newer Syphra, and what it found.
+    app_update: Mutex<Option<(Instant, Option<AppUpdate>)>>,
 }
 
 struct CachedProbe {
@@ -179,6 +182,7 @@ impl AppState {
             active_probes: Mutex::new(HashSet::new()),
             install: Mutex::new(None),
             updates: Mutex::new(None),
+            app_update: Mutex::new(None),
         };
         Ok((state, finished_rx))
     }
@@ -285,5 +289,17 @@ impl AppState {
         if updates.iter().all(|u| u.error.is_none()) {
             *lock(&self.updates) = Some((Instant::now(), updates.to_vec()));
         }
+    }
+
+    /// What the last check for a newer Syphra found, if it was recent.
+    pub fn cached_app_update(&self) -> Option<Option<AppUpdate>> {
+        lock(&self.app_update)
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < UPDATE_CHECK_TTL)
+            .map(|(_, update)| update.clone())
+    }
+
+    pub fn remember_app_update(&self, update: Option<AppUpdate>) {
+        *lock(&self.app_update) = Some((Instant::now(), update));
     }
 }

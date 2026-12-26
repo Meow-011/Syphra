@@ -177,7 +177,7 @@ pub fn http_client(proxy: Option<&str>) -> Result<HttpClient, SyphraError> {
         .map_err(|e| SyphraError::new(ErrorCode::Network, format!("cannot set up HTTPS: {e}")))
 }
 
-fn network_error(context: &str, e: reqwest::Error) -> SyphraError {
+pub(crate) fn network_error(context: &str, e: reqwest::Error) -> SyphraError {
     let code = if e.is_timeout() {
         ErrorCode::Timeout
     } else {

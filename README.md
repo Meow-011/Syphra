@@ -64,6 +64,7 @@ sets up yt-dlp, FFmpeg and Deno for you. No account, no ads and no tracking.
 ### 🧰 The tools, looked after
 - Installs and updates yt-dlp, FFmpeg and Deno from their official GitHub releases, and checks each download with SHA-256 before using it.
 - Six pixel hearts in the corner show at a glance whether everything is ready.
+- Tells you when a new version of Syphra is out, with a link to get it.
 - When a site asks you to prove you're not a bot, Syphra tries again by itself, then explains what helps.
 
 ## Built to stay out of your way

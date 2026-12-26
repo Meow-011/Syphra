@@ -82,7 +82,7 @@ technical protection, and it never will.
 | **The site you download from** | When you fetch a link's details and when you download | yt-dlp's ordinary requests for the page and the media. Your cookies only if you turned them on. Through your proxy, if you set one |
 | **The site's image servers** | While the window shows thumbnails and channel pictures | Ordinary image requests from the window. These don't go through the proxy set in Syphra |
 | **YouTube channel pages** | When a YouTube video's details are shown | A request for the channel's page, to read its picture and verified badge, once per channel and never with cookies |
-| **GitHub** | When Syphra checks for tool updates (at startup, unless you turn that off, or when you ask) and when it installs a tool | Requests for the latest release information and the tool's files. Through your proxy, if you set one |
+| **GitHub** | When Syphra checks for a newer version of itself or of the tools (at startup, unless you turn that off, or when you ask) and when it installs a tool | Requests for the latest release information and the tool's files. Through your proxy, if you set one |
 | **SponsorBlock** (`sponsor.ajay.app`) | Only for YouTube videos, and only when you choose to mark or remove sponsored segments | The first four characters of a hash of the video's ID, which many videos share, so the service can't tell which video you're downloading |
 
 Nothing about you is sent beyond what any connection reveals, such as your IP

@@ -1,8 +1,9 @@
 //! yt-dlp and ffmpeg: what is installed, newer releases, and installing them.
+//! Also whether a newer Syphra has been published.
 
 use syphra_core::{
-    DependencyReport, ErrorCode, InstallProgress, InstalledTool, SyphraError, Tool, ToolUpdate,
-    updater,
+    AppUpdate, DependencyReport, ErrorCode, InstallProgress, InstalledTool, SyphraError, Tool,
+    ToolUpdate, app_update, updater,
 };
 use tauri::{State, ipc::Channel};
 
@@ -28,6 +29,25 @@ pub async fn check_tool_updates(
     let updates = updater::check_updates(&client, &report).await;
     state.remember_updates(&updates);
     Ok(updates)
+}
+
+/// Whether GitHub has a newer Syphra than this one (cached for an hour unless
+/// `force`). Nothing is downloaded: the user gets it from the release page.
+#[tauri::command]
+pub async fn check_app_update(
+    state: State<'_, AppState>,
+    force: bool,
+) -> CmdResult<Option<AppUpdate>> {
+    if !force && let Some(cached) = state.cached_app_update() {
+        return Ok(cached);
+    }
+    let client = state.http_client()?;
+    let update = app_update::check(&client, env!("CARGO_PKG_VERSION")).await?;
+    if let Some(found) = &update {
+        tracing::info!(version = %found.version, "a newer Syphra is available");
+    }
+    state.remember_app_update(update.clone());
+    Ok(update)
 }
 
 /// Download, verify and install the latest `tool`. Refused while downloads or

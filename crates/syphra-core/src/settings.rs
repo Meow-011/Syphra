@@ -37,7 +37,8 @@ pub struct Settings {
     /// Restart downloads left unfinished when the app was closed, instead of
     /// leaving them paused.
     pub resume_on_startup: bool,
-    /// Look for new yt-dlp / FFmpeg / Deno releases when the app starts.
+    /// Look for a newer Syphra and new yt-dlp / FFmpeg / Deno releases when the
+    /// app starts. Nothing is installed without the user.
     pub check_updates_on_start: bool,
     pub network: NetworkOptions,
     /// The user confirmed they only download content they have the rights to.

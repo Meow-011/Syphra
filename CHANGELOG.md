@@ -40,6 +40,9 @@ The first public version.
 - **Desktop.** Progress on the taskbar, one notification when the queue is done,
   the computer kept awake while downloading, the window's size and place
   remembered, right-click menus and keyboard shortcuts.
+- **Updates.** Syphra tells you when a newer version is published, in the status
+  bar and in Settings › About, with a link to the release page. Nothing installs
+  by itself, and the check can be turned off.
 - **Settings** with Help and Legal & privacy pages, a zoom setting, and
   announcements for screen readers.
 - Installers for Windows, macOS and Linux.

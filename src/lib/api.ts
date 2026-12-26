@@ -2,6 +2,7 @@
 // Types come from src/lib/bindings, generated from Rust (`npm run bindings`).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { AppUpdate } from "./bindings/AppUpdate";
 import type { ChannelDetails } from "./bindings/ChannelDetails";
 import type { DependencyReport } from "./bindings/DependencyReport";
 import type { DownloadRequest } from "./bindings/DownloadRequest";
@@ -27,6 +28,8 @@ export const api = {
   checkDependencies: () => invoke<DependencyReport>("check_dependencies"),
   /** Cached for an hour on the Rust side unless `force`. */
   checkToolUpdates: (force: boolean) => invoke<ToolUpdate[]>("check_tool_updates", { force }),
+  /** A newer Syphra on GitHub, or null. Cached for an hour on the Rust side unless `force`. */
+  checkAppUpdate: (force: boolean) => invoke<AppUpdate | null>("check_app_update", { force }),
   installTool: (tool: Tool, onProgress: (progress: InstallProgress) => void) =>
     invoke<InstalledTool>("install_tool", {
       tool,
@@ -85,6 +88,10 @@ export const api = {
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   /** The author's GitHub page, in the default browser. */
   openGithub: () => invoke<void>("open_github"),
+  /** Syphra's source code on GitHub, in the default browser. */
+  openRepository: () => invoke<void>("open_repository"),
+  /** The page of the newest Syphra release, in the default browser. */
+  openReleasesPage: () => invoke<void>("open_releases_page"),
 };
 
 /** Commands reject with a SyphraError; anything else (IPC failure, bug) is wrapped. */

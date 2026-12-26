@@ -137,6 +137,7 @@ crates/syphra-core/       The engine, not tied to the window
   src/store/                SQLite: history, queue and settings (record.rs: a job row, its states and filters)
   src/job.rs                Runs one download from start to finish
   src/updater.rs            Installs and updates tools from GitHub, checking SHA-256
+  src/app_update.rs         Whether GitHub has a newer Syphra (only read, never installed)
   src/deps.rs               Finds yt-dlp, FFmpeg and Deno, checks versions, and keeps updates away from running jobs
   src/network.rs            Cookies and proxy, as yt-dlp arguments
   src/options.rs            Download options: resolution, time range, subtitles, embedding

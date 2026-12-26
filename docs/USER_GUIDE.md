@@ -188,7 +188,7 @@ Open Settings with the button in the top right corner, or Ctrl+, (comma).
 | **Notify me when the queue is done** | One notification at the end, only while Syphra isn't the active window | On |
 | **Suggest copied links** | Offers a copied link when you come back to Syphra | On |
 | **Resume unfinished downloads automatically** | Carries on paused downloads when Syphra starts | Off |
-| **Check for new versions of yt-dlp, FFmpeg and Deno** | Checks when Syphra starts | On |
+| **Check for new versions of Syphra and its tools** | Asks GitHub when Syphra starts, and tells you when a newer Syphra, yt-dlp, FFmpeg or Deno is out. Nothing installs by itself | On |
 | **Zoom** | The size of everything in the window | 100% |
 
 ### Tools

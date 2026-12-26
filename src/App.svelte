@@ -41,7 +41,10 @@
         void compose.suggestFromClipboard();
       }
       await tools.refresh();
-      if (settings.value?.checkUpdatesOnStart) void tools.checkUpdates(false);
+      if (settings.value?.checkUpdatesOnStart) {
+        void tools.checkUpdates(false);
+        void app.checkForUpdate(false);
+      }
     })();
     void jobs.init().catch((error) => (jobs.error = toSyphraError(error)));
     void app.load();

@@ -7,6 +7,7 @@
 //! `cargo test -p syphra-core export_bindings` (or `npm run bindings`)
 //! regenerates `src/lib/bindings/*.ts` for the Svelte UI.
 
+pub mod app_update;
 pub mod deps;
 pub mod error;
 pub mod fsutil;
@@ -26,6 +27,7 @@ pub mod ytdlp;
 
 use std::time::Duration;
 
+pub use app_update::AppUpdate;
 pub use deps::{DependencyReport, ToolBox, ToolSource, ToolStatus, Toolchain};
 pub use error::{ErrorCode, SyphraError};
 pub use fsutil::FolderSpace;

@@ -18,7 +18,8 @@ defaults: DownloadOptions, parallelDownloads: number,
  */
 resumeOnStartup: boolean, 
 /**
- * Look for new yt-dlp / FFmpeg / Deno releases when the app starts.
+ * Look for a newer Syphra and new yt-dlp / FFmpeg / Deno releases when the
+ * app starts. Nothing is installed without the user.
  */
 checkUpdatesOnStart: boolean, network: NetworkOptions, 
 /**

@@ -157,6 +157,10 @@ Use plain numbers for versions, like `0.9.0` or `1.0.1`. The Windows `.msi`
 installer can't carry a pre-release label such as `1.0.0-beta.1`, and the build
 fails.
 
+Syphra looks for its newest published release when it starts (see
+[Features](FEATURES.md#updates)), so a release is announced in the app as soon as
+it's published. Drafts and pre-releases aren't announced.
+
 The installers aren't code-signed yet, so Windows SmartScreen and macOS
 Gatekeeper warn the first time they're opened.
 [Install](INSTALL.md#before-you-open-it) tells users what to do about it.

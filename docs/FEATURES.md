@@ -17,6 +17,7 @@ says where to click.
 - [Finished downloads and history](#finished-downloads-and-history)
 - [Files and folders](#files-and-folders)
 - [Tools](#tools)
+- [Updates](#updates)
 - [Cookies, proxy and bot checks](#cookies-proxy-and-bot-checks)
 - [Fits into your desktop](#fits-into-your-desktop)
 - [Look and accessibility](#look-and-accessibility)
@@ -225,6 +226,22 @@ Syphra runs three free tools:
   While Syphra checks or installs, they pulse in a wave. Point at them and they
   ripple.
 
+## Updates
+
+- **A new Syphra.** When Syphra starts, it asks GitHub for its newest published
+  release. If that's newer than yours, the status bar says so, for example
+  "Syphra 1.2.0 is available", with **Get it**, which opens the release page in
+  your browser. The × beside it hides the notice until Syphra starts again.
+  Settings › About shows the same, with **Check again**.
+- **Nothing installs by itself.** You download the new installer when it suits
+  you and run it over the old version. Your settings, history and tools are
+  kept.
+- **Only real releases count.** Drafts and test builds are never announced.
+- **The tools** are checked at the same time: see [Tools](#tools).
+- **Turning it off.** Uncheck **Check for new versions of Syphra and its tools**
+  in Settings › General. Syphra then asks GitHub only when you press a button to
+  check.
+
 ## Cookies, proxy and bot checks
 
 - **Cookies only when needed.** Some videos need you to be signed in:
@@ -297,9 +314,9 @@ Syphra runs three free tools:
 - **DRM.** Protected videos can't be downloaded, and Syphra doesn't try to get
   around protection. That won't change.
 - **Live streams**, and premieres that haven't started, aren't supported yet.
-- **Signed installers and updating itself.** The installers aren't signed yet, and
-  a new version of Syphra is installed by hand. yt-dlp, FFmpeg and Deno do update
-  from inside the app.
+- **Signed installers and updating itself.** The installers aren't signed yet,
+  and a new version of Syphra is installed by hand, though Syphra tells you when
+  one is out. yt-dlp, FFmpeg and Deno do update from inside the app.
 - **Your own file name pattern.** There are three ready-made styles for now.
 - **A paused download's size after a restart.** It isn't shown again until the
   download carries on.

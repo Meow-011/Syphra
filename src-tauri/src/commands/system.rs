@@ -17,6 +17,8 @@ use crate::state::AppState;
 
 /// The author's GitHub page. Like a download's own page, it opens in the browser.
 const GITHUB_PAGE: &str = "https://github.com/Meow-011";
+/// Syphra's source code.
+const REPOSITORY_PAGE: &str = "https://github.com/Meow-011/Syphra";
 /// The picture under the pointer while a finished download is dragged: the app's icon.
 const DRAG_IMAGE: &[u8] = include_bytes!("../../icons/Square71x71Logo.png");
 /// How long a drag may take before Syphra stops waiting for its end.
@@ -226,4 +228,17 @@ pub async fn open_folder(path: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn open_github() -> CmdResult<()> {
     open_in_browser(GITHUB_PAGE.to_owned()).await
+}
+
+/// Open Syphra's source code on GitHub. The address is fixed in the same way.
+#[tauri::command]
+pub async fn open_repository() -> CmdResult<()> {
+    open_in_browser(REPOSITORY_PAGE.to_owned()).await
+}
+
+/// Open the page of Syphra's newest release, to get a new version. The address
+/// is fixed in the same way.
+#[tauri::command]
+pub async fn open_releases_page() -> CmdResult<()> {
+    open_in_browser(syphra_core::app_update::RELEASES_PAGE.to_owned()).await
 }

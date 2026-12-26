@@ -36,6 +36,10 @@
   const version = $derived(app.info?.version);
   const versions = $derived([version ? `Syphra ${version}` : null, ytDlp].filter(Boolean).join(" · "));
   const undoCount = $derived(jobs.undo?.ids.length ?? 0);
+
+  function getUpdate(): void {
+    app.openReleasesPage().catch((error) => console.error("couldn't open the release page", error));
+  }
 </script>
 
 <footer class="statusbar">
@@ -63,8 +67,28 @@
         <p class="said"><Icon name="check" size={13} /> {jobs.notice}</p>
       {/if}
     </div>
-    {#if versions && !jobs.undo && !jobs.notice}
-      <p class="versions num">{versions}</p>
+    {#if !jobs.undo && !jobs.notice}
+      <!-- A newer Syphra takes the versions' place until it's put away. -->
+      {#if app.update && !app.updateHidden}
+        <p class="update">
+          <Icon name="arrowUp" size={13} />
+          <span class="update-text">Syphra <span class="num">{app.update.version}</span> is available</span>
+          <button type="button" class="text-link link" onclick={getUpdate} title="Opens the release page in your browser">
+            Get it
+          </button>
+          <button
+            type="button"
+            class="hide"
+            onclick={() => (app.updateHidden = true)}
+            aria-label="Hide until Syphra starts again"
+            title="Hide until Syphra starts again"
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </p>
+      {:else if versions}
+        <p class="versions num">{versions}</p>
+      {/if}
     {/if}
     <span class="spacer"></span>
     <p class="rights">
@@ -128,6 +152,47 @@
     padding-left: 16px;
     border-left: 1px solid var(--hairline);
     line-height: 14px;
+  }
+
+  /* "Syphra 1.2.0 is available · Get it": set off by the same rule as the versions. */
+  .update {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding-left: 16px;
+    border-left: 1px solid var(--hairline);
+    line-height: 14px;
+    color: var(--text-2);
+  }
+
+  .update :global(svg) {
+    flex: none;
+  }
+
+  .update > :global(svg) {
+    color: var(--accent);
+  }
+
+  .update-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Put away by color alone, like the other quiet controls on the bar. */
+  .hide {
+    flex: none;
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    background: none;
+    color: var(--subtle);
+    cursor: pointer;
+  }
+
+  .hide:hover {
+    color: var(--text);
   }
 
   /* A box of its own (not display: contents), so screen readers keep its role. */

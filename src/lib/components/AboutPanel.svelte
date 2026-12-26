@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Settings › About: the version, where the name comes from, who made it, and
-  // where Syphra keeps its files.
+  // Settings › About: the version and whether a newer one is out, where the name
+  // comes from, who made it, and where Syphra keeps its files.
   import appLogo from "../../assets/brand/Syphra-logo.svg";
   import { api } from "../api";
   import { app } from "../app.svelte";
@@ -24,6 +24,33 @@
       <div>
         <h3>Syphra {info?.version ?? ""}</h3>
         <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
+        <p class="update-line text-2">
+          {#if app.checkingUpdate}
+            Checking for a newer version…
+          {:else if app.update}
+            <span class="new">Syphra <span class="num">{app.update.version}</span> is available.</span>
+            <button
+              type="button"
+              class="text-link"
+              onclick={() => attempt(() => app.openReleasesPage())}
+              title="Opens the release page in your browser"
+            >
+              Get it
+            </button>
+          {:else if app.updateError}
+            Couldn't check for a newer version.
+            <button type="button" class="text-link" onclick={() => app.checkForUpdate(true)} title={app.updateError.message}>
+              Try again
+            </button>
+          {:else if app.updateChecked}
+            You have the latest version.
+            <button type="button" class="text-link" onclick={() => app.checkForUpdate(true)}>Check again</button>
+          {:else}
+            <button type="button" class="text-link" onclick={() => app.checkForUpdate(true)}>
+              Check for a newer version
+            </button>
+          {/if}
+        </p>
       </div>
     </div>
     <p class="text-2">
@@ -57,6 +84,18 @@
       <span class="label-col">GitHub</span>
       <span class="path selectable"><span dir="ltr">github.com/Meow-011</span></span>
       <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openGithub())} title="Opens in your browser">
+        <Icon name="external" size={14} /> Open
+      </button>
+    </div>
+    <div class="path-row">
+      <span class="label-col">Source code</span>
+      <span class="path selectable"><span dir="ltr">github.com/Meow-011/Syphra</span></span>
+      <button
+        type="button"
+        class="btn btn-xs"
+        onclick={() => attempt(() => api.openRepository())}
+        title="Opens in your browser"
+      >
         <Icon name="external" size={14} /> Open
       </button>
     </div>
@@ -102,6 +141,15 @@
 
   .about-head h3 {
     font-size: 16px;
+  }
+
+  .update-line {
+    margin-top: 4px;
+    font-size: 13px;
+  }
+
+  .update-line .new {
+    color: var(--text);
   }
 
   /* Where the name comes from: each word, how to say it, what it means. */
