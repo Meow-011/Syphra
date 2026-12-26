@@ -56,7 +56,11 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
+    "publisher": "Meow-011",
+    "copyright": "Copyright © 2026 Meow-011",
+    "homepage": "https://github.com/Meow-011/Syphra",
     "shortDescription": "Video downloader built on yt-dlp",
+    "longDescription": "Syphra saves video and audio from YouTube and the many other sites yt-dlp supports. It shows what a link holds before anything is downloaded, keeps a queue that survives restarts, and sets up yt-dlp, FFmpeg and Deno for you.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

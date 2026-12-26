@@ -114,7 +114,7 @@ target-dir = "C:/Users/<your user name>/AppData/Local/syphra-dev/target"
 ## CI
 
 `.github/workflows/ci.yml` runs on every push to `main` and on every pull
-request, on Linux and Windows:
+request that changes more than the documentation, on Linux, Windows and macOS:
 
 1. Type-checks the interface and builds it.
 2. Checks Rust formatting (`cargo fmt --check`).
@@ -122,15 +122,12 @@ request, on Linux and Windows:
 4. Runs every test.
 5. Checks that the TypeScript bindings match the Rust code.
 
+Changes to Markdown files, `docs/` and `img/` alone don't start it.
+
 ## Releases
 
 `.github/workflows/build.yml` builds the installers. Run it by hand from the
-**Actions** tab, or push a version tag:
-
-```sh
-git tag v0.1.0
-git push origin v0.1.0
-```
+**Actions** tab to try a build, or push a version tag to make a release:
 
 | Runner | Installers |
 |---|---|
@@ -138,9 +135,27 @@ git push origin v0.1.0
 | macOS (Apple silicon and Intel, one universal app) | `.dmg` |
 | Linux (x64) | `.deb`, `.rpm` and `.AppImage` |
 
-A tag also creates a **draft** release with all the installers attached, to check
-and publish by hand. The version comes from `Cargo.toml`
-(`[workspace.package]`); keep `package.json` in step with it.
+To make a release:
+
+1. Move the notes under **Unreleased** in [`CHANGELOG.md`](../CHANGELOG.md) to a
+   new heading with the version and the date.
+2. Set the version in `Cargo.toml` (`[workspace.package]`) and `package.json`.
+3. Bring both lock files up to date: `cargo update --workspace` and
+   `npm install --package-lock-only`. CI builds with `--locked`, so a stale
+   `Cargo.lock` fails it.
+4. Commit, then tag and push:
+
+   ```sh
+   git tag v0.9.0
+   git push origin main v0.9.0
+   ```
+
+5. The tag makes a **draft** release with every installer attached. Paste the
+   version's notes from the changelog, try the installers, and publish it.
+
+Use plain numbers for versions, like `0.9.0` or `1.0.1`. The Windows `.msi`
+installer can't carry a pre-release label such as `1.0.0-beta.1`, and the build
+fails.
 
 The installers aren't code-signed yet, so Windows SmartScreen and macOS
 Gatekeeper warn the first time they're opened.

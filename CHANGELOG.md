@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to Syphra are listed here, newest first. Version numbers
+follow [Semantic Versioning](https://semver.org/), and the layout follows
+[Keep a Changelog](https://keepachangelog.com/).
+
+## [Unreleased]
+
+The first public version.
+
+### Added
+
+- **Links.** Paste a link anywhere in the window, drag it in from a browser, or
+  add several at once. Links in the clipboard are offered when the window comes
+  to the front, and never fetched by themselves.
+- **Details before downloading.** The thumbnail, channel, views, likes,
+  chapters, subtitles and license, YouTube's most replayed graph, and exactly
+  what the file will contain and roughly how big it will be.
+- **Formats.** MP4, the best quality there is (MKV), the original audio or MP3,
+  with a resolution limit. Trim to a time range, or download a single chapter.
+- **More options.** Subtitles and the thumbnail, embedded or saved as files,
+  chapters, one file per chapter, and SponsorBlock on YouTube.
+- **Playlists.** Choose the videos you want; they're saved in order into a folder
+  named after the playlist.
+- **The queue.** Up to three downloads at a time, listed in the order they'll
+  run. Pause, resume, retry, move one to the top, limit the speed, and undo a
+  removal. The queue survives restarts and can finish in the background from
+  the notification area, menu bar or system tray.
+- **History.** Finished downloads are grouped by day and say what was saved.
+  Search them, open them, drag them into another app, or download one again with
+  other options.
+- **Files.** Each download is put together in a working folder of its own and
+  moved over when it's done. A name that's taken gets a number, and the free
+  space on the drive is shown before you download.
+- **Tools.** yt-dlp, FFmpeg and Deno are installed and updated from their GitHub
+  releases, and each download is checked with SHA-256 before it's used.
+- **Bot checks.** When a site asks for proof that you're not a bot, Syphra tries
+  again by itself after 5, 10 and 20 seconds, then explains what helps.
+- **Cookies and a proxy**, used only where they're needed.
+- **Desktop.** Progress on the taskbar, one notification when the queue is done,
+  the computer kept awake while downloading, the window's size and place
+  remembered, right-click menus and keyboard shortcuts.
+- **Settings** with Help and Legal & privacy pages, a zoom setting, and
+  announcements for screen readers.
+- Installers for Windows, macOS and Linux.

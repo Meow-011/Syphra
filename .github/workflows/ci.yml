@@ -1,13 +1,15 @@
-# Lint and test on every push to main and every pull request.
-# Linux runs everything; Windows repeats clippy and the tests, since much of the
-# process and file handling is Windows-specific. macOS is covered by build.yml
-# (macOS minutes cost ten times as much on private repositories).
+# Lint and test on every push to main and every pull request that touches code.
+# Linux runs everything; Windows and macOS repeat clippy and the tests, since much
+# of the process and file handling differs per OS. (Public repositories run all
+# three for free; on a private one, macOS minutes cost ten times as much.)
 name: CI
 
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**", "img/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "img/**", "LICENSE"]
 
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6

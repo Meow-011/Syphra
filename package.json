@@ -2,6 +2,13 @@
   "name": "syphra",
   "private": true,
   "version": "0.1.0",
+  "description": "Desktop video downloader built on yt-dlp",
+  "author": "Meow-011",
+  "homepage": "https://github.com/Meow-011/Syphra",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Meow-011/Syphra.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

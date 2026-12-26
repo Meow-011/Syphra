@@ -97,6 +97,7 @@ drawing it down for you to keep.
 | **[Install](docs/INSTALL.md)** | Requirements, unsigned installers, the first run, where files are kept, updating and removing |
 | **[User guide](docs/USER_GUIDE.md)** | Adding links, formats, the queue, settings and shortcuts, step by step |
 | **[Troubleshooting](docs/TROUBLESHOOTING.md)** | Symptoms, causes and fixes, from bot checks to missing tools |
+| **[Changelog](CHANGELOG.md)** | What's new in each version |
 | **[Architecture](docs/ARCHITECTURE.md)** · **[Development](docs/DEVELOPMENT.md)** | For developers: how it's built, building from source, tests and releases |
 | **[Security and privacy](SECURITY.md)** · **[Third-party notices](THIRD-PARTY-NOTICES.md)** | What leaves the machine, reporting a problem, and the software Syphra uses |
 

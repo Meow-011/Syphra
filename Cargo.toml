@@ -4,8 +4,11 @@ members = ["crates/syphra-core", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
+authors = ["Meow-011"]
 edition = "2024"
 rust-version = "1.92"
+repository = "https://github.com/Meow-011/Syphra"
+homepage = "https://github.com/Meow-011/Syphra"
 
 [profile.release]
 codegen-units = 1
