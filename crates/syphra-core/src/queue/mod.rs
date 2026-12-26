@@ -141,10 +141,11 @@ impl JobManager {
     }
 
     fn view(&self, job: JobRecord, progress: Option<ProgressSnapshot>) -> JobView {
+        // A file, or the folder of a chapter download.
         let file_exists = (job.status == JobStatus::Completed).then(|| {
             job.file_path
                 .as_deref()
-                .is_some_and(|p| Path::new(p).is_file())
+                .is_some_and(|p| Path::new(p).exists())
         });
         JobView {
             job,
@@ -319,6 +320,7 @@ impl JobManager {
             job.error = None;
             job.file_path = None;
             job.file_size = None;
+            job.saved = None;
             job.finished_at = None;
             job.queued_at = now_ms();
             Ok(true)
@@ -575,6 +577,7 @@ fn new_record(
         use_cookies: new.use_cookies,
         file_path: None,
         file_size: None,
+        saved: None,
         error: None,
         // A batch (playlist) lists top to bottom in playlist order, newest
         // batch first, and runs in playlist order.
@@ -592,6 +595,7 @@ mod tests {
     use crate::{
         job::{CompletedInfo, JobOutcome},
         options::DownloadOptions,
+        store::SavedFiles,
     };
     use std::{
         sync::atomic::{AtomicUsize, Ordering},
@@ -619,6 +623,10 @@ mod tests {
                             file_path: "/nowhere/x.mp4".into(),
                             file_name: "x.mp4".into(),
                             size_bytes: Some(1.0),
+                            saved: SavedFiles {
+                                height: Some(720),
+                                ..SavedFiles::default()
+                            },
                         })
                     }
                     "fail" => JobOutcome::Failed(SyphraError::new(ErrorCode::Network, "boom")),
@@ -773,7 +781,7 @@ mod tests {
 
     #[tokio::test]
     async fn reports_activity_until_the_queue_is_idle() {
-        let (m, _updates, _max_running, _tmp) = setup(1);
+        let (m, updates, _max_running, _tmp) = setup(1);
         assert!(m.is_idle());
         let ids: Vec<String> = m
             .enqueue(vec![new_job("long"), new_job("ok")])
@@ -796,6 +804,21 @@ mod tests {
         wait_for(|| status(&m, &ids[1]) == JobStatus::Completed).await;
         wait_for(|| m.is_idle()).await;
         assert_eq!(m.activity().running, 0);
+
+        // What the run saved stays with the job, until it is downloaded again.
+        let done = m.store().get_job(&ids[1]).unwrap().unwrap();
+        assert_eq!(done.saved.and_then(|s| s.height), Some(720));
+        let seen = updates.lock().unwrap().len();
+        m.retry(&ids[1]).unwrap();
+        assert!(updates.lock().unwrap()[seen..].iter().any(|u| matches!(
+            u,
+            JobUpdate::Upsert(v) if v.job.id == ids[1]
+                && v.job.status == JobStatus::Queued
+                && v.job.saved.is_none()
+                && v.job.file_path.is_none()
+        )));
+        wait_for(|| status(&m, &ids[1]) == JobStatus::Completed).await;
+        wait_for(|| m.is_idle()).await;
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ mod commands;
 mod desktop;
 mod logging;
 mod state;
+mod tray;
 
 use std::{
     path::PathBuf,
@@ -121,6 +122,8 @@ pub fn run() {
             commands::system::pick_cookie_file,
             commands::system::reveal_path,
             commands::system::open_job_file,
+            commands::system::drag_job_file,
+            commands::system::folder_space,
             commands::system::open_folder,
             commands::system::open_github,
         ])

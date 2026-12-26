@@ -8,11 +8,13 @@ import { batch } from "./batch.svelte";
 import type { DownloadOptions } from "./bindings/DownloadOptions";
 import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { FetchResponse } from "./bindings/FetchResponse";
+import type { JobRecord } from "./bindings/JobRecord";
 import type { JobView } from "./bindings/JobView";
 import type { SyphraError } from "./bindings/SyphraError";
+import { disk } from "./disk.svelte";
 import { isActive, jobs } from "./jobs.svelte";
 import { isLiveStatus, plural } from "./messages";
-import { fileNumberWidth, formatSummary } from "./options";
+import { estimatedBytes, fileNumberWidth, formatSummary } from "./options";
 import { shortcut } from "./platform";
 import { settings } from "./settings.svelte";
 import { tools } from "./tools.svelte";
@@ -33,6 +35,8 @@ class ComposeStore {
 
   /** Null until the settings have loaded. */
   options = $state<DownloadOptions | null>(null);
+  /** Changes when `options` is replaced as a whole, so the options panel starts over. */
+  optionsKey = $state(0);
   trimError = $state<string | null>(null);
   folderError = $state<SyphraError | null>(null);
   enqueuing = $state(false);
@@ -56,6 +60,11 @@ class ComposeStore {
   #lastSuggested = "";
   #downloadAfterConsent = false;
   #savedDefaults = "";
+  /** "Download right away" is fetching and queueing; links that come meanwhile wait here. */
+  #quickBusy = false;
+  #quickLinks: string[] = [];
+  /** The look for an earlier download of the fetched video, which "Download right away" waits for. */
+  #previousCheck: Promise<void> = Promise.resolve();
 
   video = $derived(this.info?.result.kind === "video" ? this.info.result.data : null);
   playlist = $derived(this.info?.result.kind === "playlist" ? this.info.result.data : null);
@@ -69,6 +78,10 @@ class ComposeStore {
   showCard = $derived(batch.active || this.fetching || this.info != null || this.fetchError != null);
   /** "MP4 · 1080p · ~245 MB", beside the Download button. */
   summary = $derived(this.options ? formatSummary(this.options, this.video) : "");
+  /** About how big the video's download will be (one video, when the site lists sizes). */
+  estimate = $derived(this.options && this.video && !batch.active ? estimatedBytes(this.options, this.video) : null);
+  /** It won't fit in the free space: shown above the Download button. */
+  shortfall = $derived(disk.shortfall(this.estimate));
 
   /** Why the Download button is greyed out; null when it can be used. */
   blockReason = $derived.by(() => {
@@ -86,6 +99,7 @@ class ComposeStore {
       if (this.trimError) return "Fix the time range first";
     }
     if (!settings.destDir) return "Choose a download folder first";
+    if (disk.unreachable) return "Can't reach the download folder";
     return null;
   });
 
@@ -105,9 +119,9 @@ class ComposeStore {
   init(): void {
     if (!settings.value || this.options) return;
     const defaults = $state.snapshot(settings.value.defaults) as DownloadOptions;
-    this.options = { ...defaults, trim: null };
+    this.options = { ...defaults, ...PER_VIDEO };
     this.#savedDefaults = defaultsKey(this.options);
-    // Everything but the time range, half a second after the last change.
+    // Everything but the per-video choices, half a second after the last change.
     $effect.root(() => {
       $effect(() => {
         if (!this.options) return;
@@ -116,7 +130,7 @@ class ComposeStore {
         const timer = setTimeout(() => {
           this.#savedDefaults = key;
           void settings.update((d) => {
-            d.defaults = { ...JSON.parse(key), trim: null };
+            d.defaults = { ...JSON.parse(key), ...PER_VIDEO };
           });
         }, 500);
         return () => clearTimeout(timer);
@@ -142,8 +156,10 @@ class ComposeStore {
       if (response.result.kind === "playlist") {
         for (const e of response.result.data.entries) if (e.available) this.selected.add(e.index);
       } else {
-        void this.#checkPrevious(seq, [target, response.result.data.webpageUrl]);
+        this.#previousCheck = this.#checkPrevious(seq, [target, response.result.data.webpageUrl]);
       }
+      // The free space is about to matter.
+      void disk.refresh();
     } catch (error) {
       if (seq === this.#seq) {
         this.fetchError = toSyphraError(error);
@@ -158,6 +174,61 @@ class ComposeStore {
   open(link: string): void {
     this.url = link;
     void this.fetchInfo(link);
+  }
+
+  /** A finished download's link and options back in the column ("Download with
+   *  other options…"), to change them before downloading again. A time range and a
+   *  playlist number belonged to that download only, so they aren't taken. */
+  reopen(job: JobRecord): void {
+    if (batch.running) return;
+    this.open(job.url);
+    const { number: _number, ...options } = $state.snapshot(job.options) as DownloadOptions;
+    this.options = { ...options, trim: null };
+    // The options panel starts again from these (its subtitle box keeps its own text).
+    this.optionsKey++;
+    this.input?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  /** "Download right away" (General settings): fetch the link, then queue it at once
+   *  with the options shown. Links that come meanwhile wait their turn instead of
+   *  replacing this one. The details stay open instead when the link isn't a video
+   *  that can go straight to the queue: a playlist (to choose its videos), an error,
+   *  a live stream, a video in the queue or downloaded before, or anything else the
+   *  Download button can't do yet. The column says why. */
+  async quickDownload(link: string): Promise<void> {
+    if (this.#quickBusy) {
+      if (!this.#quickLinks.includes(link)) this.#quickLinks.push(link);
+      return;
+    }
+    this.#quickBusy = true;
+    try {
+      for (let next: string | undefined = link; next; next = this.#quickLinks.shift()) {
+        this.url = next;
+        const fetched = this.fetchInfo(next);
+        // fetchInfo() has counted this fetch already; a close or another link counts again.
+        const seq = this.#seq;
+        await fetched;
+        await this.#previousCheck;
+        if (seq !== this.#seq || !this.video || this.previous || this.blockReason) break;
+        if (!settings.value?.consentAccepted) {
+          // The rights reminder first; the download follows when it's accepted.
+          this.requestDownload();
+          break;
+        }
+        await this.#startDownload();
+      }
+    } finally {
+      this.#quickBusy = false;
+      const left = this.#quickLinks.length;
+      this.#quickLinks = [];
+      if (left) {
+        this.showNote(
+          left === 1
+            ? "One more link wasn't added. Paste it again when you're done here."
+            : `${left} more links weren't added. Paste them again when you're done here.`,
+        );
+      }
+    }
   }
 
   openPlaylist(): void {
@@ -234,12 +305,15 @@ class ComposeStore {
     this.#noteTimer = setTimeout(() => (this.note = null), 6000);
   }
 
-  /** One link opens its details; several (or more for an open list) go to a list. */
+  /** One link opens its details; several (or more for an open list) go to a list.
+   *  With "Download right away", either goes to the queue at once. */
   useLinks(links: string[]): void {
     this.suggestion = null;
     if (!links.length) return;
+    const quick = settings.value?.downloadRightAway ?? false;
     if (links.length === 1 && !batch.active) {
-      this.open(links[0]);
+      if (quick) void this.quickDownload(links[0]);
+      else this.open(links[0]);
       return;
     }
     if (batch.running) {
@@ -249,6 +323,7 @@ class ComposeStore {
     this.#reset();
     batch.add(links);
     this.url = "";
+    if (quick && settings.value?.consentAccepted) this.requestDownload();
   }
 
   /** Pasted or dropped text: the links in it. */
@@ -365,9 +440,12 @@ function playlistLink(input: string): string | null {
 }
 
 /** The options remembered for next time: all but the time range. */
+/** Choices that belong to one video, so the next one doesn't start with them. */
+const PER_VIDEO = { trim: null, splitChapters: false } satisfies Partial<DownloadOptions>;
+
+/** The options as they're remembered for next time. */
 function defaultsKey(options: DownloadOptions): string {
-  const { trim: _trim, ...rest } = $state.snapshot(options) as DownloadOptions;
-  return JSON.stringify(rest);
+  return JSON.stringify({ ...($state.snapshot(options) as DownloadOptions), ...PER_VIDEO });
 }
 
 /** What to queue: the fetched video, or the chosen videos of a playlist. */
@@ -381,6 +459,8 @@ function downloadRequests(
   const common = { destDir, useCookies: info.usedCookies };
   if (info.result.kind === "video") {
     const video = info.result.data;
+    // Split only what has chapters to split by (the box is hidden otherwise).
+    const splitChapters = options.splitChapters && video.chapters.length > 1;
     return [
       {
         url: video.webpageUrl,
@@ -388,7 +468,7 @@ function downloadRequests(
         title: video.title,
         thumbnail: video.thumbnail,
         probeId: info.probeId,
-        options,
+        options: { ...options, splitChapters },
         ...common,
       },
     ];
@@ -406,7 +486,12 @@ function downloadRequests(
       title: e.title,
       thumbnail: e.thumbnail,
       probeId: null,
-      options: { ...options, trim: null, ...(ownFolder ? { number: { value: e.index, width } } : {}) },
+      options: {
+        ...options,
+        trim: null,
+        splitChapters: false,
+        ...(ownFolder ? { number: { value: e.index, width } } : {}),
+      },
       ...(subfolder ? { subfolder } : {}),
       ...common,
     }));

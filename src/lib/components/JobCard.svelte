@@ -4,6 +4,7 @@
   import {
     formatBytes,
     formatClock,
+    formatCount,
     formatDateTime,
     formatOrdinal,
     formatPercent,
@@ -11,8 +12,16 @@
     formatWhen,
   } from "../format";
   import { canOpen, endedAt, isActive, jobs } from "../jobs.svelte";
-  import { COOKIE_ERRORS, heightShort, isAudioPreset, postprocessorText, presetTag, stageText } from "../messages";
-  import { trimText } from "../options";
+  import {
+    COOKIE_ERRORS,
+    heightShort,
+    isAudioPreset,
+    plural,
+    postprocessorText,
+    presetTag,
+    stageText,
+  } from "../messages";
+  import { extrasTags, trimText } from "../options";
   import { settings } from "../settings.svelte";
   import { ui } from "../ui.svelte";
   import ErrorBox from "./ErrorBox.svelte";
@@ -89,8 +98,43 @@
     if (!audioOnly && o.maxHeight) out.push(heightShort(o.maxHeight));
     if (o.trim) out.push(`Trim ${trimText(o.trim)}`);
     if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`Subtitles ${o.subtitleLangs.join(", ")}`);
+    out.push(...extrasTags(o, job.url));
     return out.join(" · ");
   });
+
+  // ---- what a finished download saved ----
+  const saved = $derived(job.saved);
+  /** Saved as one file per chapter: the path is their folder. */
+  const chapterFolder = $derived(saved?.chapters != null);
+  /** The name was taken, so a number was added: only then is the name worth showing.
+   *  Downloads from before Syphra recorded it go by the name itself. */
+  const renamed = $derived(saved ? saved.renamed : /\s\(\d+\)(\.[^.]+)?$/.test(fileName));
+  /** "MP4 · 1080p", "MP3 · 12 chapters", "MKV · 4K · Clip 1:00–2:00". */
+  const savedKind = $derived.by(() => {
+    const ext = chapterFolder ? null : /\.([a-z0-9]{1,5})$/i.exec(fileName)?.[1];
+    const parts = [ext ? ext.toUpperCase() : presetTag[job.options.preset]];
+    if (saved?.height && !audioOnly) parts.push(heightShort(saved.height));
+    if (saved?.chapters != null) parts.push(`${formatCount(saved.chapters)} ${plural(saved.chapters, "chapter")}`);
+    if (job.options.trim) parts.push(`Clip ${trimText(job.options.trim)}`);
+    return parts.join(" · ");
+  });
+  /** The path, and the files saved beside it. */
+  const savedTitle = $derived.by(() => {
+    const extras: string[] = [];
+    const subs = saved?.subtitleFiles ?? 0;
+    if (subs) extras.push(`${subs} ${plural(subs, "subtitle file")}`);
+    if (saved?.thumbnailFile) extras.push("the thumbnail");
+    return [job.filePath, extras.length ? `Also saved: ${extras.join(" and ")}` : ""].filter(Boolean).join("\n");
+  });
+
+  // ---- dragging a finished download out, into a folder or another app ----
+  const draggable = $derived(canOpen(view));
+
+  function onDragStart(event: DragEvent) {
+    // The system's own drag of the file takes over from the page's.
+    event.preventDefault();
+    if (draggable) void jobs.dragOut(view);
+  }
 
   const stageLine = $derived.by(() => {
     if (stopping === "pause") return "Pausing…";
@@ -132,6 +176,8 @@
   tabindex={tabbable ? 0 : -1}
   aria-label={job.title}
   bind:this={row}
+  draggable={draggable ? "true" : undefined}
+  ondragstart={onDragStart}
   ondblclick={onDoubleClick}
   onkeydown={(e) => {
     if (confirming && e.key === "Escape") {
@@ -176,7 +222,7 @@
       {/if}
     {:else if job.status === "paused"}
       {#if percent != null}
-        <div class="bar paused"><div class="fill" style:width="{percent}%"></div></div>
+        <ProgressBar {percent} paused />
       {/if}
       {#if confirming}
         {@render confirmCancel()}
@@ -198,12 +244,16 @@
     {:else if job.status === "completed"}
       <p class="facts num">
         {#if missingFile}
-          <span class="strong"><Icon name="info" size={13} /> The file was moved or deleted</span>
+          <span class="strong">
+            <Icon name="info" size={13} />
+            {chapterFolder ? "The folder was moved or deleted" : "The file was moved or deleted"}
+          </span>
         {:else}
           <span class="done"><Icon name="check" size={14} /></span>
           <span class="strong">Completed</span>
-          <span class="fit file" title={job.filePath}>{fileName}</span>
+          <span class="fit kind" title={savedTitle}>{savedKind}</span>
           {#if job.fileSize != null}<span>{formatBytes(job.fileSize)}</span>{/if}
+          {#if renamed}<span class="fit file" title={job.filePath}>Saved as {fileName}</span>{/if}
         {/if}
         <span title={formatDateTime(endedAt(job))}>{when}</span>
       </p>

@@ -1,10 +1,14 @@
-//! Moving finished files into place and cleaning up job directories.
+//! Moving finished files into place, cleaning up job directories, and how much
+//! room a download folder has.
 
 use std::{
     io,
     path::{Path, PathBuf},
     time::Duration,
 };
+
+use serde::Serialize;
+use ts_rs::TS;
 
 /// `len` random lowercase hex characters (at most 32), for the names of scratch
 /// folders and files and other short handles.
@@ -14,52 +18,301 @@ pub fn random_id(len: usize) -> String {
     id
 }
 
-/// `name.ext` for `n == 0`, otherwise `name (n).ext`.
-fn candidate_name(file_name: &str, n: u32) -> String {
-    if n == 0 {
-        return file_name.to_owned();
-    }
-    let (stem, ext) = match file_name.rfind('.') {
+/// A file name split at its last dot: `a.b.mp4` → (`a.b`, `.mp4`). A leading dot
+/// doesn't count (`.hidden` has no extension).
+fn split_stem(file_name: &str) -> (&str, &str) {
+    match file_name.rfind('.') {
         Some(i) if i > 0 => file_name.split_at(i),
         _ => (file_name, ""),
-    };
-    format!("{stem} ({n}){ext}")
+    }
 }
 
-/// Move `src` into `dest_dir` without ever overwriting an existing file:
-/// `video.mp4` becomes `video (1).mp4`, `video (2).mp4`, ... if needed.
-pub async fn move_into_unique(src: &Path, dest_dir: &Path) -> io::Result<PathBuf> {
-    let name = src
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "source has no file name"))?
-        .to_string_lossy()
-        .into_owned();
-    tokio::fs::create_dir_all(dest_dir).await?;
+/// `{stem}{rest}` for `n == 0`, otherwise `{stem} (n){rest}`.
+fn numbered(stem: &str, n: u32, rest: &str) -> String {
+    if n == 0 {
+        format!("{stem}{rest}")
+    } else {
+        format!("{stem} ({n}){rest}")
+    }
+}
 
-    for n in 0..10_000 {
-        let candidate = dest_dir.join(candidate_name(&name, n));
-        // Reserve the name atomically, then replace our own empty placeholder.
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-            .await
-        {
-            Ok(placeholder) => {
-                drop(placeholder);
-                return match place(src, &candidate).await {
-                    Ok(()) => Ok(candidate),
-                    Err(e) => {
-                        let _ = tokio::fs::remove_file(&candidate).await;
-                        Err(e)
-                    }
-                };
+/// How many numbered names (" (1)", " (2)"...) are tried before giving up.
+const MAX_NUMBERED: u32 = 10_000;
+
+/// What a finished download left in its job folder, to be saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadFiles {
+    /// The downloaded file.
+    pub main: PathBuf,
+    /// One file per chapter: the folder yt-dlp put them in. The whole file is
+    /// then left behind (it goes with the job folder).
+    pub chapters_dir: Option<PathBuf>,
+    /// Files kept beside the main one, named after it (`v.en.srt`, `v.jpg`).
+    pub sidecars: Vec<Sidecar>,
+}
+
+/// A file that belongs to a download and is saved with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sidecar {
+    pub path: PathBuf,
+    pub kind: SidecarKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidecarKind {
+    Subtitle,
+    Thumbnail,
+}
+
+/// Where a download's files went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The saved file, or the folder of chapter files.
+    pub path: PathBuf,
+    /// The name was taken, so " (1)" or higher was added.
+    pub renamed: bool,
+    /// Bytes saved, every file together.
+    pub bytes: u64,
+    /// How many chapter files the folder holds (chapter downloads only).
+    pub chapters: Option<u32>,
+    pub subtitle_files: u32,
+    pub thumbnail_file: bool,
+}
+
+impl Placed {
+    fn add_sidecar(&mut self, kind: SidecarKind, bytes: u64) {
+        self.bytes += bytes;
+        match kind {
+            SidecarKind::Subtitle => self.subtitle_files += 1,
+            SidecarKind::Thumbnail => self.thumbnail_file = true,
+        }
+    }
+}
+
+/// Move a finished download into `dest_dir`, never overwriting anything.
+///
+/// The file and its sidecars share one free name, so they stay paired: `v.mp4`,
+/// `v.en.srt` and `v.jpg` become `v (1).mp4`, `v (1).en.srt` and `v (1).jpg` when
+/// any of those names is taken. Chapter files go into a new folder instead
+/// (`name`, else `name (1)`...) with the thumbnail as `cover.<ext>` and the
+/// subtitles under their own names; the whole file is not saved then.
+///
+/// The main file, or any chapter file, failing to move fails the whole move; a
+/// sidecar that can't be moved is skipped.
+pub async fn place_download(files: &DownloadFiles, dest_dir: &Path) -> io::Result<Placed> {
+    tokio::fs::create_dir_all(dest_dir).await?;
+    if let Some(dir) = &files.chapters_dir {
+        match files_in(dir).await {
+            Ok(chapters) if !chapters.is_empty() => {
+                return place_chapters(dir, &chapters, &files.sidecars, dest_dir).await;
             }
+            Ok(_) => {}
+            // The whole file is saved instead.
+            Err(e) => tracing::warn!(error = %e, "cannot read the chapter files"),
+        }
+    }
+    place_group(&files.main, &files.sidecars, dest_dir).await
+}
+
+/// The main file and its sidecars, under one free stem.
+async fn place_group(main: &Path, sidecars: &[Sidecar], dest_dir: &Path) -> io::Result<Placed> {
+    let main_name = name_of(main)?;
+    let (stem, main_rest) = split_stem(&main_name);
+    // Each file's name after the shared stem: ".mp4", ".en.srt", ".jpg".
+    let mut rests = vec![main_rest.to_owned()];
+    let mut members = Vec::with_capacity(sidecars.len());
+    for sidecar in sidecars {
+        let name = name_of(&sidecar.path)?;
+        match name
+            .strip_prefix(stem)
+            .filter(|rest| rest.starts_with('.') && !rests.iter().any(|r| r.as_str() == *rest))
+        {
+            Some(rest) => {
+                rests.push(rest.to_owned());
+                members.push(sidecar);
+            }
+            None => tracing::warn!(file = %name, "not named after the download; left behind"),
+        }
+    }
+    let (targets, n) = reserve_group(dest_dir, stem, &rests).await?;
+
+    // The main file first: without it the others mean nothing.
+    if let Err(e) = place(main, &targets[0]).await {
+        remove_files(&targets).await;
+        return Err(e);
+    }
+    let mut placed = Placed {
+        path: targets[0].clone(),
+        renamed: n > 0,
+        bytes: size_of(&targets[0]).await,
+        chapters: None,
+        subtitle_files: 0,
+        thumbnail_file: false,
+    };
+    for (sidecar, target) in members.into_iter().zip(&targets[1..]) {
+        match place(&sidecar.path, target).await {
+            Ok(()) => placed.add_sidecar(sidecar.kind, size_of(target).await),
+            Err(e) => {
+                tracing::warn!(file = %target.display(), error = %e, "could not save a file beside the download");
+                let _ = tokio::fs::remove_file(target).await;
+            }
+        }
+    }
+    Ok(placed)
+}
+
+/// Reserve `{stem}{rest}` for every one of `rests`, numbering the stem (" (1)",
+/// " (2)"...) until every name of the group is free. Returns the reserved paths,
+/// in the order of `rests`, and the number used.
+async fn reserve_group(
+    dest_dir: &Path,
+    stem: &str,
+    rests: &[String],
+) -> io::Result<(Vec<PathBuf>, u32)> {
+    for n in 0..MAX_NUMBERED {
+        let targets: Vec<PathBuf> = rests
+            .iter()
+            .map(|rest| dest_dir.join(numbered(stem, n, rest)))
+            .collect();
+        if reserve_all(&targets).await? {
+            return Ok((targets, n));
+        }
+    }
+    Err(io::Error::other(
+        "no free file name in the destination folder",
+    ))
+}
+
+/// Reserve every path with an empty placeholder. If one is taken, the ones made
+/// so far are removed again and `false` is returned.
+async fn reserve_all(paths: &[PathBuf]) -> io::Result<bool> {
+    for (i, path) in paths.iter().enumerate() {
+        if let Err(e) = reserve(path).await {
+            remove_files(&paths[..i]).await;
+            return match e.kind() {
+                io::ErrorKind::AlreadyExists => Ok(false),
+                _ => Err(e),
+            };
+        }
+    }
+    Ok(true)
+}
+
+/// Take `path` atomically with an empty placeholder, which the file moved in
+/// then replaces. Fails with `AlreadyExists` if anything is there.
+async fn reserve(path: &Path) -> io::Result<()> {
+    tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .await
+        .map(drop)
+}
+
+/// Move `src` to `dst`, which must be free.
+async fn move_to_free(src: &Path, dst: &Path) -> io::Result<()> {
+    reserve(dst).await?;
+    if let Err(e) = place(src, dst).await {
+        let _ = tokio::fs::remove_file(dst).await;
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// The chapter files in a new folder named like the one yt-dlp made, with the
+/// sidecars: the thumbnail as `cover.<ext>`, subtitles under their own names.
+async fn place_chapters(
+    chapters_dir: &Path,
+    chapters: &[PathBuf],
+    sidecars: &[Sidecar],
+    dest_dir: &Path,
+) -> io::Result<Placed> {
+    let (folder, n) = create_free_dir(dest_dir, &name_of(chapters_dir)?).await?;
+    let mut placed = Placed {
+        path: folder.clone(),
+        renamed: n > 0,
+        bytes: 0,
+        chapters: None,
+        subtitle_files: 0,
+        thumbnail_file: false,
+    };
+    let mut moved = Vec::with_capacity(chapters.len());
+    for src in chapters {
+        let target = folder.join(name_of(src)?);
+        if let Err(e) = move_to_free(src, &target).await {
+            // Leave nothing half done: take back what was moved (the folder is
+            // ours, made a moment ago) and fail as a whole file would.
+            remove_files(&moved).await;
+            let _ = tokio::fs::remove_dir(&folder).await;
+            return Err(e);
+        }
+        placed.bytes += size_of(&target).await;
+        moved.push(target);
+    }
+    placed.chapters = Some(u32::try_from(moved.len()).unwrap_or(u32::MAX));
+
+    for sidecar in sidecars {
+        let name = match sidecar.kind {
+            SidecarKind::Thumbnail => match sidecar.path.extension() {
+                Some(ext) => format!("cover.{}", ext.to_string_lossy()),
+                None => "cover".to_owned(),
+            },
+            SidecarKind::Subtitle => name_of(&sidecar.path)?,
+        };
+        let target = folder.join(name);
+        match move_to_free(&sidecar.path, &target).await {
+            Ok(()) => placed.add_sidecar(sidecar.kind, size_of(&target).await),
+            Err(e) => {
+                tracing::warn!(file = %target.display(), error = %e, "could not save a file beside the chapters");
+            }
+        }
+    }
+    Ok(placed)
+}
+
+/// Make a new folder `name` in `dest_dir`, or `name (1)`, `name (2)`... when
+/// that is taken. Returns it and the number used.
+async fn create_free_dir(dest_dir: &Path, name: &str) -> io::Result<(PathBuf, u32)> {
+    for n in 0..MAX_NUMBERED {
+        let dir = dest_dir.join(numbered(name, n, ""));
+        match tokio::fs::create_dir(&dir).await {
+            Ok(()) => return Ok((dir, n)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
     }
-    Err(io::Error::other("no free file name in destination folder"))
+    Err(io::Error::other(
+        "no free folder name in the destination folder",
+    ))
+}
+
+/// Regular files directly inside `dir`, by name.
+async fn files_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    let mut files = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        if entry.file_type().await?.is_file() {
+            files.push(entry.path());
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn name_of(path: &Path) -> io::Result<String> {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))
+}
+
+async fn size_of(path: &Path) -> u64 {
+    tokio::fs::metadata(path).await.map_or(0, |m| m.len())
+}
+
+async fn remove_files(paths: &[PathBuf]) {
+    for path in paths {
+        let _ = tokio::fs::remove_file(path).await;
+    }
 }
 
 async fn place(src: &Path, dst: &Path) -> io::Result<()> {
@@ -209,6 +462,222 @@ pub fn find_largest_file(dir: &Path) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
+/// Subtitle formats yt-dlp writes (`--sub-format`) or converts to (`--convert-subs`).
+const SUBTITLE_EXTENSIONS: [&str; 11] = [
+    "srt", "vtt", "ass", "ssa", "lrc", "ttml", "srv1", "srv2", "srv3", "json3", "sbv",
+];
+/// Thumbnail formats: `--convert-thumbnails jpg` makes JPEG, the site's own
+/// format stays when converting fails.
+const IMAGE_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// The files beside `main` that belong to it: named after it, then a dot
+/// (`v.en.srt` and `v.jpg` for `v.mp4`). Subtitles only when `subtitles`, images
+/// only when `images`; anything else is left where it is.
+pub fn find_sidecars(main: &Path, subtitles: bool, images: bool) -> Vec<Sidecar> {
+    if !(subtitles || images) {
+        return Vec::new();
+    }
+    let (Some(dir), Ok(main_name)) = (main.parent(), name_of(main)) else {
+        return Vec::new();
+    };
+    let prefix = format!("{}.", split_stem(&main_name).0);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Sidecar> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name == main_name || !name.starts_with(&prefix) {
+                return None;
+            }
+            let ext = split_stem(&name)
+                .1
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            let kind = if subtitles && SUBTITLE_EXTENSIONS.contains(&ext.as_str()) {
+                SidecarKind::Subtitle
+            } else if images && IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+                SidecarKind::Thumbnail
+            } else {
+                return None;
+            };
+            Some(Sidecar {
+                path: e.path(),
+                kind,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    found
+}
+
+/// The folder directly inside `dir` that holds files (where yt-dlp put the
+/// chapter files); with several, the one holding the most.
+pub fn find_folder_with_files(dir: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let files = std::fs::read_dir(e.path())
+                .ok()?
+                .filter_map(Result::ok)
+                .filter(|f| f.file_type().is_ok_and(|t| t.is_file()))
+                .count();
+            (files > 0).then(|| (files, e.path()))
+        })
+        .max_by_key(|(files, _)| *files)
+        .map(|(_, path)| path)
+}
+
+/// Room in a download folder, so the UI can warn before a download starts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct FolderSpace {
+    /// The folder exists, or can be made: the nearest part of its path that
+    /// exists is a folder.
+    pub reachable: bool,
+    /// Bytes free for this user on the folder's drive. `None` when unknown or
+    /// unreachable.
+    pub free: Option<f64>,
+    /// Bytes free where downloads are put together before they are moved in,
+    /// only when that is on another drive than the folder (else `None`): a
+    /// download needs room in both places then.
+    pub scratch_free: Option<f64>,
+}
+
+/// How much room there is in `folder`, measured at its nearest existing parent
+/// when it doesn't exist yet. `scratch` is where downloads are put together (the
+/// jobs folder); its free space is given too when it is on another drive.
+pub fn folder_space(folder: &Path, scratch: &Path) -> FolderSpace {
+    let Some(existing) = nearest_existing(folder).filter(|p| p.is_dir()) else {
+        return FolderSpace {
+            reachable: false,
+            free: None,
+            scratch_free: None,
+        };
+    };
+    let scratch_free = nearest_existing(scratch)
+        .filter(|s| volume::differs(&existing, s))
+        .and_then(|s| volume::free_bytes(&s));
+    FolderSpace {
+        reachable: true,
+        free: volume::free_bytes(&existing),
+        scratch_free,
+    }
+}
+
+/// `path` itself or the nearest of its parents that exists. A relative path
+/// has none.
+fn nearest_existing(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    path.ancestors().find(|p| p.exists()).map(Path::to_path_buf)
+}
+
+#[cfg(windows)]
+mod volume {
+    use std::{os::windows::ffi::OsStrExt, path::Path};
+
+    use windows_sys::Win32::{
+        Foundation::MAX_PATH,
+        Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumePathNameW},
+    };
+
+    const BACKSLASH: u16 = b'\\' as u16;
+    const SLASH: u16 = b'/' as u16;
+
+    /// `path` as a NUL-terminated UTF-16 string, ending in a backslash if
+    /// `as_dir`; `None` if it holds a NUL.
+    fn wide(path: &Path, as_dir: bool) -> Option<Vec<u16>> {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return None;
+        }
+        if as_dir && !matches!(wide.last(), Some(&BACKSLASH | &SLASH)) {
+            wide.push(BACKSLASH);
+        }
+        wide.push(0);
+        Some(wide)
+    }
+
+    /// Bytes free for this user (quotas included) on the drive of the folder `dir`.
+    pub(super) fn free_bytes(dir: &Path) -> Option<f64> {
+        // A share's root only works with its trailing backslash ("\\server\share\").
+        let dir = wide(dir, true)?;
+        let mut free: u64 = 0;
+        // SAFETY: `dir` is NUL-terminated and outlives the call, `free` is a
+        // writable u64, and the two totals we don't need may be null.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                dir.as_ptr(),
+                &mut free,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (ok != 0).then_some(free as f64)
+    }
+
+    /// The root of the volume holding `path` (`c:\`, or a folder a drive is
+    /// mounted in), in lower case for comparing.
+    fn root(path: &Path) -> Option<String> {
+        let path = wide(path, false)?;
+        let mut root = vec![0u16; path.len().max(MAX_PATH as usize) + 1];
+        let len = u32::try_from(root.len()).ok()?;
+        // SAFETY: `path` is NUL-terminated and outlives the call; `root` has room
+        // for `len` UTF-16 units, the most the call writes.
+        let ok = unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), len) };
+        if ok == 0 {
+            return None;
+        }
+        let end = root.iter().position(|&c| c == 0).unwrap_or(root.len());
+        Some(String::from_utf16_lossy(&root[..end]).to_lowercase())
+    }
+
+    /// Whether `a` and `b` are on different volumes (`false` when unsure).
+    pub(super) fn differs(a: &Path, b: &Path) -> bool {
+        matches!((root(a), root(b)), (Some(a), Some(b)) if a != b)
+    }
+}
+
+#[cfg(unix)]
+mod volume {
+    use std::{
+        ffi::CString,
+        mem::MaybeUninit,
+        os::unix::{ffi::OsStrExt, fs::MetadataExt},
+        path::Path,
+    };
+
+    /// Bytes free for an unprivileged user on the file system of `dir`.
+    pub(super) fn free_bytes(dir: &Path) -> Option<f64> {
+        let dir = CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let mut stat = MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: `dir` is NUL-terminated and outlives the call; `stat` is
+        // writable memory for one `statvfs`, filled in when the call returns 0.
+        if unsafe { libc::statvfs(dir.as_ptr(), stat.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        // SAFETY: statvfs returned 0, so it filled `stat` in.
+        let stat = unsafe { stat.assume_init() };
+        // Blocks free for users other than root, in units of the fragment size.
+        Some(stat.f_bavail as f64 * stat.f_frsize as f64)
+    }
+
+    /// Whether `a` and `b` are on different file systems (`false` when unsure).
+    pub(super) fn differs(a: &Path, b: &Path) -> bool {
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() != b.dev(),
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,15 +704,36 @@ mod tests {
 
     #[test]
     fn candidate_names() {
-        assert_eq!(candidate_name("clip.mp4", 0), "clip.mp4");
-        assert_eq!(candidate_name("clip.mp4", 1), "clip (1).mp4");
-        assert_eq!(candidate_name("a.b.c.mkv", 2), "a.b.c (2).mkv");
-        assert_eq!(candidate_name("noext", 3), "noext (3)");
-        assert_eq!(candidate_name(".hidden", 1), ".hidden (1)");
-        assert_eq!(
-            candidate_name("เพลงไทย [abc].m4a", 1),
-            "เพลงไทย [abc] (1).m4a"
-        );
+        let candidate = |name: &str, n| {
+            let (stem, ext) = split_stem(name);
+            numbered(stem, n, ext)
+        };
+        assert_eq!(candidate("clip.mp4", 0), "clip.mp4");
+        assert_eq!(candidate("clip.mp4", 1), "clip (1).mp4");
+        assert_eq!(candidate("a.b.c.mkv", 2), "a.b.c (2).mkv");
+        assert_eq!(candidate("noext", 3), "noext (3)");
+        assert_eq!(candidate(".hidden", 1), ".hidden (1)");
+        assert_eq!(candidate("เพลงไทย [abc].m4a", 1), "เพลงไทย [abc] (1).m4a");
+        // A folder is numbered after its whole name, dots and all.
+        assert_eq!(numbered("Mr. Bean [x]", 2, ""), "Mr. Bean [x] (2)");
+    }
+
+    /// Make `dir` with these files in it (name, contents).
+    fn write_files(dir: &Path, files: &[(&str, &str)]) {
+        std::fs::create_dir_all(dir).unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+    }
+
+    /// The names in `dir`, sorted.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
     }
 
     #[test]
@@ -273,12 +763,254 @@ mod tests {
 
         let src = tmp.path().join("v.mp4");
         std::fs::write(&src, b"new").unwrap();
-        let placed = move_into_unique(&src, &dest).await.unwrap();
+        let files = DownloadFiles {
+            main: src.clone(),
+            chapters_dir: None,
+            sidecars: Vec::new(),
+        };
+        let placed = place_download(&files, &dest).await.unwrap();
 
-        assert_eq!(placed.file_name().unwrap(), "v (1).mp4");
+        assert_eq!(placed.path.file_name().unwrap(), "v (1).mp4");
+        assert!(placed.renamed);
+        assert_eq!(placed.bytes, 3);
         assert_eq!(std::fs::read(dest.join("v.mp4")).unwrap(), b"existing");
-        assert_eq!(std::fs::read(&placed).unwrap(), b"new");
+        assert_eq!(std::fs::read(&placed.path).unwrap(), b"new");
         assert!(!src.exists());
+    }
+
+    #[test]
+    fn sidecars_are_found_by_name_and_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_files(
+            tmp.path(),
+            &[
+                ("Talk [x].mkv", "video"),
+                ("Talk [x].en.srt", "sub"),
+                ("Talk [x].EN-us.VTT", "sub"),
+                ("Talk [x].webp", "image"),
+                ("Talk [x].f251.webm", "a stream left over"),
+                ("Talk [x].info.json", "{}"),
+                ("Talk [x] 10-20s.jpg", "another name"),
+            ],
+        );
+        let main = tmp.path().join("Talk [x].mkv");
+        let found = |subtitles, images| -> Vec<(String, SidecarKind)> {
+            find_sidecars(&main, subtitles, images)
+                .into_iter()
+                .map(|s| (name_of(&s.path).unwrap(), s.kind))
+                .collect()
+        };
+        let sub = |name: &str| (name.to_owned(), SidecarKind::Subtitle);
+        let thumb = |name: &str| (name.to_owned(), SidecarKind::Thumbnail);
+        assert_eq!(
+            found(true, true),
+            [
+                sub("Talk [x].EN-us.VTT"),
+                sub("Talk [x].en.srt"),
+                thumb("Talk [x].webp")
+            ]
+        );
+        assert_eq!(
+            found(true, false),
+            [sub("Talk [x].EN-us.VTT"), sub("Talk [x].en.srt")]
+        );
+        assert_eq!(found(false, true), [thumb("Talk [x].webp")]);
+        assert!(found(false, false).is_empty());
+    }
+
+    #[tokio::test]
+    async fn sidecars_share_the_free_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Nothing in the way; the video's name taken; only the thumbnail's taken.
+        for (case, taken) in [None, Some("v.mp4"), Some("v.jpg")].into_iter().enumerate() {
+            let out = tmp.path().join(format!("{case}")).join("out");
+            let dest = tmp.path().join(format!("{case}")).join("dest");
+            write_files(
+                &out,
+                &[
+                    ("v.mp4", "0123456789"),
+                    ("v.en.srt", "1\n"),
+                    ("v.th.srt", "2\n"),
+                    ("v.jpg", "jpeg"),
+                    ("v.f137.mp4", "left over"),
+                    ("vv.jpg", "not ours"),
+                ],
+            );
+            if let Some(name) = taken {
+                write_files(&dest, &[(name, "old")]);
+            }
+            let main = out.join("v.mp4");
+            let files = DownloadFiles {
+                sidecars: find_sidecars(&main, true, true),
+                chapters_dir: None,
+                main,
+            };
+            let placed = place_download(&files, &dest).await.unwrap();
+
+            let stem = if taken.is_some() { "v (1)" } else { "v" };
+            assert_eq!(
+                placed,
+                Placed {
+                    path: dest.join(format!("{stem}.mp4")),
+                    renamed: taken.is_some(),
+                    bytes: 10 + 2 + 2 + 4,
+                    chapters: None,
+                    subtitle_files: 2,
+                    thumbnail_file: true,
+                }
+            );
+            let mut expected: Vec<String> = [".en.srt", ".jpg", ".mp4", ".th.srt"]
+                .iter()
+                .map(|rest| format!("{stem}{rest}"))
+                .collect();
+            if let Some(name) = taken {
+                expected.push(name.to_owned());
+                assert_eq!(std::fs::read_to_string(dest.join(name)).unwrap(), "old");
+            }
+            expected.sort();
+            assert_eq!(names(&dest), expected, "case {case}");
+            // The rest stays in the job folder, to be deleted with it.
+            assert_eq!(names(&out), ["v.f137.mp4", "vv.jpg"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn chapters_go_into_a_new_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        let chapters = out.join("Talk [x]");
+        write_files(
+            &out,
+            &[
+                ("Talk [x].mp4", "the whole video"),
+                ("Talk [x].en.srt", "s1"),
+                ("Talk [x].jpg", "jpg"),
+            ],
+        );
+        write_files(
+            &chapters,
+            &[
+                ("01 - Intro.mp4", "intro"),
+                ("02 - Rest of it.mp4", "the rest"),
+            ],
+        );
+        assert_eq!(find_folder_with_files(&out), Some(chapters.clone()));
+        let main = out.join("Talk [x].mp4");
+        let files = DownloadFiles {
+            sidecars: find_sidecars(&main, true, true),
+            chapters_dir: Some(chapters.clone()),
+            main: main.clone(),
+        };
+        let dest = tmp.path().join("dest");
+        let placed = place_download(&files, &dest).await.unwrap();
+        let folder = dest.join("Talk [x]");
+        assert_eq!(
+            placed,
+            Placed {
+                path: folder.clone(),
+                renamed: false,
+                bytes: 5 + 8 + 2 + 3,
+                chapters: Some(2),
+                subtitle_files: 1,
+                thumbnail_file: true,
+            }
+        );
+        assert_eq!(
+            names(&folder),
+            [
+                "01 - Intro.mp4",
+                "02 - Rest of it.mp4",
+                "Talk [x].en.srt",
+                "cover.jpg"
+            ]
+        );
+        // The whole file is not saved: it goes with the job folder.
+        assert_eq!(names(&dest), ["Talk [x]"]);
+        assert!(main.exists());
+
+        // Again: the folder's name is taken, so is a file's of that name elsewhere.
+        write_files(&chapters, &[("01 - Intro.mp4", "intro")]);
+        let again = DownloadFiles {
+            main: main.clone(),
+            chapters_dir: Some(chapters.clone()),
+            sidecars: Vec::new(),
+        };
+        let placed = place_download(&again, &dest).await.unwrap();
+        assert_eq!(placed.path, dest.join("Talk [x] (1)"));
+        assert!(placed.renamed);
+        assert_eq!(
+            (placed.chapters, placed.bytes, placed.subtitle_files),
+            (Some(1), 5, 0)
+        );
+        assert_eq!(names(&dest), ["Talk [x]", "Talk [x] (1)"]);
+
+        let blocked = tmp.path().join("blocked");
+        write_files(&blocked, &[("Talk [x]", "a file, not a folder")]);
+        write_files(&chapters, &[("01 - Intro.mp4", "intro")]);
+        let placed = place_download(&again, &blocked).await.unwrap();
+        assert_eq!(placed.path, blocked.join("Talk [x] (1)"));
+    }
+
+    #[tokio::test]
+    async fn no_chapter_files_saves_the_whole_video() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        write_files(&out, &[("v.mp4", "video")]);
+        std::fs::create_dir_all(out.join("empty")).unwrap();
+        assert_eq!(find_folder_with_files(&out), None);
+
+        let files = DownloadFiles {
+            main: out.join("v.mp4"),
+            chapters_dir: Some(out.join("empty")),
+            sidecars: Vec::new(),
+        };
+        let dest = tmp.path().join("dest");
+        let placed = place_download(&files, &dest).await.unwrap();
+        assert_eq!((placed.path, placed.chapters), (dest.join("v.mp4"), None));
+    }
+
+    #[test]
+    fn space_in_existing_missing_and_impossible_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let here = folder_space(tmp.path(), tmp.path());
+        assert!(here.reachable);
+        assert!(here.free.is_some_and(|f| f > 0.0), "{here:?}");
+        // Downloads are put together on the same drive: nothing more to measure.
+        assert_eq!(here.scratch_free, None);
+
+        // A folder not made yet is measured where it would be made, and not made.
+        let missing = tmp.path().join("not").join("yet");
+        let later = folder_space(&missing, &tmp.path().join("jobs"));
+        assert!(later.reachable && later.free.is_some_and(|f| f > 0.0));
+        assert_eq!(later.scratch_free, None);
+        assert!(!missing.exists());
+
+        // A file in the way, or no full path: it can't be made.
+        let file = tmp.path().join("file.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let none = FolderSpace {
+            reachable: false,
+            free: None,
+            scratch_free: None,
+        };
+        assert_eq!(folder_space(&file, tmp.path()), none);
+        assert_eq!(folder_space(&file.join("sub"), tmp.path()), none);
+        assert_eq!(folder_space(Path::new("relative/folder"), tmp.path()), none);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn space_on_a_drive_that_is_not_there() {
+        let Some(letter) = ('D'..='Z')
+            .rev()
+            .find(|l| !Path::new(&format!("{l}:\\")).exists())
+        else {
+            return; // every drive letter is in use
+        };
+        let folder = format!("{letter}:\\Downloads\\Syphra");
+        let space = folder_space(Path::new(&folder), &std::env::temp_dir());
+        assert!(!space.reachable, "{folder}");
+        assert_eq!((space.free, space.scratch_free), (None, None));
     }
 
     #[tokio::test]

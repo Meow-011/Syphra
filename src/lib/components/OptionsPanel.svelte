@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { DownloadOptions } from "../bindings/DownloadOptions";
+  import type { SponsorBlock } from "../bindings/SponsorBlock";
   import type { VideoInfo } from "../bindings/VideoInfo";
   import {
     formatBitrate,
@@ -206,13 +207,45 @@
     subsOn = next.length > 0;
   }
 
+  // ---- chapters and sponsor segments (their times are the whole video's) ----
+  /** One file per chapter: offered for a video that has chapters. Playlists and
+   *  lists of links never split (compose.svelte.ts leaves it off for them). */
+  const chapterCount = $derived(video?.chapters.length ?? 0);
+  const canSplit = $derived(chapterCount > 1);
+  // A video without chapters can't be split; nor can a clip of one. (Not while the
+  // details are on their way: "Download with other options…" sets it beforehand.)
+  $effect(() => {
+    if (options.splitChapters && (trimOn || (video != null && !canSplit))) options.splitChapters = false;
+  });
+
+  const SPONSOR_CHOICES: { id: SponsorBlock; label: string }[] = [
+    { id: "off", label: "Keep" },
+    { id: "mark", label: "Mark as chapters" },
+    { id: "remove", label: "Remove" },
+  ];
+  /** Why the sponsor choice can't be used for this download, or null. Kept as chosen
+   *  for the next video either way, as it's remembered like the other extras. */
+  const sponsorBlocked = $derived(
+    trimOn
+      ? "Off while trimming (the segments' times are for the whole video)"
+      : video && video.extractor !== "Youtube"
+        ? "Only for YouTube videos"
+        : null,
+  );
+
   const summary = $derived.by(() => {
     const parts: string[] = [];
     if (options.trim) parts.push(`Trim ${trimText(options.trim)}`);
-    if (!audio && !trimOn && options.subtitleLangs.length) parts.push(`Subtitles ${options.subtitleLangs.join(", ")}`);
-    if (options.embedThumbnail) parts.push("Thumbnail");
+    if (canSplit && options.splitChapters) parts.push("By chapter");
+    if (!audio && !trimOn && options.subtitleLangs.length) {
+      parts.push(`Subtitles ${options.subtitleLangs.join(", ")}${options.subtitleFiles ? " + .srt" : ""}`);
+    }
+    if (!sponsorBlocked && options.sponsorBlock !== "off") {
+      parts.push(options.sponsorBlock === "remove" ? "Sponsors removed" : "Sponsors marked");
+    }
+    if (options.embedThumbnail || options.thumbnailFile) parts.push("Thumbnail");
     if (options.embedMetadata) parts.push("Video info");
-    return parts.length ? parts.join(" · ") : "Nothing embedded";
+    return parts.length ? parts.join(" · ") : "Nothing extra";
   });
 </script>
 
@@ -289,6 +322,24 @@
         {/if}
       </div>
 
+      {#if canSplit}
+        <div class="group">
+          <label class="check">
+            <input type="checkbox" bind:checked={options.splitChapters} disabled={trimOn} />
+            <Icon name="files" size={15} />
+            <span>
+              One file per chapter
+              <span class="muted">
+                {chapterCount} files, numbered in order, in a folder named after the video.
+              </span>
+            </span>
+          </label>
+          {#if trimOn}
+            <p class="sub muted">Off while trimming (a clip keeps its part of the video in one file)</p>
+          {/if}
+        </div>
+      {/if}
+
       <div class="group">
         <label class="check">
           <input type="checkbox" bind:checked={subsOn} disabled={subsBlocked != null} />
@@ -306,6 +357,13 @@
               <span>Use automatic captions when there are no regular ones</span>
             </label>
           </div>
+          <label class="check sub">
+            <input type="checkbox" bind:checked={options.subtitleFiles} />
+            <span>
+              Also save them as .srt files
+              <span class="muted">Next to the video, for players and editors that read subtitle files.</span>
+            </span>
+          </label>
           {#if badLang}
             <p class="sub invalid">
               <Icon name="alert" size={13} />
@@ -334,6 +392,37 @@
       </div>
 
       <div class="group">
+        <div class="line">
+          <Icon name="skip" size={15} />
+          <span id="{id}-sponsor">Sponsored segments</span>
+        </div>
+        <!-- Native radios, like the formats: arrow keys move between the choices. -->
+        <div class="sub choices" role="radiogroup" aria-labelledby="{id}-sponsor" aria-describedby="{id}-sponsor-hint">
+          {#each SPONSOR_CHOICES as choice (choice.id)}
+            <label class={["choice", { selected: options.sponsorBlock === choice.id, off: sponsorBlocked }]}>
+              <input
+                type="radio"
+                name="{id}-sponsor"
+                class="sr-only"
+                value={choice.id}
+                bind:group={options.sponsorBlock}
+                disabled={sponsorBlocked != null}
+              />
+              {choice.label}
+            </label>
+          {/each}
+        </div>
+        <p id="{id}-sponsor-hint" class="sub muted">
+          {#if sponsorBlocked}
+            {sponsorBlocked}
+          {:else}
+            Sponsor reads, self-promotion and reminders to subscribe, as marked by SponsorBlock's viewers. YouTube
+            videos only, and only looked up when you choose Mark or Remove.
+          {/if}
+        </p>
+      </div>
+
+      <div class="group">
         <label class="check">
           <input type="checkbox" bind:checked={options.embedMetadata} />
           <Icon name="fileText" size={15} />
@@ -343,6 +432,14 @@
           <input type="checkbox" bind:checked={options.embedThumbnail} />
           <Icon name="image" size={15} />
           <span>Embed thumbnail</span>
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={options.thumbnailFile} />
+          <Icon name="download" size={15} />
+          <span>
+            Save the thumbnail as an image file
+            <span class="muted">A .jpg next to the video.</span>
+          </span>
         </label>
       </div>
     </div>
@@ -498,6 +595,70 @@
   .sub {
     margin-left: 24px;
     font-size: 13px;
+  }
+
+  /* A heading for choices that aren't a checkbox: the icon where a box would be. */
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .line :global(svg) {
+    flex: none;
+    color: var(--muted);
+  }
+
+  /* Smaller than the formats' segments: a setting among the extras. */
+  .choices {
+    display: inline-flex;
+    flex-wrap: wrap;
+    width: fit-content;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .choice {
+    display: inline-flex;
+    align-items: center;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: var(--muted);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      color 0.12s,
+      background-color 0.12s;
+  }
+
+  .choice:hover {
+    color: var(--text);
+  }
+
+  .choice.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .choice:has(:focus-visible) {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+  }
+
+  .choice.off {
+    color: var(--disabled-text);
+    cursor: default;
+  }
+
+  .choice.off.selected {
+    border-color: var(--border-strong);
+    background: transparent;
   }
 
   .trim {

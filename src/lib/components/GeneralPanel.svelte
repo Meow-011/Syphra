@@ -1,9 +1,10 @@
 <script lang="ts">
-  // Settings › General: where downloads go and how files are named, how many run
-  // at once, the speed limit, notifications, the clipboard, startup and zoom.
+  // Settings › General: where downloads go and how files are named, what a new link
+  // does, how many run at once and how, the speed limit, closing the window,
+  // notifications, the clipboard, startup and zoom.
   import type { FileNameStyle } from "../bindings/FileNameStyle";
   import type { Settings } from "../bindings/Settings";
-  import { modKey, shortcut } from "../platform";
+  import { modKey, shortcut, trayName } from "../platform";
   import { settings } from "../settings.svelte";
   import { ZOOM_STEPS, ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
@@ -60,7 +61,13 @@
   }
 
   function toggle(
-    key: "resumeOnStartup" | "checkUpdatesOnStart" | "notifyOnFinish" | "suggestClipboardLinks" | "keepAwake",
+    key:
+      | "resumeOnStartup"
+      | "checkUpdatesOnStart"
+      | "notifyOnFinish"
+      | "suggestClipboardLinks"
+      | "keepAwake"
+      | "finishInBackground",
   ) {
     return (event: Event & { currentTarget: HTMLInputElement }) => {
       const on = event.currentTarget.checked;
@@ -106,6 +113,32 @@
     </section>
 
     <section>
+      <h3 id="quick-label">When you paste or drop a link</h3>
+      <div class="segments" role="radiogroup" aria-labelledby="quick-label">
+        {#each [false, true] as quick (quick)}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={s.downloadRightAway === quick}
+            class={["segment", { selected: s.downloadRightAway === quick }]}
+            onclick={() => settings.update((d) => (d.downloadRightAway = quick))}
+          >
+            {quick ? "Download right away" : "Show details first"}
+          </button>
+        {/each}
+      </div>
+      <p class="hint">
+        {#if s.downloadRightAway}
+          A video, or a list of links, goes straight to the queue in the format you used last. A playlist still opens
+          so you can choose its videos, and so does a video you've downloaded before. Fetch still shows the details
+          first.
+        {:else}
+          The video's details and formats open first, and you press Download when you're ready.
+        {/if}
+      </p>
+    </section>
+
+    <section>
       <h3 id="parallel-label">Simultaneous downloads</h3>
       <div class="segments" role="radiogroup" aria-labelledby="parallel-label">
         <!-- Up to 3: what Rust accepts (settings.rs). -->
@@ -123,6 +156,29 @@
       </div>
       <p class="hint">
         The rest wait in the queue. Too many at once can make YouTube ask you to prove you're not a bot.
+      </p>
+    </section>
+
+    <section>
+      <h3 id="fragments-label">Pieces fetched at once</h3>
+      <div class="segments" role="radiogroup" aria-labelledby="fragments-label">
+        <!-- Up to 8: what Rust accepts (MAX_CONCURRENT_FRAGMENTS in settings.rs). -->
+        {#each [1, 2, 4, 8] as n (n)}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={s.concurrentFragments === n}
+            class={["segment", { selected: s.concurrentFragments === n }]}
+            onclick={() => settings.update((d) => (d.concurrentFragments = n))}
+          >
+            {n}
+          </button>
+        {/each}
+      </div>
+      <p class="hint">
+        Many sites send a video as a stream of small pieces. Fetching a few at a time can make each of those downloads
+        faster, with that many connections to the site. Most YouTube videos come in one piece, so it seldom changes
+        them.
       </p>
     </section>
 
@@ -155,6 +211,20 @@
           Keep the computer awake
           <span class="hint block">
             Stops the computer from going to sleep on its own while downloads run. The screen can still turn off.
+          </span>
+        </span>
+      </label>
+    </section>
+
+    <section>
+      <h3>When you close the window</h3>
+      <label class="check">
+        <input type="checkbox" checked={s.finishInBackground} onchange={toggle("finishInBackground")} />
+        <span>
+          Finish downloads in the background
+          <span class="hint block">
+            While downloads run, closing the window hides Syphra in {trayName()} instead of asking. Its icon there
+            brings the window back or pauses them, and Syphra quits by itself once the queue is done.
           </span>
         </span>
       </label>

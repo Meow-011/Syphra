@@ -42,10 +42,9 @@
   --accent-soft: #331619;
   --on-accent: #ffffff;
   /* Blood red, darker than the accent, for quiet controls: the scrollbars, the
-     settings button, the footer links, and the small links beside a message
-     (an error's fix, "Show" for a link already downloaded). Brighter when
-     touched. Too dim for reading text (about 2:1 at rest), so never use it for
-     body copy. */
+     settings button and the footer links. Brighter when touched. Too dim for
+     reading text (about 2:1 at rest), so never use it for body copy or for a
+     link that has to be read, like an error's fix (those use --accent-text). */
   --blood: #8b1a1a;
   --blood-hover: #a52222;
   --blood-active: #c02828;
@@ -61,6 +60,8 @@
   --failed-tint: #160f11;
 
   --bar-track: #222227;
+  /* Where a paused download stopped: grey, so it doesn't look like it's moving. */
+  --bar-paused: #5c5c66;
   --disabled-bg: #2a2a30;
   --disabled-text: #6e6e78;
 

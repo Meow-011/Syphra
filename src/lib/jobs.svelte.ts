@@ -13,6 +13,7 @@ import type { JobView } from "./bindings/JobView";
 import type { StatusCounts } from "./bindings/StatusCounts";
 import type { StatusFilter } from "./bindings/StatusFilter";
 import type { SyphraError } from "./bindings/SyphraError";
+import { disk } from "./disk.svelte";
 
 const PAGE_SIZE = 100;
 const ACTIVE = new Set<JobStatus>(["queued", "running", "paused"]);
@@ -39,6 +40,33 @@ export function isActive(job: JobRecord): boolean {
 /** When a download ended; one that hasn't, when it was added. */
 export function endedAt(job: JobRecord): number {
   return job.finishedAt ?? job.createdAt;
+}
+
+/** Finished downloads by the day they ended, newest group first. */
+export interface DayGroup {
+  key: "today" | "yesterday" | "earlier";
+  label: string;
+  views: JobView[];
+}
+
+/** Split `views` (most recently finished first) into Today, Yesterday and
+ *  Earlier, by the local calendar day at `now`; empty groups are left out. */
+export function byDay(views: JobView[], now: number): DayGroup[] {
+  const midnight = new Date(now);
+  midnight.setHours(0, 0, 0, 0);
+  const today = midnight.getTime();
+  midnight.setDate(midnight.getDate() - 1);
+  const yesterday = midnight.getTime();
+  const groups: DayGroup[] = [
+    { key: "today", label: "Today", views: [] },
+    { key: "yesterday", label: "Yesterday", views: [] },
+    { key: "earlier", label: "Earlier", views: [] },
+  ];
+  for (const view of views) {
+    const at = endedAt(view.job);
+    groups[at >= today ? 0 : at >= yesterday ? 1 : 2].views.push(view);
+  }
+  return groups.filter((g) => g.views.length > 0);
 }
 
 /** Finished, and its file is still there to open. */
@@ -312,8 +340,11 @@ class JobStore {
     const before = this.#statuses.get(id);
     this.#statuses.set(id, status);
     if (before !== "running") return;
-    if (status === "completed") this.say(`Download finished: ${title}`);
-    else if (status === "failed") this.say(`Download failed: ${title}`);
+    if (status === "completed") {
+      this.say(`Download finished: ${title}`);
+      // It took up space: the free space shown is out of date.
+      void disk.refresh(true);
+    } else if (status === "failed") this.say(`Download failed: ${title}`);
   }
 
   private say(text: string): void {
@@ -446,6 +477,20 @@ class JobStore {
   reveal(view: JobView): Promise<boolean> {
     const path = view.job.filePath;
     return path ? this.runOn(view, () => api.revealPath(path)) : Promise.resolve(false);
+  }
+
+  /** A finished download's file is being dragged out of the window: the window
+   *  then ignores it if it's dropped back in (DropZone.svelte). */
+  draggingOut = $state(false);
+
+  async dragOut(view: JobView): Promise<void> {
+    if (this.draggingOut) return;
+    this.draggingOut = true;
+    try {
+      await this.runOn(view, () => api.dragJobFile(view.job.id));
+    } finally {
+      this.draggingOut = false;
+    }
   }
 
   async copyLink(view: JobView): Promise<void> {

@@ -21,6 +21,9 @@ pub const SPEED_LIMIT_RANGE: std::ops::RangeInclusive<u32> = 50..=1_000_000;
 /// Interface sizes accepted (1.0 = 100%). The UI's copy: `ZOOM_STEPS` in
 /// `ui.svelte.ts`.
 pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+/// Most fragments of one stream fetched at once. The UI's copy: the fragment
+/// choices in `GeneralPanel.svelte`.
+pub const MAX_CONCURRENT_FRAGMENTS: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -57,6 +60,15 @@ pub struct Settings {
     pub keep_awake: bool,
     /// Size of the whole interface: 1.0 is 100%.
     pub zoom: f64,
+    /// Fragments of a stream each download fetches at once (sites that send
+    /// video in small pieces: HLS, DASH). 1: one at a time.
+    pub concurrent_fragments: u32,
+    /// A pasted or dropped link is queued at once with the last-used options,
+    /// instead of showing its details first.
+    pub download_right_away: bool,
+    /// Closing the window while downloads run hides Syphra to the system tray,
+    /// where it finishes the queue and then quits.
+    pub finish_in_background: bool,
 }
 
 impl Default for Settings {
@@ -76,6 +88,9 @@ impl Default for Settings {
             speed_limit: None,
             keep_awake: true,
             zoom: 1.0,
+            concurrent_fragments: 1,
+            download_right_away: false,
+            finish_in_background: false,
         }
     }
 }
@@ -133,6 +148,11 @@ impl Settings {
                 "the zoom must be between 50% and 200%",
             ));
         }
+        if !(1..=MAX_CONCURRENT_FRAGMENTS).contains(&self.concurrent_fragments) {
+            return Err(SyphraError::invalid_options(format!(
+                "fragments at once must be between 1 and {MAX_CONCURRENT_FRAGMENTS}"
+            )));
+        }
         self.defaults.validate()?;
         self.network.validate()
     }
@@ -142,6 +162,7 @@ impl Settings {
         DownloadPrefs {
             file_names: self.file_names,
             speed_limit: self.speed_limit,
+            concurrent_fragments: self.concurrent_fragments,
         }
     }
 }
@@ -161,23 +182,36 @@ mod tests {
         );
         assert_eq!(s.file_names, FileNameStyle::TitleId);
         assert_eq!((s.speed_limit, s.zoom), (None, 1.0));
+        // Settings saved before these existed: one fragment at a time, details
+        // shown before a download, and closing the window quits as before.
+        assert_eq!(s.concurrent_fragments, 1);
+        assert!(!s.download_right_away && !s.finish_in_background);
         assert!(s.validate().is_ok());
     }
 
     #[test]
     fn limits_zoom_and_defaults_are_checked() {
-        let ok = Settings {
+        let mut ok = Settings {
             speed_limit: Some(2048),
             zoom: 1.25,
             file_names: FileNameStyle::ChannelTitle,
+            concurrent_fragments: 4,
+            download_right_away: true,
+            finish_in_background: true,
             ..Settings::default()
         };
+        // Extra files, chapters and SponsorBlock may be defaults for every download.
+        ok.defaults.subtitle_files = true;
+        ok.defaults.thumbnail_file = true;
+        ok.defaults.split_chapters = true;
+        ok.defaults.sponsor_block = crate::options::SponsorBlock::Remove;
         assert!(ok.validate().is_ok());
         assert_eq!(
             ok.download_prefs(),
             DownloadPrefs {
                 file_names: FileNameStyle::ChannelTitle,
                 speed_limit: Some(2048),
+                concurrent_fragments: 4,
             }
         );
         for bad in [
@@ -191,6 +225,14 @@ mod tests {
             },
             Settings {
                 zoom: f64::NAN,
+                ..Settings::default()
+            },
+            Settings {
+                concurrent_fragments: 0,
+                ..Settings::default()
+            },
+            Settings {
+                concurrent_fragments: MAX_CONCURRENT_FRAGMENTS + 1,
                 ..Settings::default()
             },
         ] {

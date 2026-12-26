@@ -1,6 +1,7 @@
 // The right-click menu of a row in the queue: what can be done with that download
 // now. The keys listed beside an item are the row's own (JobList.svelte).
 import type { JobView } from "./bindings/JobView";
+import { compose } from "./compose.svelte";
 import type { MenuItem } from "./contextmenu.svelte";
 import { canOpen, isActive, jobs } from "./jobs.svelte";
 import { copyText, shortcut } from "./platform";
@@ -65,7 +66,14 @@ export function jobMenu(view: JobView, row: HTMLElement, remove: () => void): Me
     if (job.status === "completed") {
       add({ label: "Download again", icon: "retry", group: true, run: () => jobs.retry(view) });
     }
-    add({ label: "Remove from list", icon: "trash", keys: "Del", group: job.status !== "completed", run: remove });
+    // Its link and options back in the link column, to change before downloading.
+    add({
+      label: "Download with other options…",
+      icon: "sliders",
+      group: job.status !== "completed",
+      run: () => compose.reopen(job),
+    });
+    add({ label: "Remove from list", icon: "trash", keys: "Del", group: true, run: remove });
   }
   return items;
 }

@@ -74,8 +74,13 @@ pub struct JobRecord {
     pub status: JobStatus,
     /// Fetching the details needed cookies, so the download starts with them.
     pub use_cookies: bool,
+    /// The saved file, or the folder of chapter files (see [`SavedFiles::chapters`]).
     pub file_path: Option<String>,
+    /// Bytes saved, every file together.
     pub file_size: Option<f64>,
+    /// Completed jobs: more about what was saved. `None` until a job completes,
+    /// and for jobs saved before this was recorded.
+    pub saved: Option<SavedFiles>,
     pub error: Option<SyphraError>,
     /// Milliseconds since the Unix epoch.
     pub created_at: f64,
@@ -83,6 +88,24 @@ pub struct JobRecord {
     pub finished_at: Option<f64>,
     /// When the job last joined the queue; the queue runs oldest first.
     pub queued_at: f64,
+}
+
+/// What a completed download saved, beyond its path and size.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct SavedFiles {
+    /// The name was taken, so " (1)" or higher was added.
+    pub renamed: bool,
+    /// Height of the saved video in pixels. `None` for audio, or when the site
+    /// doesn't say.
+    pub height: Option<u32>,
+    /// One file per chapter: how many. `file_path` is then their folder.
+    pub chapters: Option<u32>,
+    /// Subtitle files saved beside the video (or in the chapter folder).
+    pub subtitle_files: u32,
+    /// The thumbnail was saved as a file too (`cover.jpg` in a chapter folder).
+    pub thumbnail_file: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

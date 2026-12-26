@@ -1,9 +1,10 @@
 <script lang="ts">
   // The download bar at the end of the link column: the folder, what will be
-  // downloaded, and the Download button, with a note about an earlier download.
+  // downloaded, and the Download button, with a note about an earlier download
+  // or a download that won't fit.
   import { batch } from "../batch.svelte";
   import { compose } from "../compose.svelte";
-  import { formatDateTime, formatWhen } from "../format";
+  import { formatBytes, formatDateTime, formatWhen } from "../format";
   import { endedAt, isActive } from "../jobs.svelte";
   import { shortcut } from "../platform";
   import { settings } from "../settings.svelte";
@@ -26,6 +27,22 @@
         {/if}
       </span>
       <button type="button" class="text-link seen-link" onclick={() => compose.showPrevious()}>Show</button>
+    </p>
+  {/if}
+  {#if compose.shortfall && compose.estimate != null && !compose.blockReason}
+    {@const short = compose.shortfall}
+    <!-- Only a warning: the size is the site's estimate, and space can be freed meanwhile. -->
+    <p class="short num" role="status">
+      <Icon name="alert" size={14} />
+      <span>
+        {#if short.where === "folder"}
+          This needs about {formatBytes(compose.estimate)}, and the download folder's drive has {formatBytes(short.free)}
+          free.
+        {:else}
+          This needs about {formatBytes(compose.estimate)} for Syphra's temporary files while it downloads, and their
+          drive has {formatBytes(short.free)} free.
+        {/if}
+      </span>
     </p>
   {/if}
   <div class="actions-row">
@@ -151,11 +168,21 @@
 
   .seen-link {
     flex: none;
-    color: var(--blood);
     font-size: 13px;
   }
 
-  .seen-link:hover {
-    color: var(--blood-hover);
+  /* "This needs about 4.2 GB, and the download folder's drive has 1.1 GB free." */
+  .short {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-top: 6px;
+    color: var(--warn);
+    font-size: 13px;
+  }
+
+  .short :global(svg) {
+    flex: none;
+    margin-top: 2px;
   }
 </style>

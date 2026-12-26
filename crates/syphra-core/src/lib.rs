@@ -28,16 +28,19 @@ use std::time::Duration;
 
 pub use deps::{DependencyReport, ToolBox, ToolSource, ToolStatus, Toolchain};
 pub use error::{ErrorCode, SyphraError};
+pub use fsutil::FolderSpace;
 pub use job::{CompletedInfo, JobOutcome, JobSpec, StopReason, StopSignal};
 pub use network::{Browser, CookieMode, CookieSource, NetworkOptions};
-pub use options::{DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, TrimRange};
+pub use options::{
+    DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, SponsorBlock, TrimRange,
+};
 pub use preset::Preset;
 pub use queue::{
     Activity, DownloadRequest, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob,
     YtDlpRunner,
 };
 pub use settings::{AppInfo, Settings};
-pub use store::{JobQuery, JobRecord, JobStatus, StatusCounts, StatusFilter, Store};
+pub use store::{JobQuery, JobRecord, JobStatus, SavedFiles, StatusCounts, StatusFilter, Store};
 pub use updater::{InstallProgress, InstalledTool, Tool, ToolUpdate};
 pub use ytdlp::channel::ChannelDetails;
 pub use ytdlp::estimate::{AudioOffer, AudioStream, FormatPick, VideoOffer, VideoStream};

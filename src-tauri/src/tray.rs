@@ -1,0 +1,254 @@
+//! Finishing downloads in the background. With "Finish downloads in the
+//! background" on (General settings), closing the window while downloads run
+//! hides it instead of asking, and an icon in the notification area (the menu bar
+//! on macOS, the system tray on Linux) stands in for it: it brings the window
+//! back, pauses or resumes the downloads, or quits. Once the queue is done,
+//! Syphra quits by itself, as closing the window would have.
+
+use std::{
+    panic::AssertUnwindSafe,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use tauri::{
+    AppHandle, Manager, Window,
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
+};
+
+use crate::state::AppState;
+
+const TRAY_ID: &str = "syphra-background";
+const SHOW: &str = "show";
+const PAUSE: &str = "pause";
+const QUIT: &str = "quit";
+/// How often the icon's tooltip follows the queue, and the queue is checked.
+const TICK: Duration = Duration::from_secs(1);
+/// How long the queue stays done before Syphra quits. The next download in line
+/// starts well within it, and the notification that the queue is done (looked for
+/// every two seconds, see desktop.rs) goes out first.
+const QUIT_AFTER: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub struct Background {
+    /// The window is hidden and the icon stands in for it.
+    active: AtomicBool,
+    /// Counts the times the icon was shown, so a watch left over from an earlier
+    /// time stops instead of running beside the new one.
+    generation: AtomicU64,
+    /// "Pause all" was chosen from the icon: the queue isn't done, only waiting, so
+    /// Syphra stays until "Resume all" or Quit.
+    held: AtomicBool,
+    /// The menu's "Pause all" item, which becomes "Resume all" and back.
+    pause_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+}
+
+/// Hide the window and show the icon. False when the icon can't be shown (on
+/// Linux it needs an AppIndicator library): then the window stays, and the caller
+/// asks before closing instead.
+pub fn enter(window: &Window) -> bool {
+    let app = window.app_handle();
+    let background = app.state::<Background>();
+    if background.active.load(Ordering::SeqCst) {
+        return window.hide().is_ok();
+    }
+    // On Linux the first icon loads the AppIndicator library, and without one that
+    // panics instead of failing (the panic itself goes to the log).
+    let built = std::panic::catch_unwind(AssertUnwindSafe(|| build(app)));
+    let pause_item = match built {
+        Ok(Ok(item)) => item,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "could not show the tray icon");
+            return false;
+        }
+        Err(_) => {
+            tracing::warn!("could not show the tray icon: no AppIndicator library");
+            return false;
+        }
+    };
+    if let Err(e) = window.hide() {
+        tracing::warn!(error = %e, "could not hide the window");
+        let _ = app.remove_tray_by_id(TRAY_ID);
+        return false;
+    }
+    *background
+        .pause_item
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(pause_item);
+    background.held.store(false, Ordering::SeqCst);
+    background.active.store(true, Ordering::SeqCst);
+    let generation = background.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    tracing::info!("finishing downloads in the background");
+    tauri::async_runtime::spawn(follow(app.clone(), generation));
+    true
+}
+
+/// Back from the background: the window is being shown (desktop.rs), so the icon goes.
+pub fn leave(app: &AppHandle) {
+    let Some(background) = app.try_state::<Background>() else {
+        return;
+    };
+    if background.active.swap(false, Ordering::SeqCst) {
+        let _ = app.remove_tray_by_id(TRAY_ID);
+        background
+            .pause_item
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+    }
+}
+
+/// The icon and its menu. Returns the "Pause all" item, to rename later.
+fn build(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
+    let show = MenuItem::with_id(app, SHOW, "Show Syphra", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, PAUSE, "Pause all", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, QUIT, "Quit Syphra", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show,
+            &PredefinedMenuItem::separator(app)?,
+            &pause,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+    let mut icon = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Syphra")
+        .menu(&menu)
+        // Left click brings the window back; the menu is on the right button.
+        .show_menu_on_left_click(false)
+        .on_menu_event(on_menu)
+        .on_tray_icon_event(on_icon);
+    if let Some(image) = app.default_window_icon() {
+        icon = icon.icon(image.clone());
+    }
+    icon.build(app)?;
+    Ok(pause)
+}
+
+fn on_menu(app: &AppHandle, event: MenuEvent) {
+    match event.id().as_ref() {
+        SHOW => crate::desktop::show_main_window(app),
+        PAUSE => toggle_pause(app),
+        // Running downloads pause and continue next time, as with "Close and pause".
+        QUIT => app.exit(0),
+        _ => {}
+    }
+}
+
+/// A left click brings the window back. (Linux reports no clicks: the menu does it there.)
+fn on_icon(tray: &TrayIcon, event: TrayIconEvent) {
+    if let TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state: MouseButtonState::Up,
+        ..
+    } = event
+    {
+        crate::desktop::show_main_window(tray.app_handle());
+    }
+}
+
+fn toggle_pause(app: &AppHandle) {
+    let background = app.state::<Background>();
+    let resume = background.held.load(Ordering::SeqCst);
+    background.held.store(!resume, Ordering::SeqCst);
+    if let Some(item) = background
+        .pause_item
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        let _ = item.set_text(if resume { "Pause all" } else { "Resume all" });
+    }
+    // The queue's database work stays off the UI thread.
+    let manager = app.state::<AppState>().manager.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = if resume {
+            manager.resume_all()
+        } else {
+            manager.pause_all()
+        };
+        if let Err(e) = result {
+            tracing::warn!(error = %e, resume, "could not change the downloads from the tray");
+        }
+    });
+}
+
+/// Keeps the tooltip up to date, and quits once the queue has been done for a moment.
+async fn follow(app: AppHandle, generation: u64) {
+    let mut done_since: Option<Instant> = None;
+    let mut shown = String::new();
+    let mut tick = tokio::time::interval(TICK);
+    loop {
+        tick.tick().await;
+        let background = app.state::<Background>();
+        if !background.active.load(Ordering::SeqCst)
+            || background.generation.load(Ordering::SeqCst) != generation
+        {
+            return;
+        }
+        let held = background.held.load(Ordering::SeqCst);
+        let manager = &app.state::<AppState>().manager;
+        let activity = manager.activity();
+        let idle = manager.is_idle();
+        let text = tooltip(activity.running, activity.percent, held, idle);
+        if text != shown {
+            if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                let _ = tray.set_tooltip(Some(&text));
+            }
+            shown = text;
+        }
+        if held || !idle {
+            done_since = None;
+            continue;
+        }
+        if done_since.get_or_insert_with(Instant::now).elapsed() >= QUIT_AFTER {
+            tracing::info!("the queue is done, quitting from the background");
+            app.exit(0);
+            return;
+        }
+    }
+}
+
+/// "Syphra · 2 downloads, 45%".
+fn tooltip(running: usize, percent: Option<f64>, held: bool, idle: bool) -> String {
+    let what = match (running, percent) {
+        _ if held => "Paused".to_owned(),
+        (0, _) if idle => "All done".to_owned(),
+        (0, _) => "Starting the next download".to_owned(),
+        (1, None) => "Downloading".to_owned(),
+        (1, Some(p)) => format!("Downloading, {}%", p.clamp(0.0, 100.0).round()),
+        (n, None) => format!("{n} downloads"),
+        (n, Some(p)) => format!("{n} downloads, {}%", p.clamp(0.0, 100.0).round()),
+    };
+    format!("Syphra · {what}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_says_what_runs() {
+        assert_eq!(
+            tooltip(1, Some(44.6), false, false),
+            "Syphra · Downloading, 45%"
+        );
+        assert_eq!(tooltip(2, None, false, false), "Syphra · 2 downloads");
+        assert_eq!(
+            tooltip(3, Some(10.0), false, false),
+            "Syphra · 3 downloads, 10%"
+        );
+        assert_eq!(
+            tooltip(0, None, false, false),
+            "Syphra · Starting the next download"
+        );
+        assert_eq!(tooltip(0, None, false, true), "Syphra · All done");
+        assert_eq!(tooltip(0, None, true, true), "Syphra · Paused");
+    }
+}

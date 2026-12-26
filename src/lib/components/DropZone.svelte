@@ -3,6 +3,7 @@
   // while they're held over it.
   import { batch } from "../batch.svelte";
   import { compose } from "../compose.svelte";
+  import { jobs } from "../jobs.svelte";
   import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
 
@@ -10,7 +11,10 @@
   /** Enter and leave fire for every element crossed: counted, so leaving a child isn't leaving. */
   let depth = 0;
 
+  /** A link from outside. A finished download dragged out of the queue is passing
+   *  over its own window, not coming in. */
   function carriesLink(event: DragEvent): boolean {
+    if (jobs.draggingOut) return false;
     const types = event.dataTransfer?.types ?? [];
     return types.includes("text/uri-list") || types.includes("text/plain");
   }
@@ -37,7 +41,7 @@
     depth = 0;
     dragging = false;
     const data = event.dataTransfer;
-    if (!data || !settings.value) return;
+    if (!data || !settings.value || jobs.draggingOut) return;
     // text/uri-list has one link per line; lines starting with "#" are comments.
     const uris = data
       .getData("text/uri-list")

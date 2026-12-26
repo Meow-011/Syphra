@@ -12,6 +12,13 @@ export function shortcut(key: string): string {
   return app.os === "macos" ? `⌘${key}` : `Ctrl+${key}`;
 }
 
+/** Where an app's icon waits while its window is hidden, as the system calls it. */
+export function trayName(): string {
+  if (app.os === "macos") return "the menu bar";
+  if (app.os === "windows") return "the notification area";
+  return "the system tray";
+}
+
 /** The shortcut key is held: ⌘ on macOS, Ctrl elsewhere. */
 export function modHeld(event: KeyboardEvent | MouseEvent): boolean {
   return app.os === "macos" ? event.metaKey : event.ctrlKey;

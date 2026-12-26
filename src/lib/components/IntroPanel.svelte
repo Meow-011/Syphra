@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { DownloadOptions } from "../bindings/DownloadOptions";
   import type { SyphraError } from "../bindings/SyphraError";
+  import { disk } from "../disk.svelte";
+  import { formatBytes } from "../format";
   import { COMPATIBLE_MAX_HEIGHT, heightShort, isAudioPreset, languageName, presetTitle } from "../messages";
   import { modKey } from "../platform";
   import { settings } from "../settings.svelte";
@@ -76,13 +78,29 @@
       <span class="value path" title={settings.destDir}>
         <span dir="ltr">{settings.destDir || "No folder chosen"}</span>
       </span>
+      {#if disk.unreachable}
+        <span class="note unreachable" title="Its drive may be unplugged, or a network folder may be offline.">
+          <Icon name="alert" size={13} /> Can't reach it
+        </span>
+      {:else if disk.current?.free != null}
+        <span class="note num">{formatBytes(disk.current.free)} free</span>
+      {/if}
       <button type="button" class="btn btn-xs" onclick={onChooseFolder}>Change…</button>
     </div>
     <div class="row">
       <Icon name={audio ? "music" : "video"} size={16} class="row-icon" />
       <span class="row-label">Format</span>
       <span class="value" title={format}>{format}</span>
-      <span class="note" title="You can pick another format once a link is fetched.">Last used</span>
+      {#if settings.value?.downloadRightAway}
+        <span
+          class="note"
+          title="Pasted and dropped links download in this format at once (General settings). Fetch shows the details first."
+        >
+          Downloads right away
+        </span>
+      {:else}
+        <span class="note" title="You can pick another format once a link is fetched.">Last used</span>
+      {/if}
     </div>
   </div>
   {#if folderError}
@@ -210,6 +228,13 @@
     flex: none;
     color: var(--subtle);
     font-size: 12.5px;
+  }
+
+  .unreachable {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--warn);
   }
 
   .more {

@@ -4,16 +4,19 @@
   let {
     percent,
     label,
+    paused = false,
   }: {
     percent: number | null;
     /** Makes it a progress bar for screen readers, with this name. Leave it out
      *  when text beside the bar already says how far along it is. */
     label?: string;
+    /** Stopped where it is: the filled part turns grey. */
+    paused?: boolean;
   } = $props();
 </script>
 
 <div
-  class={["bar", { indeterminate: percent == null }]}
+  class={["bar", { indeterminate: percent == null, paused }]}
   role={label ? "progressbar" : undefined}
   aria-label={label}
   aria-valuemin={label ? 0 : undefined}
@@ -37,6 +40,10 @@
     width: 0;
     background: var(--accent);
     transition: width 0.2s linear;
+  }
+
+  .paused .fill {
+    background: var(--bar-paused);
   }
 
   .indeterminate .fill {

@@ -8,13 +8,16 @@
 //! cargo run -p syphra-core --example cli -- parse <file>   (saved `yt-dlp -J` output)
 //! cargo run -p syphra-core --example cli -- channel <YouTube channel url> [--proxy URL]
 //! cargo run -p syphra-core --example cli -- download <url> [--preset compatible|best|audio|mp3]
-//!     [--height N] [--trim START-END] [--subs th,en] [--dest DIR] [--proxy URL]
-//!     [--reuse-info] [--job ID] [--pause-after SECS] [--cancel-after SECS] [--item N]
-//!     [--limit-kib N]
+//!     [--height N] [--trim START-END] [--subs th,en] [--sub-files] [--thumb-file]
+//!     [--split-chapters] [--sponsorblock mark|remove] [--dest DIR] [--proxy URL]
+//!     [--reuse-info | --info-json FILE] [--job ID] [--pause-after SECS]
+//!     [--cancel-after SECS] [--item N] [--limit-kib N] [--fragments N]
 //! ```
 //! Uses the app's `bin/` folder (`%LOCALAPPDATA%\com.syphra.desktop\bin`) and a job
 //! folder under the system temp directory. `--pause-after` keeps the partial files;
-//! run again with `--job <id>` to continue.
+//! run again with `--job <id>` to continue. `--info-json` downloads from a saved
+//! `yt-dlp -J` output instead of the link (edit it to try chapters, for example).
+//! The result, with what was saved, is printed as JSON.
 //! Set `RUST_LOG=syphra_core=debug` to see every yt-dlp line.
 
 use std::{
@@ -25,8 +28,8 @@ use std::{
 
 use syphra_core::{
     APP_IDENTIFIER, DownloadOptions, InstallProgress, JobOutcome, JobSpec, NetworkOptions, Preset,
-    ProbeResult, ProgressSnapshot, StopReason, StopSignal, Tool, TrimRange, deps, job, updater,
-    url, ytdlp,
+    ProbeResult, ProgressSnapshot, SponsorBlock, StopReason, StopSignal, Tool, TrimRange, deps,
+    job, updater, url, ytdlp,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -285,6 +288,18 @@ async fn download(
         options.subtitle_langs = subs.split(',').map(|s| s.trim().to_owned()).collect();
         options.auto_subtitles = true;
     }
+    options.subtitle_files = flags.has("--sub-files");
+    options.thumbnail_file = flags.has("--thumb-file");
+    options.split_chapters = flags.has("--split-chapters");
+    options.sponsor_block = match flags.value("--sponsorblock").map(String::as_str) {
+        None => SponsorBlock::Off,
+        Some("mark") => SponsorBlock::Mark,
+        Some("remove") => SponsorBlock::Remove,
+        Some(other) => {
+            eprintln!("--sponsorblock expects mark or remove, not {other}");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Err(e) = options.validate() {
         return fail(&e);
     }
@@ -293,10 +308,19 @@ async fn download(
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::download_dir().unwrap_or_else(|| PathBuf::from(".")));
 
-    // Optionally probe first and hand the JSON over, like the app does.
+    // Optionally probe first and hand the JSON over, like the app does, or use
+    // a saved `yt-dlp -J` output.
     let mut info_json = None;
     let mut use_cookies = false;
-    if flags.has("--reuse-info") {
+    if let Some(path) = flags.value("--info-json") {
+        match std::fs::read_to_string(path) {
+            Ok(json) => info_json = Some(json),
+            Err(e) => {
+                eprintln!("cannot read {path}: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else if flags.has("--reuse-info") {
         let u = match url::normalize_url(link) {
             Ok(u) => u,
             Err(e) => return fail(&e),
@@ -372,6 +396,10 @@ async fn download(
         prefs: syphra_core::options::DownloadPrefs {
             file_names: Default::default(),
             speed_limit: flags.value("--limit-kib").and_then(|v| v.parse().ok()),
+            concurrent_fragments: flags
+                .value("--fragments")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1),
         },
         network,
         use_cookies,
@@ -380,7 +408,16 @@ async fn download(
     };
     let outcome = job::run_download(tools, jobs_dir, spec, stop, &emit).await;
     match &outcome {
-        JobOutcome::Completed(info) => eprintln!("saved {}", info.file_path),
+        JobOutcome::Completed(info) => {
+            eprintln!("saved {}", info.file_path);
+            let result = serde_json::json!({
+                "filePath": info.file_path,
+                "fileName": info.file_name,
+                "sizeBytes": info.size_bytes,
+                "saved": info.saved,
+            });
+            println!("{}", serde_json::to_string_pretty(&result).unwrap());
+        }
         JobOutcome::Failed(e) => eprintln!("{}", serde_json::to_string_pretty(e).unwrap()),
         JobOutcome::Paused => eprintln!("paused; continue with --job {job_id}"),
         JobOutcome::Cancelled => eprintln!("cancelled"),

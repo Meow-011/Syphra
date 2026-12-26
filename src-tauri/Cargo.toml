@@ -18,9 +18,12 @@ tauri-build = { version = "2.8.1", features = [] }
 syphra-core = { path = "../crates/syphra-core" }
 # Reading links from the clipboard. Text only: no image codecs to compile.
 arboard = { version = "3.7.0", default-features = false }
+# Dragging a finished download out of the window as a file (the system's own drag).
+drag = "2.2.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tauri = { version = "2.13.1", features = [] }
+# tray-icon: the icon that stands in for the window while downloads finish in the background.
+tauri = { version = "2.13.1", features = ["tray-icon"] }
 # Rust-side only: the webview gets no permissions for these plugins.
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-notification = "2.8.1"

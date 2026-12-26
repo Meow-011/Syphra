@@ -47,8 +47,15 @@
       </li>
       <li>
         <strong>Network connections</strong> go only to the sites you download from (including the thumbnails shown in
-        the app), to GitHub when checking for or installing yt-dlp, FFmpeg and Deno, and through your proxy if you set
-        one.
+        the app), to GitHub when checking for or installing yt-dlp, FFmpeg and Deno, to SponsorBlock as below, and
+        through your proxy if you set one.
+      </li>
+      <li>
+        <strong>SponsorBlock</strong> is asked only when you choose to mark or remove sponsored segments, and only for
+        YouTube videos. yt-dlp then looks up the segments at sponsor.ajay.app, a free service run by volunteers. It
+        sends only the first four characters of a hash of the video's ID, which many videos share, so the service
+        can't tell which video you're downloading. Nothing about you is sent beyond what any connection reveals, such
+        as your IP address.
       </li>
       <li>
         <strong>Cookies</strong> are used only if you turn them on in

@@ -70,13 +70,15 @@
 
   {#if !compose.fetchError && compose.options}
     <div class="part format-part" bind:this={formatPart}>
-      <OptionsPanel
-        bind:this={optionsPanel}
-        bind:options={compose.options}
-        bind:trimError={compose.trimError}
-        video={compose.video}
-        allowTrim={!compose.playlist && !batch.active}
-      />
+      {#key compose.optionsKey}
+        <OptionsPanel
+          bind:this={optionsPanel}
+          bind:options={compose.options}
+          bind:trimError={compose.trimError}
+          video={compose.video}
+          allowTrim={!compose.playlist && !batch.active}
+        />
+      {/key}
     </div>
   {/if}
 

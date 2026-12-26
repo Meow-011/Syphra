@@ -5,7 +5,7 @@
   import { contextMenu } from "../contextmenu.svelte";
   import { formatCount } from "../format";
   import { jobMenu } from "../jobmenu";
-  import { canOpen, isActive, jobs } from "../jobs.svelte";
+  import { byDay, canOpen, isActive, jobs } from "../jobs.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import JobCard from "./JobCard.svelte";
   import QueueToolbar from "./QueueToolbar.svelte";
@@ -19,6 +19,17 @@
   const filtered = $derived(jobs.filter !== "all" || jobs.search.trim() !== "");
   /** Both groups on one tab: each gets a heading. */
   const grouped = $derived(jobs.filter === "all" && jobs.active.length > 0 && jobs.finished.length > 0);
+
+  /** Read again each minute, so the day groups move on at midnight. */
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(timer);
+  });
+  /** Finished downloads in Today, Yesterday and Earlier. */
+  const days = $derived(byDay(jobs.finished, now));
+  /** Day headings, when there's more than one group to tell apart. */
+  const dayHeadings = $derived(grouped || days.length > 1);
   const notListed = $derived(jobs.search.trim() ? 0 : Math.max(0, jobs.counts.active - jobs.active.length));
 
   // ---- the rows and the keyboard ----
@@ -150,14 +161,14 @@
         </p>
       {/if}
     {/if}
-    {#if jobs.finished.length}
-      {#if grouped}<h3 class="group">Finished</h3>{/if}
+    {#each days as day (day.key)}
+      {#if dayHeadings}<h3 class="group">{day.label}</h3>{/if}
       <div class="rows">
-        {#each jobs.finished as view (view.job.id)}
+        {#each day.views as view (view.job.id)}
           <JobCard {view} tabbable={view.job.id === tabId} />
         {/each}
       </div>
-    {/if}
+    {/each}
   {:else if !jobs.loading}
     {#if filtered && jobs.counts.all > 0}
       <div class="empty">
@@ -204,7 +215,8 @@
     overflow: hidden;
   }
 
-  /* "Active" over the queue and "Finished" over the rest, on the All tab. */
+  /* "Active" over the queue on the All tab, and "Today", "Yesterday" or "Earlier"
+     over the finished downloads. */
   .group {
     margin: 4px 2px -4px;
     color: var(--muted);

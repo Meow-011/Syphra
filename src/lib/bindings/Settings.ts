@@ -56,4 +56,19 @@ keepAwake: boolean,
 /**
  * Size of the whole interface: 1.0 is 100%.
  */
-zoom: number, };
+zoom: number, 
+/**
+ * Fragments of a stream each download fetches at once (sites that send
+ * video in small pieces: HLS, DASH). 1: one at a time.
+ */
+concurrentFragments: number, 
+/**
+ * A pasted or dropped link is queued at once with the last-used options,
+ * instead of showing its details first.
+ */
+downloadRightAway: boolean, 
+/**
+ * Closing the window while downloads run hides Syphra to the system tray,
+ * where it finishes the queue and then quits.
+ */
+finishInBackground: boolean, };

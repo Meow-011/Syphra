@@ -2,9 +2,10 @@
 //!
 //! Each job gets a private directory `<jobs_root>/<job_id>/{out,tmp}`. yt-dlp writes
 //! only there; on success Syphra moves the file into the destination folder itself
-//! (renaming on collision). The directory is removed when the job completes, fails
-//! or is cancelled. A paused job keeps it: the partial files let yt-dlp continue
-//! where it stopped.
+//! (renaming on collision), with the subtitle and thumbnail files asked for, or
+//! the folder of chapter files instead. The directory is removed when the job
+//! completes, fails or is cancelled, with anything not saved. A paused job keeps
+//! it: the partial files let yt-dlp continue where it stopped.
 
 use std::{
     collections::VecDeque,
@@ -27,6 +28,7 @@ use crate::{
     network::{self, NetworkOptions},
     options::{DownloadOptions, DownloadPrefs},
     process::{self, Child, StreamLine},
+    store::SavedFiles,
     url::normalize_url,
     ytdlp::{
         self,
@@ -42,9 +44,13 @@ pub const INFO_JSON_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompletedInfo {
+    /// The saved file, or the folder of chapter files.
     pub file_path: String,
     pub file_name: String,
+    /// Bytes saved, every file together.
     pub size_bytes: Option<f64>,
+    /// More about what was saved.
+    pub saved: SavedFiles,
 }
 
 #[derive(Debug, Clone)]
@@ -275,6 +281,7 @@ struct Output {
     tracker: ProgressTracker,
     stderr_tail: VecDeque<String>,
     final_path: Option<PathBuf>,
+    height: Option<u32>,
 }
 
 impl Attempt<'_> {
@@ -325,6 +332,7 @@ impl Attempt<'_> {
         let mut throttle = Throttle::default();
         let mut stderr_tail: VecDeque<String> = VecDeque::with_capacity(STDERR_KEEP);
         let mut final_path: Option<PathBuf> = None;
+        let mut height: Option<u32> = None;
         (self.emit)(tracker.snapshot());
 
         loop {
@@ -346,6 +354,7 @@ impl Attempt<'_> {
                         OutputLine::Postprocess { name, status } => tracker.on_postprocess(name, &status),
                         OutputLine::Plan(plan) => tracker.set_plan(plan),
                         OutputLine::FinalPath(path) => final_path = Some(PathBuf::from(path)),
+                        OutputLine::Height(h) => height = h,
                         OutputLine::Other => {
                             if !text.trim().is_empty() {
                                 tracing::debug!(job = self.spec.job_id, line = %text, stderr = from_stderr, "yt-dlp");
@@ -369,16 +378,18 @@ impl Attempt<'_> {
             tracker,
             stderr_tail,
             final_path,
+            height,
         })
     }
 
-    /// Both pipes closed: yt-dlp is exiting. Its exit status decides, then the file
-    /// it made is moved into the destination folder.
+    /// Both pipes closed: yt-dlp is exiting. Its exit status decides, then the
+    /// files it made are moved into the destination folder.
     async fn conclude(&self, mut child: Child, output: Output) -> JobOutcome {
         let Output {
             mut tracker,
             stderr_tail,
             final_path,
+            height,
         } = output;
         // Wait for the whole process tree.
         let status = match child.wait().await {
@@ -395,10 +406,10 @@ impl Attempt<'_> {
             return JobOutcome::Failed(ytdlp::errors::classify(&stderr, status.code()));
         }
 
-        let produced = final_path
+        let main = final_path
             .filter(|p| p.is_file())
             .or_else(|| fsutil::find_largest_file(self.paths.out_dir));
-        let Some(produced) = produced else {
+        let Some(main) = main else {
             return JobOutcome::Failed(
                 SyphraError::new(
                     ErrorCode::Unknown,
@@ -407,26 +418,44 @@ impl Attempt<'_> {
                 .with_detail(stderr.join("\n")),
             );
         };
+        let options = self.spec.options;
+        let files = fsutil::DownloadFiles {
+            // A video without chapters has no such folder: the whole file is saved.
+            chapters_dir: options
+                .wants_chapter_split()
+                .then(|| fsutil::find_folder_with_files(self.paths.out_dir))
+                .flatten(),
+            sidecars: fsutil::find_sidecars(
+                &main,
+                options.wants_subtitle_files(),
+                options.thumbnail_file,
+            ),
+            main,
+        };
 
         tracker.set_finalizing();
         (self.emit)(tracker.snapshot());
-        match fsutil::move_into_unique(&produced, self.spec.dest_dir).await {
-            Ok(path) => {
-                let size_bytes = tokio::fs::metadata(&path)
-                    .await
-                    .ok()
-                    .map(|m| m.len() as f64);
-                JobOutcome::Completed(CompletedInfo {
-                    file_name: path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    file_path: path.display().to_string(),
-                    size_bytes,
-                })
-            }
+        match fsutil::place_download(&files, self.spec.dest_dir).await {
+            Ok(placed) => JobOutcome::Completed(CompletedInfo {
+                file_name: placed
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                file_path: placed.path.display().to_string(),
+                size_bytes: (placed.bytes > 0).then_some(placed.bytes as f64),
+                saved: SavedFiles {
+                    renamed: placed.renamed,
+                    // An audio preset can fall back to a stream with video and
+                    // keep only its sound.
+                    height: height.filter(|_| !options.preset.is_audio_only()),
+                    chapters: placed.chapters,
+                    subtitle_files: placed.subtitle_files,
+                    thumbnail_file: placed.thumbnail_file,
+                },
+            }),
             Err(e) => JobOutcome::Failed(SyphraError::io(
-                "could not move the file into the destination folder",
+                "could not move the download into the destination folder",
                 e,
             )),
         }

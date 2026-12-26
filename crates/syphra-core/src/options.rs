@@ -1,6 +1,7 @@
 //! What to download and how: a format preset plus optional extras (resolution cap,
-//! time range, subtitles, embedded metadata and cover art), and the preferences
-//! every download follows (file names, speed limit).
+//! time range, subtitles, embedded metadata and cover art, files beside the video,
+//! chapter files, SponsorBlock), and the preferences every download follows (file
+//! names, speed limit, fragments at once).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -34,12 +35,29 @@ pub enum FileNameStyle {
     ChannelTitle,
 }
 
+/// Sponsored parts of YouTube videos, as SponsorBlock's viewers mark them. Other
+/// sites have no such marks: their downloads are not changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub enum SponsorBlock {
+    /// Leave them as they are.
+    #[default]
+    Off,
+    /// Keep them, marked as chapters.
+    Mark,
+    /// Cut them out of the file.
+    Remove,
+}
+
 /// Preferences every download follows, taken from the settings when it starts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DownloadPrefs {
     pub file_names: FileNameStyle,
     /// The most one download may use, in KiB per second. `None`: no limit.
     pub speed_limit: Option<u32>,
+    /// Fragments of a stream fetched at once (HLS / DASH). 1 or less: one at a time.
+    pub concurrent_fragments: u32,
 }
 
 /// A number in front of the file name, so a playlist's files sort in its order:
@@ -78,6 +96,14 @@ pub struct DownloadOptions {
     pub embed_metadata: bool,
     /// The video's thumbnail as cover art.
     pub embed_thumbnail: bool,
+    /// Also keep the subtitles as .srt files beside the video.
+    pub subtitle_files: bool,
+    /// Save the thumbnail as a .jpg file beside the download.
+    pub thumbnail_file: bool,
+    /// One file per chapter, in a folder.
+    pub split_chapters: bool,
+    /// What to do with the sponsored parts of YouTube videos.
+    pub sponsor_block: SponsorBlock,
     /// Playlists saved in order: this number goes in front of the file name.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -94,6 +120,10 @@ impl Default for DownloadOptions {
             auto_subtitles: false,
             embed_metadata: true,
             embed_thumbnail: true,
+            subtitle_files: false,
+            thumbnail_file: false,
+            split_chapters: false,
+            sponsor_block: SponsorBlock::Off,
             number: None,
         }
     }
@@ -154,6 +184,27 @@ impl DownloadOptions {
     pub fn wants_subtitles(&self) -> bool {
         !self.preset.is_audio_only() && self.trim.is_none() && !self.subtitle_langs.is_empty()
     }
+
+    /// Subtitles kept as files beside the video too, not only inside it.
+    pub fn wants_subtitle_files(&self) -> bool {
+        self.wants_subtitles() && self.subtitle_files
+    }
+
+    /// One file per chapter. Chapter times refer to the whole video, so a clip
+    /// is never split.
+    pub fn wants_chapter_split(&self) -> bool {
+        self.split_chapters && self.trim.is_none()
+    }
+
+    /// What happens to sponsored parts. SponsorBlock's times refer to the whole
+    /// video, so a clip leaves them alone.
+    pub fn sponsor_block_action(&self) -> SponsorBlock {
+        if self.trim.is_some() {
+            SponsorBlock::Off
+        } else {
+            self.sponsor_block
+        }
+    }
 }
 
 /// Language codes as sites use them: `th`, `en-US`, `zh-Hans`, `pt_BR`. They end up
@@ -183,7 +234,52 @@ mod tests {
         let o: DownloadOptions = serde_json::from_str(r#"{"preset":"mp3"}"#).unwrap();
         assert_eq!(o.preset, Preset::Mp3);
         assert!(o.embed_metadata && o.embed_thumbnail);
+        // Options saved before the extra files, chapters and SponsorBlock existed.
+        assert!(!o.subtitle_files && !o.thumbnail_file && !o.split_chapters);
+        assert_eq!(o.sponsor_block, SponsorBlock::Off);
         assert!(o.validate().is_ok());
+
+        let o: DownloadOptions = serde_json::from_str(
+            r#"{"subtitleFiles":true,"thumbnailFile":true,"splitChapters":true,"sponsorBlock":"remove"}"#,
+        )
+        .unwrap();
+        assert!(o.subtitle_files && o.thumbnail_file && o.split_chapters);
+        assert_eq!(o.sponsor_block, SponsorBlock::Remove);
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(json.contains(r#""sponsorBlock":"remove""#), "{json}");
+    }
+
+    #[test]
+    fn clips_turn_off_chapter_files_and_sponsor_block() {
+        let mut o = DownloadOptions {
+            subtitle_langs: vec!["en".into()],
+            subtitle_files: true,
+            split_chapters: true,
+            sponsor_block: SponsorBlock::Mark,
+            ..DownloadOptions::default()
+        };
+        assert!(o.wants_subtitle_files() && o.wants_chapter_split());
+        assert_eq!(o.sponsor_block_action(), SponsorBlock::Mark);
+
+        o.trim = Some(TrimRange {
+            start: 0.0,
+            end: 5.0,
+            precise: false,
+        });
+        assert!(!o.wants_subtitle_files() && !o.wants_chapter_split());
+        assert_eq!(o.sponsor_block_action(), SponsorBlock::Off);
+
+        // Subtitle files need subtitles: none asked for, or an audio preset.
+        o.trim = None;
+        o.subtitle_langs.clear();
+        assert!(!o.wants_subtitle_files());
+        o.subtitle_langs = vec!["en".into()];
+        o.preset = Preset::Mp3;
+        assert!(!o.wants_subtitle_files());
+        // Audio can still be split by chapter and have sponsors removed.
+        assert!(o.wants_chapter_split());
+        o.sponsor_block = SponsorBlock::Remove;
+        assert_eq!(o.sponsor_block_action(), SponsorBlock::Remove);
     }
 
     #[test]

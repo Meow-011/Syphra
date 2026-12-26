@@ -157,6 +157,7 @@ fn apply_outcome(job: &mut JobRecord, outcome: JobOutcome, now: f64) {
             job.status = JobStatus::Completed;
             job.file_path = Some(info.file_path);
             job.file_size = info.size_bytes;
+            job.saved = Some(info.saved);
             job.error = None;
             job.finished_at = Some(now);
         }

@@ -18,16 +18,24 @@
   import StatusBar from "./lib/components/StatusBar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import { compose } from "./lib/compose.svelte";
+  import { disk } from "./lib/disk.svelte";
   import { jobs } from "./lib/jobs.svelte";
   import { settings } from "./lib/settings.svelte";
   import { tools } from "./lib/tools.svelte";
   import { onShortcut, onWindowContextMenu, onWindowPaste, onZoomWheel } from "./lib/window-input";
+
+  function onWindowFocus() {
+    void compose.suggestFromClipboard();
+    // A drive may have been plugged in or filled up meanwhile.
+    void disk.refresh();
+  }
 
   onMount(() => {
     void (async () => {
       await settings.load();
       if (settings.value) {
         compose.init();
+        disk.start();
         await tick();
         compose.input?.focus();
         void compose.suggestFromClipboard();
@@ -44,7 +52,7 @@
 </script>
 
 <svelte:window
-  onfocus={() => void compose.suggestFromClipboard()}
+  onfocus={onWindowFocus}
   onkeydown={onShortcut}
   oncontextmenu={onWindowContextMenu}
   onpaste={onWindowPaste}

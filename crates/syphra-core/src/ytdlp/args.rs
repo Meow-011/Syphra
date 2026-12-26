@@ -6,7 +6,9 @@ use url::Url;
 
 use crate::{
     deps::Toolchain,
-    options::{DownloadOptions, DownloadPrefs, FileNameStyle, seconds_arg},
+    options::{
+        DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, SponsorBlock, seconds_arg,
+    },
 };
 
 /// Prefixes of the machine-readable lines Syphra asks yt-dlp to print.
@@ -14,6 +16,7 @@ pub(crate) const MARK_PROGRESS: &str = "SYPHRA_P|";
 pub(crate) const MARK_POSTPROCESS: &str = "SYPHRA_PP|";
 pub(crate) const MARK_PLAN: &str = "SYPHRA_PLAN ";
 pub(crate) const MARK_FILE: &str = "SYPHRA_F ";
+pub(crate) const MARK_HEIGHT: &str = "SYPHRA_H ";
 
 /// File name template inside the job's private output directory; the id keeps names
 /// unique per video. Windows limits a whole path to 260 UTF-16 characters, so the
@@ -71,6 +74,45 @@ fn output_template(options: &DownloadOptions, style: FileNameStyle) -> String {
     }
 }
 
+/// Chapter files (`--split-chapters`) go into one folder named after the video:
+/// `<folder>/01 - Chapter title.mp4`. The folder and the chapter's name share the
+/// 260 characters Windows allows a whole path (a playlist folder may come first),
+/// so both are shorter than a whole download's name. Same caps in bytes elsewhere.
+#[cfg(windows)]
+const CHAPTER_FOLDER: &str = "%(title).60s [%(id)s]";
+#[cfg(not(windows))]
+const CHAPTER_FOLDER: &str = "%(title).100B [%(id)s]";
+#[cfg(windows)]
+const TITLE_CHAPTER_FOLDER: &str = "%(title).60s";
+#[cfg(not(windows))]
+const TITLE_CHAPTER_FOLDER: &str = "%(title).100B";
+#[cfg(windows)]
+const CHANNEL_CHAPTER_FOLDER: &str = "%(channel,uploader|Unknown channel).30s - %(title).60s";
+#[cfg(not(windows))]
+const CHANNEL_CHAPTER_FOLDER: &str = "%(channel,uploader|Unknown channel).40B - %(title).100B";
+/// One chapter's file in that folder: its number, then its title.
+#[cfg(windows)]
+const CHAPTER_FILE: &str = "%(section_number)02d - %(section_title|Chapter).50s.%(ext)s";
+#[cfg(not(windows))]
+const CHAPTER_FILE: &str = "%(section_number)02d - %(section_title|Chapter).120B.%(ext)s";
+
+/// The `-o chapter:` template. yt-dlp writes the chapter files under the `home`
+/// path (the job's `out`) and keeps the whole file beside their folder. A
+/// playlist number goes in front of the folder, as it does for the whole file.
+fn chapter_template(options: &DownloadOptions, style: FileNameStyle) -> String {
+    let folder = match style {
+        FileNameStyle::TitleId => CHAPTER_FOLDER,
+        FileNameStyle::Title => TITLE_CHAPTER_FOLDER,
+        FileNameStyle::ChannelTitle => CHANNEL_CHAPTER_FOLDER,
+    };
+    let number = options.number.map(FileNumber::prefix).unwrap_or_default();
+    format!("chapter:{number}{folder}/{CHAPTER_FILE}")
+}
+
+/// SponsorBlock categories that are skipped or cut: paid sponsors, unpaid self
+/// promotion and "subscribe" reminders. Intros, outros and the like stay.
+const SPONSOR_CATEGORIES: &str = "sponsor,selfpromo,interaction";
+
 /// Pipe-separated fields; missing values come out as `NA`.
 const PROGRESS_TEMPLATE: &str = "download:SYPHRA_P|%(info.format_id)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s";
 const POSTPROCESS_TEMPLATE: &str =
@@ -80,6 +122,8 @@ const POSTPROCESS_TEMPLATE: &str =
 const PLAN_PRINT: &str = "before_dl:SYPHRA_PLAN %(requested_formats.:.{format_id,vcodec,acodec,filesize,filesize_approx})j";
 /// `j` escapes non-ASCII as \uXXXX, so Thai/emoji paths survive any console code page.
 const FILE_PRINT: &str = "after_move:SYPHRA_F %(filepath)j";
+/// Height of the saved video in pixels (`NA` when unknown, e.g. audio).
+const HEIGHT_PRINT: &str = "after_move:SYPHRA_H %(height)s";
 
 /// Where a download takes its metadata from.
 #[derive(Debug, Clone, Copy)]
@@ -150,7 +194,8 @@ pub fn channel_args(tools: &Toolchain, url: &Url, network: &[OsString]) -> Vec<O
     args
 }
 
-/// Format selection and extras (time range, subtitles, embedding) for `options`.
+/// Format selection and extras (time range, subtitles, embedding, files kept
+/// beside the download, SponsorBlock) for `options`.
 fn option_args(options: &DownloadOptions) -> Vec<OsString> {
     let mut args: Vec<OsString> = options
         .preset
@@ -174,6 +219,11 @@ fn option_args(options: &DownloadOptions) -> Vec<OsString> {
         if options.auto_subtitles {
             push(&["--write-auto-subs"]);
         }
+        if options.wants_subtitle_files() {
+            // Written explicitly, the subtitle files stay after being embedded;
+            // they are saved beside the video. SRT opens in every player.
+            push(&["--convert-subs", "srt"]);
+        }
         // A subtitle that fails to download (YouTube rate-limits them) should not
         // cost the whole video: with -i it becomes a warning. Real download and
         // extraction errors still exit non-zero.
@@ -195,6 +245,19 @@ fn option_args(options: &DownloadOptions) -> Vec<OsString> {
         }
         push(&["--embed-thumbnail"]);
     }
+    if options.thumbnail_file {
+        // Asked for explicitly, the thumbnail file stays after being embedded too.
+        push(&["--write-thumbnail", "--convert-thumbnails", "jpg"]);
+    }
+    match options.sponsor_block_action() {
+        SponsorBlock::Off => {}
+        // yt-dlp looks segments up for YouTube only (other sites go on as they
+        // are), sending sponsor.ajay.app just the first 4 hex characters of the
+        // SHA-256 of the video id. Marking embeds them as chapters by itself.
+        SponsorBlock::Mark => push(&["--sponsorblock-mark", SPONSOR_CATEGORIES]),
+        // FFmpeg cuts them out after the download.
+        SponsorBlock::Remove => push(&["--sponsorblock-remove", SPONSOR_CATEGORIES]),
+    }
     args
 }
 
@@ -206,7 +269,7 @@ const COVER_CONTAINERS: &str =
 
 /// `playlist_item`: download only this position of the playlist at `source`
 /// (entries without a page of their own, see `PlaylistEntry::playlist_item`).
-/// `prefs`: file names and speed limit from the settings.
+/// `prefs`: file names, speed limit and fragments at once from the settings.
 pub fn download_args(
     tools: &Toolchain,
     source: Source<'_>,
@@ -251,12 +314,25 @@ pub fn download_args(
     args.extend([OsString::from("-P"), home, OsString::from("-P"), temp]);
     args.push("-o".into());
     args.push(output_template(options, prefs.file_names).into());
+    if options.wants_chapter_split() {
+        // After everything else (cover, metadata, SponsorBlock cuts). A video
+        // without chapters is left whole.
+        args.push("--split-chapters".into());
+        args.push("-o".into());
+        args.push(chapter_template(options, prefs.file_names).into());
+    }
     args.extend(option_args(options));
     if let Some(kib) = prefs.speed_limit {
         // Per download (each is its own yt-dlp). Streams ffmpeg fetches itself
         // (time ranges, some live formats) aren't limited by it.
         args.push("--limit-rate".into());
         args.push(format!("{kib}K").into());
+    }
+    if prefs.concurrent_fragments > 1 {
+        // Only streams sent in pieces (HLS, DASH) use it; a single file at one
+        // link still comes in one piece.
+        args.push("--concurrent-fragments".into());
+        args.push(prefs.concurrent_fragments.to_string().into());
     }
     args.extend(
         [
@@ -268,6 +344,8 @@ pub fn download_args(
             PLAN_PRINT,
             "--print",
             FILE_PRINT,
+            "--print",
+            HEIGHT_PRINT,
         ]
         .map(OsString::from),
     );
@@ -394,6 +472,7 @@ mod tests {
         assert!(POSTPROCESS_TEMPLATE.starts_with(&format!("postprocess:{MARK_POSTPROCESS}")));
         assert!(PLAN_PRINT.starts_with(&format!("before_dl:{MARK_PLAN}")));
         assert!(FILE_PRINT.starts_with(&format!("after_move:{MARK_FILE}")));
+        assert!(HEIGHT_PRINT.starts_with(&format!("after_move:{MARK_HEIGHT}")));
     }
 
     fn paths() -> JobPaths<'static> {
@@ -579,6 +658,7 @@ mod tests {
         let prefs = |file_names, speed_limit| DownloadPrefs {
             file_names,
             speed_limit,
+            ..DownloadPrefs::default()
         };
 
         let args = run(&plain, DownloadPrefs::default());
@@ -629,5 +709,219 @@ mod tests {
             assert!(template.ends_with(".%(ext)s"), "{template}");
             assert!(template.contains("%(title)."), "{template}");
         }
+    }
+
+    fn run(options: &DownloadOptions, prefs: DownloadPrefs) -> Vec<String> {
+        let url = Url::parse("https://www.youtube.com/watch?v=jNQXAC9IVRw").unwrap();
+        strings(&download_args(
+            &tools(),
+            Source::Url(&url),
+            None,
+            options,
+            prefs,
+            &[],
+            paths(),
+        ))
+    }
+
+    /// Flags only the new options add; a plain download has none of them.
+    const EXTRA_FLAGS: [&str; 7] = [
+        "--split-chapters",
+        "--sponsorblock-mark",
+        "--sponsorblock-remove",
+        "--convert-subs",
+        "--write-thumbnail",
+        "--convert-thumbnails",
+        "--concurrent-fragments",
+    ];
+
+    #[test]
+    fn plain_downloads_print_the_height_and_nothing_extra() {
+        let args = run(&DownloadOptions::default(), DownloadPrefs::default());
+        assert!(has_pair(&args, "--print", HEIGHT_PRINT));
+        assert!(has_pair(&args, "--print", FILE_PRINT));
+        for flag in EXTRA_FLAGS {
+            assert!(!args.contains(&flag.to_owned()), "{flag}");
+        }
+        assert_eq!(args.iter().filter(|a| *a == "-o").count(), 1);
+    }
+
+    #[test]
+    fn subtitle_and_thumbnail_files() {
+        // Subtitle files without subtitle languages: nothing to keep.
+        let files = DownloadOptions {
+            subtitle_files: true,
+            ..DownloadOptions::default()
+        };
+        assert!(!run(&files, DownloadPrefs::default()).contains(&"--convert-subs".to_owned()));
+
+        // Languages without files: embedded only, as before.
+        let subs = DownloadOptions {
+            subtitle_langs: vec!["en".into()],
+            ..DownloadOptions::default()
+        };
+        assert!(!run(&subs, DownloadPrefs::default()).contains(&"--convert-subs".to_owned()));
+
+        let both = DownloadOptions {
+            subtitle_files: true,
+            ..subs.clone()
+        };
+        let args = run(&both, DownloadPrefs::default());
+        assert!(has_pair(&args, "--convert-subs", "srt"));
+        assert!(
+            args.contains(&"--write-subs".to_owned()) && args.contains(&"--embed-subs".to_owned())
+        );
+
+        // An audio preset has no subtitles, so no subtitle files either.
+        let audio = DownloadOptions {
+            preset: crate::preset::Preset::Mp3,
+            ..both
+        };
+        assert!(!run(&audio, DownloadPrefs::default()).contains(&"--convert-subs".to_owned()));
+
+        let thumb = DownloadOptions {
+            thumbnail_file: true,
+            ..DownloadOptions::default()
+        };
+        let args = run(&thumb, DownloadPrefs::default());
+        assert!(args.contains(&"--write-thumbnail".to_owned()));
+        assert!(has_pair(&args, "--convert-thumbnails", "jpg"));
+        assert!(
+            args.contains(&"--embed-thumbnail".to_owned()),
+            "still embedded"
+        );
+        // A thumbnail file without a cover inside: no cover, no remux.
+        let file_only = DownloadOptions {
+            embed_thumbnail: false,
+            ..thumb
+        };
+        let args = run(&file_only, DownloadPrefs::default());
+        assert!(args.contains(&"--write-thumbnail".to_owned()));
+        assert!(!args.contains(&"--embed-thumbnail".to_owned()));
+        assert!(!args.contains(&"--remux-video".to_owned()));
+    }
+
+    #[test]
+    fn sponsor_block_marks_or_removes() {
+        let mark = DownloadOptions {
+            sponsor_block: SponsorBlock::Mark,
+            ..DownloadOptions::default()
+        };
+        let args = run(&mark, DownloadPrefs::default());
+        assert!(has_pair(&args, "--sponsorblock-mark", SPONSOR_CATEGORIES));
+        assert!(!args.contains(&"--sponsorblock-remove".to_owned()));
+
+        let remove = DownloadOptions {
+            sponsor_block: SponsorBlock::Remove,
+            ..DownloadOptions::default()
+        };
+        let args = run(&remove, DownloadPrefs::default());
+        assert!(has_pair(&args, "--sponsorblock-remove", SPONSOR_CATEGORIES));
+        assert!(!args.contains(&"--sponsorblock-mark".to_owned()));
+    }
+
+    #[test]
+    fn chapter_files_go_into_one_folder() {
+        let split = DownloadOptions {
+            split_chapters: true,
+            ..DownloadOptions::default()
+        };
+        let style = |file_names| DownloadPrefs {
+            file_names,
+            ..DownloadPrefs::default()
+        };
+        let args = run(&split, DownloadPrefs::default());
+        assert!(args.contains(&"--split-chapters".to_owned()));
+        // The whole file keeps its usual name; the chapters get their own template.
+        assert!(has_pair(&args, "-o", OUTPUT_TEMPLATE));
+        assert!(has_pair(
+            &args,
+            "-o",
+            &format!("chapter:{CHAPTER_FOLDER}/{CHAPTER_FILE}")
+        ));
+        let args = run(&split, style(FileNameStyle::Title));
+        assert!(has_pair(
+            &args,
+            "-o",
+            &format!("chapter:{TITLE_CHAPTER_FOLDER}/{CHAPTER_FILE}")
+        ));
+        let args = run(&split, style(FileNameStyle::ChannelTitle));
+        assert!(has_pair(
+            &args,
+            "-o",
+            &format!("chapter:{CHANNEL_CHAPTER_FOLDER}/{CHAPTER_FILE}")
+        ));
+
+        // A playlist number goes in front of the folder, as for the whole file.
+        let numbered = DownloadOptions {
+            number: Some(crate::options::FileNumber { value: 3, width: 2 }),
+            ..split.clone()
+        };
+        let args = run(&numbered, DownloadPrefs::default());
+        assert!(has_pair(
+            &args,
+            "-o",
+            &format!("chapter:03 - {CHAPTER_FOLDER}/{CHAPTER_FILE}")
+        ));
+        assert!(has_pair(&args, "-o", &format!("03 - {OUTPUT_TEMPLATE}")));
+
+        // Each folder template names the video; each chapter file its number,
+        // title and extension, inside one folder.
+        for folder in [CHAPTER_FOLDER, TITLE_CHAPTER_FOLDER, CHANNEL_CHAPTER_FOLDER] {
+            assert!(
+                folder.contains("%(title).") && !folder.contains('/'),
+                "{folder}"
+            );
+        }
+        assert!(CHAPTER_FILE.starts_with("%(section_number)02d - %(section_title|Chapter)."));
+        assert!(CHAPTER_FILE.ends_with(".%(ext)s") && !CHAPTER_FILE.contains('/'));
+    }
+
+    #[test]
+    fn clips_are_never_split_or_cut_by_sponsor_block() {
+        let clip = DownloadOptions {
+            trim: Some(crate::options::TrimRange {
+                start: 10.0,
+                end: 40.0,
+                precise: false,
+            }),
+            split_chapters: true,
+            sponsor_block: SponsorBlock::Remove,
+            thumbnail_file: true,
+            ..DownloadOptions::default()
+        };
+        let args = run(&clip, DownloadPrefs::default());
+        for flag in [
+            "--split-chapters",
+            "--sponsorblock-mark",
+            "--sponsorblock-remove",
+        ] {
+            assert!(!args.contains(&flag.to_owned()), "{flag}");
+        }
+        assert!(!args.iter().any(|a| a.starts_with("chapter:")));
+        assert!(has_pair(&args, "-o", CLIP_TEMPLATE));
+        // A clip's thumbnail file is still saved.
+        assert!(args.contains(&"--write-thumbnail".to_owned()));
+    }
+
+    #[test]
+    fn fragments_at_once_only_above_one() {
+        let options = DownloadOptions::default();
+        for n in [0, 1] {
+            let prefs = DownloadPrefs {
+                concurrent_fragments: n,
+                ..DownloadPrefs::default()
+            };
+            assert!(!run(&options, prefs).contains(&"--concurrent-fragments".to_owned()));
+        }
+        let prefs = DownloadPrefs {
+            concurrent_fragments: 4,
+            ..DownloadPrefs::default()
+        };
+        assert!(has_pair(
+            &run(&options, prefs),
+            "--concurrent-fragments",
+            "4"
+        ));
     }
 }

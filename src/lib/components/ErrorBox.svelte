@@ -227,7 +227,8 @@
     transform: rotate(180deg);
   }
 
-  /* Where to fix it, in the blood red of the app's quiet links (app.css). */
+  /* Where to fix it: the way out of the error, so in a red that can be read
+     (5.4:1 on a failed row), like the app's text links. */
   .fix {
     flex: none;
     display: inline-flex;
@@ -237,13 +238,13 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: var(--blood);
+    color: var(--accent-text);
     font-size: 12px;
     cursor: pointer;
   }
 
   .fix:hover {
-    color: var(--blood-hover);
+    color: var(--text);
   }
 
   /* The message and the technical details can be selected and copied. */

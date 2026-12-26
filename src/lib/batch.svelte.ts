@@ -99,8 +99,8 @@ class BatchStore {
               title: video.title,
               thumbnail: video.thumbnail,
               probeId: info.probeId,
-              // A time range belongs to one video.
-              options: { ...options, trim: null },
+              // A time range, or splitting by chapter, belongs to one video.
+              options: { ...options, trim: null, splitChapters: false },
               destDir,
               useCookies: info.usedCookies,
             },

@@ -10,7 +10,9 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
+use rusqlite::{
+    Connection, OptionalExtension, Row, TransactionBehavior, params, params_from_iter, types::Value,
+};
 
 pub use crate::time::now_ms;
 use crate::{
@@ -19,10 +21,42 @@ use crate::{
     sync,
 };
 use record::ListOrder;
-pub use record::{JobQuery, JobRecord, JobStatus, MAX_PAGE, StatusCounts, StatusFilter};
+pub use record::{
+    JobQuery, JobRecord, JobStatus, MAX_PAGE, SavedFiles, StatusCounts, StatusFilter,
+};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const SETTINGS_KEY: &str = "app";
+
+/// The first schema. A new database starts here and takes every later step.
+const SCHEMA_V1: &str = "BEGIN;
+     CREATE TABLE IF NOT EXISTS jobs (
+         id TEXT PRIMARY KEY,
+         url TEXT NOT NULL,
+         title TEXT NOT NULL,
+         thumbnail TEXT,
+         options TEXT NOT NULL,
+         dest_dir TEXT NOT NULL,
+         status TEXT NOT NULL,
+         use_cookies INTEGER NOT NULL DEFAULT 0,
+         file_path TEXT,
+         file_size REAL,
+         error TEXT,
+         created_at INTEGER NOT NULL,
+         updated_at INTEGER NOT NULL,
+         finished_at INTEGER,
+         queued_at INTEGER NOT NULL,
+         playlist_item INTEGER
+     );
+     CREATE INDEX IF NOT EXISTS jobs_by_created ON jobs(created_at DESC);
+     CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs(status, queued_at);
+     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+     PRAGMA user_version = 1;
+     COMMIT;";
+
+/// Version 2: what a completed job saved ([`SavedFiles`] as JSON, NULL for none).
+const SCHEMA_V2: &str = "ALTER TABLE jobs ADD COLUMN saved TEXT;
+     PRAGMA user_version = 2;";
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -45,8 +79,8 @@ impl Store {
         Self::init(Connection::open_in_memory()?)
     }
 
-    fn init(conn: Connection) -> Result<Self, SyphraError> {
-        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    fn init(mut conn: Connection) -> Result<Self, SyphraError> {
+        let version = user_version(&conn)?;
         if version > SCHEMA_VERSION {
             return Err(SyphraError::new(
                 ErrorCode::Storage,
@@ -54,32 +88,16 @@ impl Store {
             ));
         }
         if version < 1 {
-            conn.execute_batch(
-                "BEGIN;
-                 CREATE TABLE IF NOT EXISTS jobs (
-                     id TEXT PRIMARY KEY,
-                     url TEXT NOT NULL,
-                     title TEXT NOT NULL,
-                     thumbnail TEXT,
-                     options TEXT NOT NULL,
-                     dest_dir TEXT NOT NULL,
-                     status TEXT NOT NULL,
-                     use_cookies INTEGER NOT NULL DEFAULT 0,
-                     file_path TEXT,
-                     file_size REAL,
-                     error TEXT,
-                     created_at INTEGER NOT NULL,
-                     updated_at INTEGER NOT NULL,
-                     finished_at INTEGER,
-                     queued_at INTEGER NOT NULL,
-                     playlist_item INTEGER
-                 );
-                 CREATE INDEX IF NOT EXISTS jobs_by_created ON jobs(created_at DESC);
-                 CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs(status, queued_at);
-                 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                 PRAGMA user_version = 1;
-                 COMMIT;",
-            )?;
+            conn.execute_batch(SCHEMA_V1)?;
+        }
+        if version < 2 {
+            // Taken under the write lock and checked again, so a second copy of
+            // the app opening the file at the same moment can't add the column twice.
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if user_version(&tx)? < 2 {
+                tx.execute_batch(SCHEMA_V2)?;
+            }
+            tx.commit()?;
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -97,8 +115,9 @@ impl Store {
             let mut stmt = tx.prepare(
                 "INSERT INTO jobs (id, url, title, thumbnail, options, dest_dir, status, use_cookies,
                      file_path, file_size, error, created_at, updated_at, finished_at, queued_at,
-                     playlist_item)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                     playlist_item, saved)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                     ?17)",
             )?;
             for job in jobs {
                 let row = encode(job)?;
@@ -119,6 +138,7 @@ impl Store {
                     job.finished_at.map(|t| t as i64),
                     job.queued_at as i64,
                     job.playlist_item,
+                    row.saved,
                 ])?;
             }
         }
@@ -132,7 +152,7 @@ impl Store {
         self.conn().execute(
             "UPDATE jobs SET title = ?2, thumbnail = ?3, options = ?4, dest_dir = ?5, status = ?6,
                  use_cookies = ?7, file_path = ?8, file_size = ?9, error = ?10, updated_at = ?11,
-                 finished_at = ?12, queued_at = ?13
+                 finished_at = ?12, queued_at = ?13, saved = ?14
              WHERE id = ?1",
             params![
                 job.id,
@@ -148,6 +168,7 @@ impl Store {
                 job.updated_at as i64,
                 job.finished_at.map(|t| t as i64),
                 job.queued_at as i64,
+                row.saved,
             ],
         )?;
         Ok(())
@@ -333,9 +354,14 @@ impl Store {
 }
 
 const COLUMNS: &str = "id, url, title, thumbnail, options, dest_dir, status, use_cookies, file_path, \
-     file_size, error, created_at, updated_at, finished_at, queued_at, playlist_item";
+     file_size, error, created_at, updated_at, finished_at, queued_at, playlist_item, saved";
 /// When a finished job finished (older rows without the time fall back to creation).
 const FINISHED_KEY: &str = "COALESCE(finished_at, created_at)";
+
+/// The schema version stamped in the database file (0 for a new file).
+fn user_version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+}
 
 /// `?, ?, ?` for an `IN (...)` list of `n` values.
 fn placeholders(n: usize) -> String {
@@ -345,6 +371,7 @@ fn placeholders(n: usize) -> String {
 struct Encoded {
     options: String,
     error: Option<String>,
+    saved: Option<String>,
 }
 
 fn encode(job: &JobRecord) -> Result<Encoded, SyphraError> {
@@ -353,6 +380,12 @@ fn encode(job: &JobRecord) -> Result<Encoded, SyphraError> {
         options: serde_json::to_string(&job.options).map_err(json)?,
         error: job
             .error
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(json)?,
+        saved: job
+            .saved
             .as_ref()
             .map(serde_json::to_string)
             .transpose()
@@ -372,6 +405,7 @@ fn decode(row: &Row<'_>) -> rusqlite::Result<Result<JobRecord, SyphraError>> {
     };
     let options: String = row.get(4)?;
     let error: Option<String> = row.get(10)?;
+    let saved: Option<String> = row.get(16)?;
     Ok(Ok(JobRecord {
         id: row.get(0)?,
         url: row.get(1)?,
@@ -384,6 +418,7 @@ fn decode(row: &Row<'_>) -> rusqlite::Result<Result<JobRecord, SyphraError>> {
         use_cookies: row.get(7)?,
         file_path: row.get(8)?,
         file_size: row.get(9)?,
+        saved: saved.and_then(|s| serde_json::from_str(&s).ok()),
         error: error.and_then(|e| serde_json::from_str(&e).ok()),
         created_at: row.get::<_, i64>(11)? as f64,
         updated_at: row.get::<_, i64>(12)? as f64,
@@ -437,6 +472,7 @@ mod tests {
             use_cookies: false,
             file_path: None,
             file_size: None,
+            saved: None,
             error: None,
             created_at: at,
             updated_at: at,
@@ -458,6 +494,29 @@ mod tests {
         store.save_job(&a).unwrap();
         assert_eq!(store.get_job("a").unwrap().unwrap(), a);
         assert!(store.get_job("missing").unwrap().is_none());
+
+        // What a completed job saved comes back as it was, from an update or an insert.
+        a.status = JobStatus::Completed;
+        a.error = None;
+        a.file_path = Some("/downloads/Talk [x]".into());
+        a.file_size = Some(12_345.0);
+        a.saved = Some(SavedFiles {
+            renamed: true,
+            height: Some(1080),
+            chapters: Some(12),
+            subtitle_files: 2,
+            thumbnail_file: true,
+        });
+        store.save_job(&a).unwrap();
+        assert_eq!(store.get_job("a").unwrap().unwrap(), a);
+        let mut b = a.clone();
+        b.id = "b".into();
+        store.insert_jobs(std::slice::from_ref(&b)).unwrap();
+        assert_eq!(store.get_job("b").unwrap().unwrap(), b);
+        // Retried: nothing saved yet.
+        a.saved = None;
+        store.save_job(&a).unwrap();
+        assert_eq!(store.get_job("a").unwrap().unwrap().saved, None);
 
         let mut s = store.load_settings().unwrap();
         assert_eq!(s, Settings::default());
@@ -635,5 +694,64 @@ mod tests {
             store.get_job("x").unwrap().unwrap().status,
             JobStatus::Paused
         );
+    }
+
+    #[test]
+    fn version_1_databases_gain_the_saved_column() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("syphra.db");
+        {
+            // As the first release left it: the v1 schema and a finished job.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute(
+                "INSERT INTO jobs (id, url, title, thumbnail, options, dest_dir, status,
+                     use_cookies, file_path, file_size, error, created_at, updated_at,
+                     finished_at, queued_at, playlist_item)
+                 VALUES ('old', 'https://example.com/v', 'Old one', NULL, '{\"preset\":\"mp3\"}',
+                     '/downloads', 'completed', 0, '/downloads/Old one.mp3', 2048.0, NULL,
+                     10, 20, 30, 10, NULL)",
+                [],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let old = store.get_job("old").unwrap().unwrap();
+        assert_eq!(old.status, JobStatus::Completed);
+        assert_eq!(old.file_path.as_deref(), Some("/downloads/Old one.mp3"));
+        assert_eq!((old.file_size, &old.saved), (Some(2048.0), &None));
+        assert_eq!(old.options.preset, Preset::Mp3);
+        assert_eq!(user_version(&store.conn()).unwrap(), SCHEMA_VERSION);
+
+        // The new column works, and opening again changes nothing.
+        let mut done = old.clone();
+        done.saved = Some(SavedFiles {
+            height: Some(360),
+            ..SavedFiles::default()
+        });
+        store.save_job(&done).unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.get_job("old").unwrap().unwrap(), done);
+
+        // A row whose saved JSON can't be read still shows, without it.
+        store
+            .conn()
+            .execute("UPDATE jobs SET saved = 'not json' WHERE id = 'old'", [])
+            .unwrap();
+        assert_eq!(store.get_job("old").unwrap().unwrap().saved, None);
+    }
+
+    #[test]
+    fn newer_databases_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("syphra.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+                .unwrap();
+        }
+        let err = Store::open(&path).err().unwrap();
+        assert_eq!(err.code, ErrorCode::Storage);
     }
 }

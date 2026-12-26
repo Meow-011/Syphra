@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../app.svelte";
   import { presetOptions } from "../messages";
-  import { modKey } from "../platform";
+  import { modKey, trayName } from "../platform";
   import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
 
@@ -23,8 +23,9 @@
         the link in from your browser. Syphra fetches the details.
       </li>
       <li>
-        <strong>Choose a format</strong> and, for video, a resolution. More options can trim a time range and embed
-        subtitles, the thumbnail and the video's info.
+        <strong>Choose a format</strong> and, for video, a resolution. More options can trim a time range, save one
+        file per chapter, cut out or mark sponsored segments on YouTube, and embed or save subtitles, the thumbnail and
+        the video's info.
       </li>
       <li>
         <strong>Download.</strong> The download joins the queue, and the file is saved in your download folder once
@@ -57,6 +58,11 @@
         after another.
       </li>
       <li>
+        <strong>Skip the details:</strong> with “Download right away” in
+        <button type="button" class="text-link" onclick={() => ui.openSettings("general")}>General</button>, a pasted
+        or dropped video goes straight to the queue in the format you used last.
+      </li>
+      <li>
         <strong>Playlists:</strong> choose which videos to download. Shift-click selects a range. They can go into a
         folder named after the playlist, numbered in playlist order.
       </li>
@@ -68,12 +74,19 @@
         limit their speed and choose how files are named.
       </li>
       <li>
+        <strong>Finished downloads</strong> are grouped by the day they finished. Drag one out of the queue into a
+        folder or another app, or right-click it and choose “Download with other options…” to fetch it again in
+        another format.
+      </li>
+      <li>
         <strong>Removed something by mistake?</strong> Undo in the status bar, or <kbd>{mod}</kbd>+<kbd>Z</kbd>, puts it
         back for a few seconds afterwards.
       </li>
       <li>
         <strong>Closing Syphra</strong> pauses running downloads and keeps what's already downloaded. They continue the
-        next time you open Syphra, or wait for you if automatic resuming is off.
+        next time you open Syphra, or wait for you if automatic resuming is off. To let them finish instead, turn on
+        “Finish downloads in the background” in General: Syphra then waits in {trayName()} and quits when they're
+        done.
       </li>
       <li>
         <strong>Copied links:</strong> when you come back to Syphra with a link copied, it offers to use it. Nothing is
@@ -147,6 +160,10 @@
       <div>
         <dt><kbd>Enter</kbd> or double-click</dt>
         <dd>Open a finished download</dd>
+      </div>
+      <div>
+        <dt>Drag</dt>
+        <dd>Take a finished download's file into a folder, the desktop or another app</dd>
       </div>
       <div>
         <dt><kbd>Delete</kbd></dt>

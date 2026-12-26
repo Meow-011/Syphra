@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
-use super::args::{MARK_FILE, MARK_PLAN, MARK_POSTPROCESS, MARK_PROGRESS};
+use super::args::{MARK_FILE, MARK_HEIGHT, MARK_PLAN, MARK_POSTPROCESS, MARK_PROGRESS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -114,11 +114,21 @@ pub struct PlannedStream {
 #[derive(Debug, Clone, PartialEq)]
 pub enum OutputLine {
     Download(DownloadTick),
-    Postprocess { name: String, status: String },
+    Postprocess {
+        name: String,
+        status: String,
+    },
     Plan(Vec<PlannedStream>),
     FinalPath(String),
+    /// Height of the saved video in pixels; `None` when yt-dlp doesn't know it.
+    Height(Option<u32>),
     Other,
 }
+
+/// Postprocessors yt-dlp runs before the download starts: SponsorBlock's lookup,
+/// and converting subtitles and thumbnails as they arrive. They don't mean the
+/// download is done, so the stage stays as it was.
+const BEFORE_DOWNLOAD: [&str; 3] = ["SponsorBlock", "SubtitlesConvertor", "ThumbnailsConvertor"];
 
 fn field(raw: &str) -> Option<&str> {
     let raw = raw.trim();
@@ -172,6 +182,12 @@ pub fn parse_line(line: &str) -> OutputLine {
         && let Ok(path) = serde_json::from_str::<String>(rest.trim())
     {
         return OutputLine::FinalPath(path);
+    } else if let Some(rest) = line.strip_prefix(MARK_HEIGHT) {
+        // A whole number of pixels; some sites report it as a float.
+        let height = number(rest)
+            .filter(|h| (1.0..=f64::from(u32::MAX)).contains(h))
+            .map(|h| h.round() as u32);
+        return OutputLine::Height(height);
     }
     OutputLine::Other
 }
@@ -269,7 +285,7 @@ impl ProgressTracker {
     }
 
     pub fn on_postprocess(&mut self, name: String, status: &str) {
-        if status == "finished" {
+        if status == "finished" || BEFORE_DOWNLOAD.contains(&name.as_str()) {
             return;
         }
         for s in &mut self.streams {
@@ -407,6 +423,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_the_saved_height() {
+        assert_eq!(parse_line("SYPHRA_H 1080"), OutputLine::Height(Some(1080)));
+        assert_eq!(parse_line("SYPHRA_H 360\r"), OutputLine::Height(Some(360)));
+        assert_eq!(parse_line("SYPHRA_H 720.0"), OutputLine::Height(Some(720)));
+        // Audio and sites that don't say: unknown, never an error.
+        for unknown in ["NA", "None", "", "tall", "-5", "0", "NaN", "1e99"] {
+            assert_eq!(
+                parse_line(&format!("SYPHRA_H {unknown}")),
+                OutputLine::Height(None),
+                "{unknown:?}"
+            );
+        }
+    }
+
+    #[test]
     fn merged_download_is_one_continuous_percentage() {
         let mut t = ProgressTracker::new();
         assert_eq!(t.snapshot().stage, Stage::Preparing);
@@ -437,6 +468,25 @@ mod tests {
         let s = t.snapshot();
         assert_eq!((s.stage, s.percent), (Stage::Processing, Some(100.0)));
         assert_eq!(s.postprocessor.as_deref(), Some("Merger"));
+    }
+
+    #[test]
+    fn steps_before_the_download_are_not_processing() {
+        let mut t = ProgressTracker::new();
+        t.on_postprocess("SponsorBlock".into(), "started");
+        let s = t.snapshot();
+        assert_eq!(
+            (s.stage, s.percent, s.postprocessor),
+            (Stage::Preparing, None, None)
+        );
+        t.on_tick(tick("SYPHRA_P|18|avc1|mp4a|downloading|50|100|NA|10|5"));
+        t.on_postprocess("SubtitlesConvertor".into(), "started");
+        t.on_postprocess("ThumbnailsConvertor".into(), "processing");
+        assert_eq!(t.snapshot().stage, Stage::Downloading);
+        assert_eq!(t.snapshot().percent, Some(50.0));
+        // Steps after the download still show as processing.
+        t.on_postprocess("SplitChapters".into(), "started");
+        assert_eq!(t.snapshot().stage, Stage::Processing);
     }
 
     #[test]

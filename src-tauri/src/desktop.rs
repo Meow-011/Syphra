@@ -1,6 +1,6 @@
 //! Desktop integration: the window's size and zoom, progress on the taskbar
 //! button, a notification when the queue finishes, and a question before closing
-//! while downloads run.
+//! while downloads run (or, if chosen, finishing them in the background: tray.rs).
 //!
 //! All of it is driven from Rust, so the webview needs no extra permissions.
 
@@ -31,6 +31,7 @@ const IDLE_CHECK: Duration = Duration::from_secs(2);
 
 pub fn start(app: &AppHandle, finished: UnboundedReceiver<Finished>) {
     app.manage(CloseGuard::default());
+    app.manage(crate::tray::Background::default());
 
     // A click on the notification brings Syphra to the front.
     let handle = app.clone();
@@ -44,7 +45,10 @@ pub fn start(app: &AppHandle, finished: UnboundedReceiver<Finished>) {
     tauri::async_runtime::spawn(finish_notifications(app.clone(), finished));
 }
 
+/// Bring the window to the front: from a notification, a second launch, or the
+/// tray icon while downloads finish in the background (which then ends).
 pub fn show_main_window(app: &AppHandle) {
+    crate::tray::leave(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -252,17 +256,22 @@ pub struct CloseGuard {
 }
 
 /// Closing the window while downloads run asks first. They would pause and
-/// continue next time, but closing by accident shouldn't stop them.
+/// continue next time, but closing by accident shouldn't stop them. With "Finish
+/// downloads in the background" on, the window hides instead (tray.rs).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
     };
-    let running = window.state::<AppState>().manager.running_count();
+    let state = window.state::<AppState>();
+    let running = state.manager.running_count();
     let guard = window.state::<CloseGuard>();
     if running == 0 || guard.confirmed.load(Ordering::SeqCst) {
         return;
     }
     api.prevent_close();
+    if state.settings().finish_in_background && crate::tray::enter(window) {
+        return;
+    }
     if guard.asking.swap(true, Ordering::SeqCst) {
         return;
     }

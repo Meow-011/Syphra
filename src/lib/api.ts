@@ -1,4 +1,4 @@
-// Typed wrappers around the Rust commands in src-tauri/src/commands.rs.
+// Typed wrappers around the Rust commands in src-tauri/src/commands/.
 // Types come from src/lib/bindings, generated from Rust (`npm run bindings`).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AppInfo } from "./bindings/AppInfo";
@@ -6,6 +6,7 @@ import type { ChannelDetails } from "./bindings/ChannelDetails";
 import type { DependencyReport } from "./bindings/DependencyReport";
 import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { FetchResponse } from "./bindings/FetchResponse";
+import type { FolderSpace } from "./bindings/FolderSpace";
 import type { InstalledTool } from "./bindings/InstalledTool";
 import type { InstallProgress } from "./bindings/InstallProgress";
 import type { JobPage } from "./bindings/JobPage";
@@ -73,8 +74,14 @@ export const api = {
   pickFolder: (current: string | null) => invoke<string | null>("pick_folder", { current }),
   pickCookieFile: () => invoke<string | null>("pick_cookie_file"),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
-  /** Play a finished download in the default player (video and audio files only). */
+  /** Play a finished download in the default player (video and audio files only),
+   *  or open its folder when it was saved as one file per chapter. */
   openJobFile: (id: string) => invoke<void>("open_job_file", { id }),
+  /** Start the system's drag of a finished download's file (or folder), to drop
+   *  it in a folder or another app. Resolves when it is dropped or let go. */
+  dragJobFile: (id: string) => invoke<void>("drag_job_file", { id }),
+  /** Whether a download folder can be used, and the free space for it. */
+  folderSpace: (path: string) => invoke<FolderSpace>("folder_space", { path }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   /** The author's GitHub page, in the default browser. */
   openGithub: () => invoke<void>("open_github"),

@@ -4,6 +4,7 @@
   import { batch } from "../batch.svelte";
   import { compose } from "../compose.svelte";
   import { shortLink } from "../messages";
+  import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
 
   function onSubmit(event: SubmitEvent) {
@@ -19,9 +20,13 @@
       void compose.takeText(text);
       return;
     }
-    // One word: let it land in the box, then fetch if it looks like a link.
+    // One word: let it land in the box, then fetch if it looks like a link (and
+    // queue it, with "Download right away").
     setTimeout(() => {
-      if (/^\S+\.\S+$/.test(compose.url.trim())) void compose.fetchInfo();
+      const link = compose.url.trim();
+      if (!/^\S+\.\S+$/.test(link)) return;
+      if (settings.value?.downloadRightAway) void compose.quickDownload(link);
+      else void compose.fetchInfo();
     }, 0);
   }
 </script>

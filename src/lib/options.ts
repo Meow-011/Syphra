@@ -29,6 +29,34 @@ export function trimText(trim: TrimRange): string {
   return `${formatClockPrecise(trim.start)}–${formatClockPrecise(trim.end)}`;
 }
 
+/** About how many bytes the download will take, or null when the site doesn't say. */
+export function estimatedBytes(options: DownloadOptions, video: VideoInfo | null): number | null {
+  const pick = pickFor(video, options.preset, isAudioPreset(options.preset) ? null : options.maxHeight);
+  return pick?.bytes != null ? pick.bytes * trimShare(options.trim, video?.duration) : null;
+}
+
+/** A YouTube page: the only site SponsorBlock covers. */
+export function isYouTubeLink(url: string): boolean {
+  try {
+    return /(^|\.)youtube\.com$|^youtu\.be$/.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The extras that change the file itself, for a download's short description:
+ *  "By chapter", "Sponsors removed". A clip has neither: their times belong to the
+ *  whole video (Rust skips them too, see options.rs). */
+export function extrasTags(options: DownloadOptions, url: string): string[] {
+  if (options.trim) return [];
+  const out: string[] = [];
+  if (options.splitChapters) out.push("By chapter");
+  if (options.sponsorBlock !== "off" && isYouTubeLink(url)) {
+    out.push(options.sponsorBlock === "remove" ? "Sponsors removed" : "Sponsors marked");
+  }
+  return out;
+}
+
 /** What will be downloaded, in a few words: "MP4 · 1080p · ~245 MB". */
 export function formatSummary(options: DownloadOptions, video: VideoInfo | null): string {
   const audio = isAudioPreset(options.preset);
