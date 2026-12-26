@@ -4,6 +4,7 @@
 //! Native actions (folder picker, reveal in file manager, clipboard, notifications)
 //! are done here in Rust, so the webview needs no permissions beyond `core:default`.
 
+mod awake;
 mod commands;
 mod desktop;
 mod logging;
@@ -43,11 +44,14 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(desktop::window_state_plugin())
         .setup(|app| {
             let (data_dir, log_dir) = data_dirs(app)?;
             app.manage(logging::init(&log_dir));
             tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %data_dir.display(), "Syphra starting");
             let (state, finished) = AppState::new(data_dir, log_dir)?;
+            // The window starts hidden: placed, zoomed, then shown.
+            desktop::open_main_window(app.handle(), state.settings().zoom);
 
             // Downloads left unfinished last time: queued again or paused, per settings.
             match state.manager.restore(state.settings().resume_on_startup) {
@@ -59,6 +63,7 @@ pub fn run() {
             app.manage(state);
             tauri::async_runtime::spawn(manager.run_scheduler());
             desktop::start(app.handle(), finished);
+            awake::start(app.handle());
 
             // Remove job folders nothing needs any more (a crash, a forced quit, or
             // jobs deleted from the history). Paused jobs keep theirs.
@@ -90,11 +95,17 @@ pub fn run() {
             commands::subscribe_jobs,
             commands::list_jobs,
             commands::enqueue_downloads,
+            commands::previous_downloads,
             commands::pause_job,
             commands::resume_job,
             commands::cancel_job,
             commands::retry_job,
+            commands::retry_failed,
+            commands::move_job_to_front,
             commands::remove_jobs,
+            commands::undo_remove,
+            commands::copy_job_link,
+            commands::open_job_page,
             commands::clear_finished,
             commands::pause_all,
             commands::resume_all,

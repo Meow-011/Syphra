@@ -119,6 +119,44 @@ pub async fn sweep_job_dirs(root: &Path, keep: impl Fn(&str) -> bool) -> usize {
     removed
 }
 
+/// Longest folder name made by [`folder_name`], in characters. Windows limits a
+/// whole path to 260; the file name inside takes up to about 125 of them.
+const MAX_FOLDER_NAME: usize = 60;
+/// Names Windows keeps for devices, whatever the case or extension.
+const DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// `raw` (a playlist's title) made safe as one folder name on every system, or
+/// `None` when nothing usable is left. Characters Windows forbids become `_`,
+/// control characters go, runs of spaces become one, leading and trailing dots and
+/// spaces are trimmed (Windows drops trailing ones, and a leading dot hides a
+/// folder elsewhere), and device names (`CON`, `NUL`...) get an `_`.
+pub fn folder_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_whitespace() => ' ',
+            c => c,
+        })
+        .filter(|c| !c.is_control())
+        .collect();
+    let spaced = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let capped: String = spaced.chars().take(MAX_FOLDER_NAME).collect();
+    let mut name = capped.trim_matches(|c| c == '.' || c == ' ').to_owned();
+    if name.chars().all(|c| c == '_' || c == '.' || c == ' ') {
+        return None;
+    }
+    let stem_len = name.find('.').unwrap_or(name.len());
+    let stem = name[..stem_len].trim_end().to_ascii_uppercase();
+    if DEVICE_NAMES.contains(&stem.as_str()) {
+        name.insert(stem_len, '_');
+    }
+    Some(name)
+}
+
 /// Extensions of the video and audio files Syphra saves.
 const MEDIA_EXTENSIONS: [&str; 26] = [
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "3gp", "ts", "ogv", "mpg", "mpeg", "wmv",
@@ -149,6 +187,23 @@ pub fn find_largest_file(dir: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_names_are_safe_everywhere() {
+        let f = |raw: &str| folder_name(raw);
+        assert_eq!(f("My Mix: Top 10 / 2026").as_deref(), Some("My Mix_ Top 10 _ 2026"));
+        assert_eq!(f("  เพลงไทย   ฮิต  ").as_deref(), Some("เพลงไทย ฮิต"));
+        assert_eq!(f("...hidden. ").as_deref(), Some("hidden"));
+        assert_eq!(f("tab\tand\nnewline").as_deref(), Some("tab and newline"));
+        assert_eq!(f("con").as_deref(), Some("con_"));
+        assert_eq!(f("NUL.txt").as_deref(), Some("NUL_.txt"));
+        assert_eq!(f("Console").as_deref(), Some("Console"));
+        for nothing in ["", "   ", "???", "..", "\u{7}"] {
+            assert_eq!(f(nothing), None, "{nothing:?}");
+        }
+        let long = "ก".repeat(200);
+        assert_eq!(f(&long).unwrap().chars().count(), MAX_FOLDER_NAME);
+    }
 
     #[test]
     fn candidate_names() {

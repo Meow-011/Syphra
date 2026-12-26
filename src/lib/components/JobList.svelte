@@ -2,17 +2,21 @@
   import { tick, untrack } from "svelte";
   import noDownloadsArt from "../../assets/brand/Syphra-No-downloads.svg";
   import { api, toSyphraError } from "../api";
+  import type { JobView } from "../bindings/JobView";
   import type { StatusFilter } from "../bindings/StatusFilter";
-  import { jobs } from "../jobs.svelte";
+  import { contextMenu, type MenuItem } from "../contextmenu.svelte";
+  import { isActive, jobs } from "../jobs.svelte";
   import { filterText } from "../messages";
   import { settings } from "../settings.svelte";
+  import { tools } from "../tools.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import Icon from "./Icon.svelte";
   import JobCard from "./JobCard.svelte";
 
-  const FILTERS: StatusFilter[] = ["all", "active", "completed", "failed"];
+  const FILTERS = ["all", "active", "completed", "failed"] as const satisfies StatusFilter[];
   const id = $props.id();
 
+  let section = $state<HTMLElement>();
   let searchText = $state(jobs.search);
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -27,13 +31,13 @@
     jobs.setSearch("");
   }
 
-  // Follow resets made elsewhere (new downloads clear the search to show them).
+  // Follow searches set elsewhere (new downloads clear it, "Show" looks up a link).
   // Only a change of the store's search re-runs this, never typing in the box.
   $effect(() => {
-    if (jobs.search !== "") return;
+    const search = jobs.search;
     untrack(() => {
-      if (searchText !== "") {
-        searchText = "";
+      if (searchText !== search) {
+        searchText = search;
         clearTimeout(searchTimer);
       }
     });
@@ -41,6 +45,182 @@
 
   const finished = $derived(jobs.counts.completed + jobs.counts.failed + jobs.counts.cancelled);
   const filtered = $derived(jobs.filter !== "all" || jobs.search.trim() !== "");
+  /** Both groups on one tab: each gets a heading. */
+  const grouped = $derived(jobs.filter === "all" && jobs.active.length > 0 && jobs.finished.length > 0);
+  const notListed = $derived(jobs.search.trim() ? 0 : Math.max(0, jobs.counts.active - jobs.active.length));
+  const mod = $derived(tools.os === "macos" ? "⌘" : "Ctrl");
+
+  // ---- the rows and the keyboard ----
+
+  /** The row Tab reaches; the arrow keys move between rows from there. */
+  let focusId = $state<string | null>(null);
+  const tabId = $derived(
+    focusId && jobs.items.some((v) => v.job.id === focusId) ? focusId : (jobs.items[0]?.job.id ?? null),
+  );
+
+  function rows(): HTMLElement[] {
+    return [...(section?.querySelectorAll<HTMLElement>("article.job") ?? [])];
+  }
+
+  function focusRow(row: HTMLElement | undefined) {
+    if (!row) return;
+    focusId = row.dataset.id ?? null;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
+  }
+
+  function onFocusIn(event: FocusEvent) {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("article.job");
+    if (row?.dataset.id) focusId = row.dataset.id;
+  }
+
+  /** Remove a finished row, moving the focus to the next one first. */
+  function removeRow(view: JobView, row: HTMLElement | null) {
+    if (row && row === document.activeElement) {
+      const all = rows();
+      const at = all.indexOf(row);
+      focusRow(all[at + 1] ?? all[at - 1]);
+    }
+    void jobs.remove(view);
+  }
+
+  function onRowKey(event: KeyboardEvent) {
+    const row = event.target as HTMLElement;
+    // Keys pressed on a button inside a row are the button's own.
+    if (!row.matches("article.job") || event.altKey || event.ctrlKey || event.metaKey) return;
+    const view = jobs.find(row.dataset.id ?? "");
+    if (!view) return;
+    const all = rows();
+    const at = all.indexOf(row);
+    const status = view.job.status;
+    switch (event.key) {
+      case "ArrowDown":
+        focusRow(all[at + 1]);
+        break;
+      case "ArrowUp":
+        focusRow(all[at - 1]);
+        break;
+      case "Home":
+        focusRow(all[0]);
+        break;
+      case "End":
+        focusRow(all.at(-1));
+        break;
+      case " ":
+        if (status === "running" || status === "queued") void jobs.pause(view);
+        else if (status === "paused") void jobs.resume(view);
+        else return;
+        break;
+      case "Enter":
+        if (status === "completed" && view.fileExists !== false) void jobs.open(view);
+        else return;
+        break;
+      case "Delete":
+        if (isActive(view.job)) jobs.requestCancel(view);
+        else removeRow(view, row);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
+
+  // ---- the right-click menu of a row ----
+
+  /** The text selected inside `row`, if any. */
+  function selectionIn(row: HTMLElement): string {
+    const selection = window.getSelection();
+    const text = selection?.toString() ?? "";
+    return text.trim() && selection?.anchorNode && row.contains(selection.anchorNode) ? text : "";
+  }
+
+  function menuFor(view: JobView, row: HTMLElement): MenuItem[] {
+    const job = view.job;
+    const items: MenuItem[] = [];
+    const add = (item: MenuItem) => items.push(item);
+    const selected = selectionIn(row);
+    if (selected) add({ label: "Copy", icon: "copy", keys: `${mod}+C`, run: () => copyText(selected) });
+    const position = jobs.positions.get(job.id);
+    const stopping = jobs.stopping[job.id];
+    switch (job.status) {
+      case "completed":
+        if (view.fileExists !== false) {
+          add({ label: "Open", icon: "play", keys: "Enter", group: true, run: () => jobs.open(view) });
+          add({ label: "Show in folder", icon: "folder", run: () => jobs.reveal(view) });
+        }
+        break;
+      case "queued":
+        if (position != null && position > 0) {
+          add({ label: "Move to top", icon: "arrowUp", group: true, run: () => jobs.moveToFront(view) });
+        }
+        add({ label: "Pause", icon: "pause", keys: "Space", group: !position, run: () => jobs.pause(view) });
+        break;
+      case "running":
+        add({
+          label: "Pause",
+          icon: "pause",
+          keys: "Space",
+          group: true,
+          disabled: stopping != null,
+          run: () => jobs.pause(view),
+        });
+        break;
+      case "paused":
+        add({ label: "Resume", icon: "play", keys: "Space", group: true, run: () => jobs.resume(view) });
+        break;
+      default:
+        add({ label: "Retry", icon: "retry", group: true, run: () => jobs.retry(view) });
+    }
+    add({ label: "Copy link", icon: "link", group: true, run: () => jobs.copyLink(view) });
+    add({ label: "Open web page", icon: "external", run: () => jobs.openPage(view) });
+    if (isActive(job)) {
+      add({
+        label: "Cancel download",
+        icon: "close",
+        keys: "Del",
+        group: true,
+        disabled: stopping === "cancel",
+        run: () => jobs.requestCancel(view),
+      });
+    } else {
+      if (job.status === "completed") {
+        add({ label: "Download again", icon: "retry", group: true, run: () => jobs.retry(view) });
+      }
+      add({
+        label: "Remove from list",
+        icon: "trash",
+        keys: "Del",
+        group: job.status !== "completed",
+        run: () => removeRow(view, row),
+      });
+    }
+    return items;
+  }
+
+  function onContextMenu(event: MouseEvent) {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("article.job");
+    const view = row && jobs.find(row.dataset.id ?? "");
+    if (!row || !view) return;
+    event.preventDefault();
+    let { clientX: x, clientY: y } = event;
+    // Opened from the keyboard (the menu key, Shift+F10): at the row.
+    if (event.button !== 2) {
+      const box = row.getBoundingClientRect();
+      x = box.left + 32;
+      y = box.top + Math.min(box.height, 44);
+    }
+    focusId = view.job.id;
+    if (document.activeElement !== row && !row.contains(document.activeElement)) row.focus({ preventScroll: true });
+    contextMenu.show(x, y, menuFor(view, row), view.job.title, row);
+  }
+
+  async function copyText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      document.execCommand("copy");
+    }
+  }
 
   // ---- the "⋯" menu ----
   let menuOpen = $state(false);
@@ -116,7 +296,16 @@
   }
 </script>
 
-<section class="jobs" aria-labelledby="{id}-title">
+<!-- Keys and right-clicks on the rows are handled here, for all of them at once. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section
+  class="jobs"
+  aria-labelledby="{id}-title"
+  bind:this={section}
+  onkeydown={onRowKey}
+  onfocusin={onFocusIn}
+  oncontextmenu={onContextMenu}
+>
   <h2 id="{id}-title" class="sr-only">Download queue and history</h2>
 
   {#if jobs.counts.all > 0}
@@ -141,6 +330,7 @@
         <label for="{id}-search" class="sr-only">Search the queue and history</label>
         <input
           id="{id}-search"
+          class="queue-search"
           type="search"
           placeholder="Search titles or links"
           autocomplete="off"
@@ -183,6 +373,15 @@
               <Icon name="play" size={15} /> Resume all
               {#if jobs.counts.paused > 0}<span class="num muted">({jobs.counts.paused})</span>{/if}
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={jobs.counts.failed === 0}
+              onclick={() => run(() => jobs.retryFailed())}
+            >
+              <Icon name="retry" size={15} /> Retry failed
+              {#if jobs.counts.failed > 0}<span class="num muted">({jobs.counts.failed})</span>{/if}
+            </button>
             <button type="button" role="menuitem" disabled={finished === 0} onclick={() => run(() => jobs.clearFinished())}>
               <Icon name="trash" size={15} /> Clear finished
             </button>
@@ -201,11 +400,27 @@
   {/if}
 
   {#if jobs.items.length}
-    <div class="rows">
-      {#each jobs.items as view (view.job.id)}
-        <JobCard {view} />
-      {/each}
-    </div>
+    {#if jobs.active.length}
+      {#if grouped}<h3 class="group">Active</h3>{/if}
+      <div class="rows">
+        {#each jobs.active as view (view.job.id)}
+          <JobCard {view} position={jobs.positions.get(view.job.id) ?? null} tabbable={view.job.id === tabId} />
+        {/each}
+      </div>
+      {#if jobs.activeMore}
+        <p class="more-waiting muted">
+          {notListed ? `${notListed.toLocaleString("en")} more waiting` : "More downloads are waiting"}
+        </p>
+      {/if}
+    {/if}
+    {#if jobs.finished.length}
+      {#if grouped}<h3 class="group">Finished</h3>{/if}
+      <div class="rows">
+        {#each jobs.finished as view (view.job.id)}
+          <JobCard {view} tabbable={view.job.id === tabId} />
+        {/each}
+      </div>
+    {/if}
   {:else if !jobs.loading}
     {#if filtered && jobs.counts.all > 0}
       <div class="empty">
@@ -429,6 +644,21 @@
     border-radius: var(--radius-lg);
     background: var(--surface);
     overflow: hidden;
+  }
+
+  /* "Active" over the queue and "Finished" over the rest, on the All tab. */
+  .group {
+    margin: 4px 2px -4px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .more-waiting {
+    margin-top: -4px;
+    padding-left: 2px;
+    font-size: 12.5px;
   }
 
   .empty {

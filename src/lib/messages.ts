@@ -113,6 +113,7 @@ export const statusText: Record<JobStatus, string> = {
 export const filterText: Record<StatusFilter, string> = {
   all: "All",
   active: "Active",
+  finished: "Finished",
   completed: "Completed",
   failed: "Failed",
   cancelled: "Cancelled",

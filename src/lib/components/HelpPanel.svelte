@@ -64,10 +64,20 @@
         <strong>Several links at once:</strong> paste or drop a list of links, and Syphra fetches and queues them one
         after another.
       </li>
-      <li><strong>Playlists:</strong> choose which videos to download. Shift-click selects a range.</li>
       <li>
-        <strong>The queue:</strong> pause, resume, retry or cancel any download. Up to three run at the same time, set
-        in <button type="button" class="text-link" onclick={() => onGo("general")}>General</button>.
+        <strong>Playlists:</strong> choose which videos to download. Shift-click selects a range. They can go into a
+        folder named after the playlist, numbered in playlist order.
+      </li>
+      <li>
+        <strong>The queue:</strong> waiting downloads are listed in the order they start, and
+        <Icon name="arrowUp" size={13} /> moves one to the top. Pause, resume, retry or cancel any download, and
+        right-click one for everything else you can do with it. Up to three run at the same time, set in
+        <button type="button" class="text-link" onclick={() => onGo("general")}>General</button>, where you can also
+        limit their speed and choose how files are named.
+      </li>
+      <li>
+        <strong>Removed something by mistake?</strong> Undo in the status bar, or <kbd>{mod}</kbd>+<kbd>Z</kbd>, puts it
+        back for a few seconds afterwards.
       </li>
       <li>
         <strong>Closing Syphra</strong> pauses running downloads and keeps what's already downloaded. They continue the
@@ -88,8 +98,32 @@
         <dd>Paste links, from anywhere in the window</dd>
       </div>
       <div>
+        <dt><kbd>{mod}</kbd>+<kbd>L</kbd></dt>
+        <dd>Go to the link box</dd>
+      </div>
+      <div>
         <dt><kbd>Enter</kbd></dt>
         <dd>Fetch the link in the link box</dd>
+      </div>
+      <div>
+        <dt><kbd>{mod}</kbd>+<kbd>Enter</kbd></dt>
+        <dd>Download, with the format you chose</dd>
+      </div>
+      <div>
+        <dt><kbd>{mod}</kbd>+<kbd>F</kbd></dt>
+        <dd>Search the queue and history</dd>
+      </div>
+      <div>
+        <dt><kbd>{mod}</kbd>+<kbd>,</kbd></dt>
+        <dd>Open Settings</dd>
+      </div>
+      <div>
+        <dt><kbd>{mod}</kbd>+<kbd>Z</kbd></dt>
+        <dd>Put back what you just removed from the list</dd>
+      </div>
+      <div>
+        <dt><kbd>{mod}</kbd>+<kbd>=</kbd> <kbd>{mod}</kbd>+<kbd>-</kbd> <kbd>{mod}</kbd>+<kbd>0</kbd></dt>
+        <dd>Zoom in, zoom out, back to 100%. The mouse wheel with <kbd>{mod}</kbd> held zooms too.</dd>
       </div>
       <div>
         <dt><kbd>Esc</kbd></dt>
@@ -106,6 +140,29 @@
       <div>
         <dt>Drag and drop</dt>
         <dd>Drop links from your browser anywhere on the window</dd>
+      </div>
+    </dl>
+    <h4>In the queue</h4>
+    <dl class="keys">
+      <div>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt>
+        <dd>Move between downloads (<kbd>Tab</kbd> reaches the list)</dd>
+      </div>
+      <div>
+        <dt><kbd>Space</kbd></dt>
+        <dd>Pause or resume</dd>
+      </div>
+      <div>
+        <dt><kbd>Enter</kbd> or double-click</dt>
+        <dd>Open a finished download</dd>
+      </div>
+      <div>
+        <dt><kbd>Delete</kbd></dt>
+        <dd>Remove from the list, or cancel a download that's still going (it asks first)</dd>
+      </div>
+      <div>
+        <dt>Right-click, <kbd>Shift</kbd>+<kbd>F10</kbd></dt>
+        <dd>Everything else: show in folder, copy the link, open the web page, move to top…</dd>
       </div>
     </dl>
   </section>
@@ -144,8 +201,19 @@
 </div>
 
 <style>
+  /* Both lists of keys start their second column at the same place. */
+  .keys {
+    grid-template-columns: minmax(max-content, 200px) 1fr;
+  }
+
   .keys dt {
     white-space: nowrap;
+  }
+
+  h4 {
+    margin: 6px 0 0;
+    font-size: 13px;
+    font-weight: 600;
   }
 
   .actions {

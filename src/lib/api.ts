@@ -11,6 +11,7 @@ import type { InstallProgress } from "./bindings/InstallProgress";
 import type { JobPage } from "./bindings/JobPage";
 import type { JobQuery } from "./bindings/JobQuery";
 import type { JobUpdate } from "./bindings/JobUpdate";
+import type { JobView } from "./bindings/JobView";
 import type { Settings } from "./bindings/Settings";
 import type { SyphraError } from "./bindings/SyphraError";
 import type { Tool } from "./bindings/Tool";
@@ -47,13 +48,25 @@ export const api = {
   /** Resolves with the new job ids, in order. */
   enqueueDownloads: (requests: DownloadRequest[]) =>
     invoke<string[]>("enqueue_downloads", { requests }),
+  /** Earlier downloads of a link (whole videos), newest first. */
+  previousDownloads: (urls: string[]) => invoke<JobView[]>("previous_downloads", { urls }),
   pauseJob: (id: string) => invoke<void>("pause_job", { id }),
   resumeJob: (id: string) => invoke<void>("resume_job", { id }),
   cancelJob: (id: string) => invoke<void>("cancel_job", { id }),
   retryJob: (id: string) => invoke<void>("retry_job", { id }),
+  /** Resolves with how many failed downloads went back into the queue. */
+  retryFailed: () => invoke<number>("retry_failed"),
+  /** Make a waiting download the next to start. */
+  moveJobToFront: (id: string) => invoke<void>("move_job_to_front", { id }),
   /** Resolves with the ids actually removed (running jobs are skipped). */
   removeJobs: (ids: string[]) => invoke<string[]>("remove_jobs", { ids }),
+  /** Put back downloads removed in the last few minutes; resolves with their ids. */
+  undoRemove: (ids: string[]) => invoke<string[]>("undo_remove", { ids }),
   clearFinished: () => invoke<string[]>("clear_finished"),
+  /** Put a download's link on the clipboard (only that text). */
+  copyJobLink: (id: string) => invoke<void>("copy_job_link", { id }),
+  /** Open a download's web page in the default browser. */
+  openJobPage: (id: string) => invoke<void>("open_job_page", { id }),
   pauseAll: () => invoke<void>("pause_all"),
   resumeAll: () => invoke<void>("resume_all"),
 

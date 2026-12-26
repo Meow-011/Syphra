@@ -11,6 +11,8 @@ search: string | null, filter: StatusFilter,
  */
 limit: number, 
 /**
- * Only jobs created before this time (ms): the cursor for the next page.
+ * The cursor for the next page (ms): only jobs created before this time, or
+ * for the finished filters, jobs that finished before it. The active filter
+ * has no pages: it lists up to [`MAX_PAGE`] jobs in queue order.
  */
 before: number | null, };

@@ -20,4 +20,9 @@ useCookies: boolean,
 /**
  * See `PlaylistEntry::playlist_item`.
  */
-playlistItem: number | null, };
+playlistItem: number | null, 
+/**
+ * Save into this folder inside `dest_dir` (a playlist's name). It is made safe
+ * for a folder name first; a name with nothing usable left is ignored.
+ */
+subfolder?: string, };

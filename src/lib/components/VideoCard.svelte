@@ -114,7 +114,7 @@
   </div>
 
   <div class="head">
-    <h2 class="title" title={video.title}>{video.title}</h2>
+    <h2 class="title selectable" title={video.title}>{video.title}</h2>
     {#if onClose}
       <button type="button" class="btn btn-ghost btn-icon btn-sm close" onclick={onClose} title="Close" aria-label="Close video details">
         <Icon name="close" size={16} />

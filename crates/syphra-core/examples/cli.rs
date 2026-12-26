@@ -10,6 +10,7 @@
 //! cargo run -p syphra-core --example cli -- download <url> [--preset compatible|best|audio|mp3]
 //!     [--height N] [--trim START-END] [--subs th,en] [--dest DIR] [--proxy URL]
 //!     [--reuse-info] [--job ID] [--pause-after SECS] [--cancel-after SECS] [--item N]
+//!     [--limit-kib N]
 //! ```
 //! Uses the app's `bin/` folder (`%LOCALAPPDATA%\com.syphra.desktop\bin`) and a job
 //! folder under the system temp directory. `--pause-after` keeps the partial files;
@@ -368,6 +369,10 @@ async fn download(
         url: link,
         playlist_item: flags.value("--item").and_then(|i| i.parse().ok()),
         options: &options,
+        prefs: syphra_core::options::DownloadPrefs {
+            file_names: Default::default(),
+            speed_limit: flags.value("--limit-kib").and_then(|v| v.parse().ok()),
+        },
         network,
         use_cookies,
         dest_dir: &dest,

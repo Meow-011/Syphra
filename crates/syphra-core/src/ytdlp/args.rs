@@ -6,7 +6,7 @@ use url::Url;
 
 use crate::{
     deps::Toolchain,
-    options::{DownloadOptions, seconds_arg},
+    options::{DownloadOptions, DownloadPrefs, FileNameStyle, seconds_arg},
 };
 
 /// Prefixes of the machine-readable lines Syphra asks yt-dlp to print.
@@ -30,6 +30,48 @@ pub const OUTPUT_TEMPLATE: &str = "%(title).150B [%(id)s].%(ext)s";
 pub const CLIP_TEMPLATE: &str = "%(title).90s [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
 #[cfg(not(windows))]
 pub const CLIP_TEMPLATE: &str = "%(title).140B [%(id)s] %(section_start)d-%(section_end)ds.%(ext)s";
+
+/// The other name styles, with the same length caps. Without the id, a second
+/// file of the same name gets " (1)" when it is moved into the folder.
+#[cfg(windows)]
+const TITLE_TEMPLATE: &str = "%(title).100s.%(ext)s";
+#[cfg(not(windows))]
+const TITLE_TEMPLATE: &str = "%(title).150B.%(ext)s";
+#[cfg(windows)]
+const TITLE_CLIP_TEMPLATE: &str = "%(title).90s %(section_start)d-%(section_end)ds.%(ext)s";
+#[cfg(not(windows))]
+const TITLE_CLIP_TEMPLATE: &str = "%(title).140B %(section_start)d-%(section_end)ds.%(ext)s";
+/// The channel's name, or the uploader's where a site has no channels.
+#[cfg(windows)]
+const CHANNEL_TEMPLATE: &str = "%(channel,uploader|Unknown channel).40s - %(title).100s.%(ext)s";
+#[cfg(not(windows))]
+const CHANNEL_TEMPLATE: &str = "%(channel,uploader|Unknown channel).60B - %(title).150B.%(ext)s";
+#[cfg(windows)]
+const CHANNEL_CLIP_TEMPLATE: &str =
+    "%(channel,uploader|Unknown channel).40s - %(title).90s %(section_start)d-%(section_end)ds.%(ext)s";
+#[cfg(not(windows))]
+const CHANNEL_CLIP_TEMPLATE: &str =
+    "%(channel,uploader|Unknown channel).60B - %(title).140B %(section_start)d-%(section_end)ds.%(ext)s";
+
+/// The `-o` template: a playlist number first (if any), then the name in the
+/// chosen style. Clips add their time range (whole seconds), so they don't look
+/// like the full download.
+fn output_template(options: &DownloadOptions, style: FileNameStyle) -> String {
+    let clip = options.trim.is_some();
+    let name = match (style, clip) {
+        (FileNameStyle::TitleId, false) => OUTPUT_TEMPLATE,
+        (FileNameStyle::TitleId, true) => CLIP_TEMPLATE,
+        (FileNameStyle::Title, false) => TITLE_TEMPLATE,
+        (FileNameStyle::Title, true) => TITLE_CLIP_TEMPLATE,
+        (FileNameStyle::ChannelTitle, false) => CHANNEL_TEMPLATE,
+        (FileNameStyle::ChannelTitle, true) => CHANNEL_CLIP_TEMPLATE,
+    };
+    // Digits, a space and a dash: nothing yt-dlp would read as a field.
+    match options.number {
+        Some(number) => format!("{}{name}", number.prefix()),
+        None => name.to_owned(),
+    }
+}
 
 /// Pipe-separated fields; missing values come out as `NA`.
 const PROGRESS_TEMPLATE: &str = "download:SYPHRA_P|%(info.format_id)s|%(info.vcodec)s|%(info.acodec)s|%(progress.status)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s";
@@ -166,11 +208,13 @@ const COVER_CONTAINERS: &str =
 
 /// `playlist_item`: download only this position of the playlist at `source`
 /// (entries without a page of their own, see `PlaylistEntry::playlist_item`).
+/// `prefs`: file names and speed limit from the settings.
 pub fn download_args(
     tools: &Toolchain,
     source: Source<'_>,
     playlist_item: Option<u32>,
     options: &DownloadOptions,
+    prefs: DownloadPrefs,
     network: &[OsString],
     paths: JobPaths<'_>,
 ) -> Vec<OsString> {
@@ -207,13 +251,15 @@ pub fn download_args(
     let mut temp = OsString::from("temp:");
     temp.push(paths.temp_dir);
     args.extend([OsString::from("-P"), home, OsString::from("-P"), temp]);
-    let template = if options.trim.is_some() {
-        CLIP_TEMPLATE
-    } else {
-        OUTPUT_TEMPLATE
-    };
-    args.extend(["-o", template].map(OsString::from));
+    args.push("-o".into());
+    args.push(output_template(options, prefs.file_names).into());
     args.extend(option_args(options));
+    if let Some(kib) = prefs.speed_limit {
+        // Per download (each is its own yt-dlp). Streams ffmpeg fetches itself
+        // (time ranges, some live formats) aren't limited by it.
+        args.push("--limit-rate".into());
+        args.push(format!("{kib}K").into());
+    }
     args.extend(
         [
             "--progress-template",
@@ -376,6 +422,7 @@ mod tests {
                 Source::Url(&url),
                 None,
                 &DownloadOptions::default(),
+                DownloadPrefs::default(),
                 &network,
                 paths(),
             ),
@@ -393,6 +440,7 @@ mod tests {
             Source::Url(&url),
             None,
             &DownloadOptions::default(),
+            DownloadPrefs::default(),
             &[],
             paths(),
         ));
@@ -408,6 +456,7 @@ mod tests {
             Source::Url(&url),
             Some(3),
             &DownloadOptions::default(),
+            DownloadPrefs::default(),
             &[],
             paths(),
         ));
@@ -429,6 +478,7 @@ mod tests {
             Source::InfoJson(Path::new("/jobs/1/info.json")),
             Some(2),
             &options,
+            DownloadPrefs::default(),
             &[],
             paths(),
         ));
@@ -464,6 +514,7 @@ mod tests {
             Source::Url(&url),
             None,
             &options,
+            DownloadPrefs::default(),
             &[],
             paths(),
         ));
@@ -501,6 +552,7 @@ mod tests {
             Source::Url(&url),
             None,
             &clip,
+            DownloadPrefs::default(),
             &[],
             paths(),
         ));
@@ -509,5 +561,67 @@ mod tests {
         assert!(args.contains(&"--no-embed-chapters".to_owned()));
         assert!(!args.contains(&"--embed-subs".to_owned()));
         assert!(has_pair(&args, "-o", CLIP_TEMPLATE));
+    }
+
+    #[test]
+    fn name_styles_numbers_and_speed_limit() {
+        let url = Url::parse("https://example.com/v").unwrap();
+        let run = |options: &DownloadOptions, prefs: DownloadPrefs| {
+            strings(&download_args(
+                &tools(),
+                Source::Url(&url),
+                None,
+                options,
+                prefs,
+                &[],
+                paths(),
+            ))
+        };
+        let plain = DownloadOptions::default();
+        let prefs = |file_names, speed_limit| DownloadPrefs {
+            file_names,
+            speed_limit,
+        };
+
+        let args = run(&plain, DownloadPrefs::default());
+        assert!(has_pair(&args, "-o", OUTPUT_TEMPLATE));
+        assert!(!args.contains(&"--limit-rate".to_owned()));
+
+        let args = run(&plain, prefs(FileNameStyle::Title, Some(2048)));
+        assert!(has_pair(&args, "-o", TITLE_TEMPLATE));
+        assert!(has_pair(&args, "--limit-rate", "2048K"));
+
+        let numbered = DownloadOptions {
+            number: Some(crate::options::FileNumber { value: 7, width: 3 }),
+            ..DownloadOptions::default()
+        };
+        let args = run(&numbered, prefs(FileNameStyle::ChannelTitle, None));
+        assert!(has_pair(&args, "-o", &format!("007 - {CHANNEL_TEMPLATE}")));
+
+        let clip = DownloadOptions {
+            trim: Some(crate::options::TrimRange {
+                start: 0.0,
+                end: 30.0,
+                precise: false,
+            }),
+            ..numbered
+        };
+        let args = run(&clip, prefs(FileNameStyle::Title, None));
+        assert!(has_pair(&args, "-o", &format!("007 - {TITLE_CLIP_TEMPLATE}")));
+        let args = run(&clip, prefs(FileNameStyle::ChannelTitle, None));
+        assert!(has_pair(&args, "-o", &format!("007 - {CHANNEL_CLIP_TEMPLATE}")));
+
+        // Every style names the extension and keeps the title capped.
+        for template in [
+            OUTPUT_TEMPLATE,
+            CLIP_TEMPLATE,
+            TITLE_TEMPLATE,
+            TITLE_CLIP_TEMPLATE,
+            CHANNEL_TEMPLATE,
+            CHANNEL_CLIP_TEMPLATE,
+        ] {
+            assert!(template.ends_with(".%(ext)s"), "{template}");
+            assert!(template.contains("%(title)."), "{template}");
+        }
     }
 }

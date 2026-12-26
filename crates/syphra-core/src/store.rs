@@ -102,6 +102,8 @@ pub enum StatusFilter {
     All,
     /// Queued, running or paused.
     Active,
+    /// Completed, failed or cancelled.
+    Finished,
     Completed,
     Failed,
     Cancelled,
@@ -112,11 +114,33 @@ impl StatusFilter {
         match self {
             Self::All => &JobStatus::ALL,
             Self::Active => &[JobStatus::Queued, JobStatus::Running, JobStatus::Paused],
+            Self::Finished => &[JobStatus::Completed, JobStatus::Failed, JobStatus::Cancelled],
             Self::Completed => &[JobStatus::Completed],
             Self::Failed => &[JobStatus::Failed],
             Self::Cancelled => &[JobStatus::Cancelled],
         }
     }
+
+    /// How the jobs are listed, and what [`JobQuery::before`] compares with.
+    fn order(self) -> ListOrder {
+        match self {
+            Self::All => ListOrder::Created,
+            Self::Active => ListOrder::Queue,
+            Self::Finished | Self::Completed | Self::Failed | Self::Cancelled => {
+                ListOrder::Finished
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListOrder {
+    /// Newest first.
+    Created,
+    /// The order downloads run in: running, then waiting (next first), then paused.
+    Queue,
+    /// Most recently finished first.
+    Finished,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -128,7 +152,9 @@ pub struct JobQuery {
     pub filter: StatusFilter,
     /// Page size (at most [`MAX_PAGE`]; 0 means the maximum).
     pub limit: u32,
-    /// Only jobs created before this time (ms): the cursor for the next page.
+    /// The cursor for the next page (ms): only jobs created before this time, or
+    /// for the finished filters, jobs that finished before it. The active filter
+    /// has no pages: it lists up to [`MAX_PAGE`] jobs in queue order.
     pub before: Option<f64>,
 }
 
@@ -353,20 +379,51 @@ impl Store {
             values.push(Value::Text(pattern.clone()));
             values.push(Value::Text(pattern));
         }
-        if let Some(before) = query.before {
-            sql.push_str(" AND created_at < ?");
-            values.push(Value::Integer(before as i64));
+        let order = query.filter.order();
+        match (order, query.before) {
+            (ListOrder::Created, Some(before)) => {
+                sql.push_str(" AND created_at < ?");
+                values.push(Value::Integer(before as i64));
+            }
+            (ListOrder::Finished, Some(before)) => {
+                sql.push_str(&format!(" AND {FINISHED_KEY} < ?"));
+                values.push(Value::Integer(before as i64));
+            }
+            _ => {}
         }
         // One row past a full page is allowed: callers use it to tell if there's more.
         let limit = match query.limit {
             0 => MAX_PAGE,
             n => n.min(MAX_PAGE + 1),
         };
-        sql.push_str(&format!(" ORDER BY created_at DESC, id LIMIT {limit}"));
+        let order_by = match order {
+            ListOrder::Created => "created_at DESC, id".to_owned(),
+            ListOrder::Queue => "CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, \
+                 queued_at, created_at, id"
+                .to_owned(),
+            ListOrder::Finished => format!("{FINISHED_KEY} DESC, id"),
+        };
+        sql.push_str(&format!(" ORDER BY {order_by} LIMIT {limit}"));
 
         let conn = self.conn();
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(values), decode)?;
+        collect(rows)
+    }
+
+    /// The newest downloads of any of `urls` (whole videos, not playlist positions).
+    pub fn jobs_by_url(&self, urls: &[String], limit: u32) -> Result<Vec<JobRecord>, SyphraError> {
+        if urls.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; urls.len()].join(", ");
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM jobs WHERE url IN ({placeholders}) AND playlist_item IS NULL
+             ORDER BY created_at DESC, id LIMIT {}",
+            limit.min(MAX_PAGE)
+        ))?;
+        let rows = stmt.query_map(params_from_iter(urls), decode)?;
         collect(rows)
     }
 
@@ -426,6 +483,8 @@ impl Store {
 
 const COLUMNS: &str = "id, url, title, thumbnail, options, dest_dir, status, use_cookies, file_path, \
      file_size, error, created_at, updated_at, finished_at, queued_at, playlist_item";
+/// When a finished job finished (older rows without the time fall back to creation).
+const FINISHED_KEY: &str = "COALESCE(finished_at, created_at)";
 
 struct Encoded {
     options: String,
@@ -575,12 +634,13 @@ mod tests {
                 .collect()
         };
         assert_eq!(ids(JobQuery::default()), ["q2", "q1", "done", "fail"]);
+        // The active filter lists the queue in the order it runs.
         assert_eq!(
             ids(JobQuery {
                 filter: StatusFilter::Active,
                 ..JobQuery::default()
             }),
-            ["q2", "q1"]
+            ["q1", "q2"]
         );
         assert_eq!(
             ids(JobQuery {
@@ -624,6 +684,76 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["q1", "q2"]
         );
+    }
+
+    #[test]
+    fn queue_and_finished_orders() {
+        let store = Store::open_in_memory().unwrap();
+        let mut running = job("run", "running", JobStatus::Running, 50.0);
+        running.queued_at = 400.0;
+        let mut paused = job("pause", "paused", JobStatus::Paused, 10.0);
+        paused.queued_at = 5.0;
+        let mut moved = job("moved", "moved up", JobStatus::Queued, 300.0);
+        moved.queued_at = 100.0;
+        let waiting = job("wait", "waiting", JobStatus::Queued, 200.0);
+        // Finished long after it was created: listed by when it finished.
+        let mut late = job("late", "late", JobStatus::Completed, 1.0);
+        late.finished_at = Some(900.0);
+        let mut early = job("early", "early", JobStatus::Failed, 600.0);
+        early.finished_at = Some(700.0);
+        let mut legacy = job("legacy", "no finish time", JobStatus::Cancelled, 800.0);
+        legacy.finished_at = None;
+        store
+            .insert_jobs(&[running, paused, moved, waiting, late, early, legacy])
+            .unwrap();
+
+        let ids = |filter, before| -> Vec<String> {
+            store
+                .list_jobs(&JobQuery {
+                    filter,
+                    before,
+                    ..JobQuery::default()
+                })
+                .unwrap()
+                .into_iter()
+                .map(|j| j.id)
+                .collect()
+        };
+        assert_eq!(
+            ids(StatusFilter::Active, None),
+            ["run", "moved", "wait", "pause"]
+        );
+        assert_eq!(
+            ids(StatusFilter::Finished, None),
+            ["late", "legacy", "early"]
+        );
+        assert_eq!(ids(StatusFilter::Finished, Some(800.0)), ["early"]);
+        assert_eq!(ids(StatusFilter::Completed, None), ["late"]);
+        // A cursor means nothing to the queue order: it always lists from the start.
+        assert_eq!(ids(StatusFilter::Active, Some(1.0)).len(), 4);
+    }
+
+    #[test]
+    fn finds_earlier_downloads_of_a_link() {
+        let store = Store::open_in_memory().unwrap();
+        let mut entry = job("entry", "playlist position", JobStatus::Completed, 300.0);
+        entry.url = "https://example.com/same".into();
+        entry.playlist_item = Some(2);
+        let mut old = job("old", "first time", JobStatus::Completed, 100.0);
+        old.url = "https://example.com/same".into();
+        let mut new = job("new", "second time", JobStatus::Failed, 200.0);
+        new.url = "https://example.com/same".into();
+        store
+            .insert_jobs(&[entry, old, new, job("other", "other", JobStatus::Completed, 400.0)])
+            .unwrap();
+        let found: Vec<String> = store
+            .jobs_by_url(&["https://example.com/same".into()], 5)
+            .unwrap()
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        assert_eq!(found, ["new", "old"]);
+        assert!(store.jobs_by_url(&[], 5).unwrap().is_empty());
     }
 
     #[test]

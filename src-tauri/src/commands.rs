@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use syphra_core::{
     AppInfo, ChannelDetails, DependencyReport, DownloadRequest, ErrorCode, FetchResponse,
-    InstallProgress, InstalledTool, JobPage, JobQuery, JobStatus, JobUpdate, NewJob, ProbeResult,
-    Settings, SyphraError, Tool, ToolUpdate, fsutil, job, updater,
+    InstallProgress, InstalledTool, JobPage, JobQuery, JobRecord, JobStatus, JobUpdate, JobView,
+    NewJob, ProbeResult, Settings, SyphraError, Tool, ToolUpdate, fsutil, job, updater,
     url::{find_links, normalize_url},
     ytdlp,
     ytdlp::metadata::MAX_PLAYLIST_ENTRIES,
@@ -25,9 +25,20 @@ pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
     Ok(state.settings())
 }
 
+/// Save the settings. A new zoom is applied to the window right away.
 #[tauri::command]
-pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<Settings> {
-    state.save_settings(settings)
+pub async fn save_settings(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> CmdResult<Settings> {
+    let (saved, previous) = state.save_settings(settings)?;
+    if saved.zoom != previous.zoom
+        && let Err(e) = window.set_zoom(saved.zoom)
+    {
+        tracing::warn!(error = %e, "could not zoom the page");
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -213,13 +224,19 @@ pub async fn enqueue_downloads(
                 let url = normalize_url(&r.url).ok()?;
                 state.cached_probe(id, url.as_str())
             });
+            // A playlist's own folder inside the chosen one, with a name that is
+            // safe everywhere. Created when its first download starts.
+            let dest_dir = match r.subfolder.as_deref().and_then(fsutil::folder_name) {
+                Some(name) => Path::new(&r.dest_dir).join(name).display().to_string(),
+                None => r.dest_dir,
+            };
             NewJob {
                 url: r.url,
                 playlist_item: r.playlist_item,
                 title: r.title,
                 thumbnail: r.thumbnail,
                 options: r.options,
-                dest_dir: r.dest_dir,
+                dest_dir,
                 use_cookies: r.use_cookies,
                 info_json,
             }
@@ -227,6 +244,19 @@ pub async fn enqueue_downloads(
         .collect();
     let records = state.manager.enqueue(jobs)?;
     Ok(records.into_iter().map(|r| r.id).collect())
+}
+
+/// Earlier downloads of a link (the one entered, and the one the site reports),
+/// newest first, so the UI can mention a repeat before it is queued.
+#[tauri::command]
+pub async fn previous_downloads(
+    state: State<'_, AppState>,
+    urls: Vec<String>,
+) -> CmdResult<Vec<JobView>> {
+    if urls.len() > 4 {
+        return Err(SyphraError::invalid_options("too many links"));
+    }
+    state.manager.find_by_url(&urls)
 }
 
 #[tauri::command]
@@ -249,10 +279,60 @@ pub async fn retry_job(state: State<'_, AppState>, id: String) -> CmdResult<()> 
     state.manager.retry(&id)
 }
 
+/// Queue every failed download again; returns how many.
+#[tauri::command]
+pub async fn retry_failed(state: State<'_, AppState>) -> CmdResult<usize> {
+    state.manager.retry_failed()
+}
+
+/// Make a waiting download the next one to start.
+#[tauri::command]
+pub async fn move_job_to_front(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.manager.move_to_front(&id)
+}
+
 /// Delete from the history; returns the ids actually removed.
 #[tauri::command]
 pub async fn remove_jobs(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<String>> {
     state.manager.remove(&ids).await
+}
+
+/// Put back downloads removed in the last few minutes ("Undo"); returns their ids.
+#[tauri::command]
+pub async fn undo_remove(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<String>> {
+    state.manager.restore_removed(&ids)
+}
+
+fn job_record(state: &AppState, id: &str) -> CmdResult<JobRecord> {
+    state
+        .store
+        .get_job(id)?
+        .ok_or_else(|| SyphraError::new(ErrorCode::InvalidState, "no such download"))
+}
+
+/// Put a download's link on the clipboard. Only that text is written.
+#[tauri::command]
+pub async fn copy_job_link(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let url = job_record(&state, &id)?.url;
+    tauri::async_runtime::spawn_blocking(move || arboard::Clipboard::new()?.set_text(url))
+        .await
+        .map_err(|e| SyphraError::new(ErrorCode::Unknown, e.to_string()))?
+        .map_err(|e| SyphraError::new(ErrorCode::Unknown, format!("couldn't copy the link: {e}")))
+}
+
+/// Open a download's web page in the default browser. Only the link recorded for
+/// that download, and only if it is a web address.
+#[tauri::command]
+pub async fn open_job_page(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let url = normalize_url(&job_record(&state, &id)?.url)?;
+    run_blocking(move || tauri_plugin_opener::open_url(url.as_str(), None::<&str>))
+        .await
+        .map_err(|e| {
+            SyphraError::new(
+                ErrorCode::Unknown,
+                format!("couldn't open the browser: {}", e.message),
+            )
+        })
 }
 
 #[tauri::command]
@@ -328,10 +408,7 @@ pub async fn reveal_path(path: String) -> CmdResult<()> {
 /// recorded for that job, and only a video or audio file: nothing else is launched.
 #[tauri::command]
 pub async fn open_job_file(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    let job = state
-        .store
-        .get_job(&id)?
-        .ok_or_else(|| SyphraError::new(ErrorCode::InvalidState, "no such download"))?;
+    let job = job_record(&state, &id)?;
     let path = match (job.status, job.file_path) {
         (JobStatus::Completed, Some(path)) => PathBuf::from(path),
         _ => {

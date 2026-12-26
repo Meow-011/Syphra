@@ -489,6 +489,8 @@
     font-size: 13px;
     white-space: pre-line;
     overflow-wrap: anywhere;
+    /* Links and text in it can be copied. */
+    user-select: text;
   }
 
   .description.clamped {

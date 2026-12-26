@@ -1,19 +1,23 @@
-//! Desktop integration: progress on the taskbar button, a notification when the
-//! queue finishes, and a question before closing while downloads run.
+//! Desktop integration: the window's size and zoom, progress on the taskbar
+//! button, a notification when the queue finishes, and a question before closing
+//! while downloads run.
 //!
 //! All of it is driven from Rust, so the webview needs no extra permissions.
 
 use std::{
+    path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
 use tauri::{
-    AppHandle, Manager, Window, WindowEvent,
+    AppHandle, LogicalSize, Manager, Runtime, WebviewWindow, Window, WindowEvent,
+    plugin::TauriPlugin,
     window::{ProgressBarState, ProgressBarStatus},
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_window_state::StateFlags;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::state::{AppState, Finished};
@@ -45,6 +49,97 @@ pub fn show_main_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+// ---- window size, position and zoom ----
+
+const WINDOW_STATE_FILE: &str = "window-state.json";
+/// The first window: wide enough for the two-column layout (1200 px and up)...
+const FIRST_SIZE: (f64, f64) = (1360.0, 860.0);
+/// ...but no more of the screen than this...
+const SCREEN_SHARE: f64 = 0.92;
+/// ...and no less than the window's minimum size in tauri.conf.json.
+const MIN_SIZE: (f64, f64) = (760.0, 620.0);
+
+/// Remembers the window's size, position and whether it was maximized, from one
+/// run to the next. The plugin restores them as the window is created (it starts
+/// hidden) and saves them when Syphra quits.
+pub fn window_state_plugin<R: Runtime>() -> TauriPlugin<R> {
+    tauri_plugin_window_state::Builder::new()
+        .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+        .with_filename(window_state_file())
+        .build()
+}
+
+/// The file's name in the app's config folder. A debug build run with
+/// `SYPHRA_DATA_DIR` keeps it in that folder instead (an absolute path replaces the
+/// config folder), so trying things out doesn't move the real window.
+fn window_state_file() -> String {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("SYPHRA_DATA_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir)
+            .join(WINDOW_STATE_FILE)
+            .display()
+            .to_string();
+    }
+    WINDOW_STATE_FILE.to_owned()
+}
+
+fn has_saved_window(app: &AppHandle) -> bool {
+    let Ok(dir) = app.path().app_config_dir() else {
+        return false;
+    };
+    std::fs::read(dir.join(window_state_file()))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|states| states.get("main").is_some())
+}
+
+/// Size, zoom and show the main window, which starts hidden so none of this is
+/// seen. The first time it gets a size for the two-column layout, kept within
+/// the screen; later it opens as it was left, shrunk if the screen got smaller.
+pub fn open_main_window(app: &AppHandle, zoom: f64) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if let Err(e) = place_main_window(app, &window) {
+        tracing::debug!(error = %e, "could not size the window");
+    }
+    if zoom != 1.0
+        && let Err(e) = window.set_zoom(zoom)
+    {
+        tracing::debug!(error = %e, "could not zoom the page");
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn place_main_window(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+    if window.is_maximized()? {
+        return Ok(());
+    }
+    let Some(monitor) = window.current_monitor()?.or(window.primary_monitor()?) else {
+        return Ok(());
+    };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area().size.to_logical::<f64>(scale);
+    let outer = window.outer_size()?.to_logical::<f64>(scale);
+    let inner = window.inner_size()?.to_logical::<f64>(scale);
+    // The title bar and borders around the page.
+    let frame = (outer.width - inner.width, outer.height - inner.height);
+    let fit = |want: f64, room: f64, frame: f64, min: f64| want.min(room * SCREEN_SHARE - frame).max(min);
+    let wanted = if !has_saved_window(app) {
+        FIRST_SIZE
+    } else if outer.width > area.width || outer.height > area.height {
+        (inner.width, inner.height)
+    } else {
+        return Ok(());
+    };
+    window.set_size(LogicalSize::new(
+        fit(wanted.0, area.width, frame.0, MIN_SIZE.0),
+        fit(wanted.1, area.height, frame.1, MIN_SIZE.1),
+    ))?;
+    window.center()
 }
 
 // ---- taskbar ----

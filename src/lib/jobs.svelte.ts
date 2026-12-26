@@ -1,10 +1,13 @@
 // The download queue and history, kept in step with Rust through live updates.
 //
-// Rust owns the truth (SQLite + the job manager). This store shows one filtered,
-// paged slice of it: a list query, then live updates merged in as they arrive.
+// Rust owns the truth (SQLite + the job manager). This store shows what the current
+// tab asks for: the queue in the order it runs (all of it, up to 500), then
+// finished downloads, most recently finished first, a page at a time. Live updates
+// are merged in as they arrive.
 import { api, toSyphraError } from "./api";
 import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { JobRecord } from "./bindings/JobRecord";
+import type { JobStatus } from "./bindings/JobStatus";
 import type { JobUpdate } from "./bindings/JobUpdate";
 import type { JobView } from "./bindings/JobView";
 import type { StatusCounts } from "./bindings/StatusCounts";
@@ -12,7 +15,12 @@ import type { StatusFilter } from "./bindings/StatusFilter";
 import type { SyphraError } from "./bindings/SyphraError";
 
 const PAGE_SIZE = 100;
-const ACTIVE = new Set(["queued", "running", "paused"]);
+const ACTIVE = new Set<JobStatus>(["queued", "running", "paused"]);
+/** Running first, then waiting, then paused: the order Rust lists the queue in. */
+const RANK: Partial<Record<JobStatus, number>> = { running: 0, queued: 1, paused: 2 };
+/** How long "Undo" is offered after removing downloads. */
+const UNDO_MS = 8000;
+const NOTICE_MS = 3000;
 const EMPTY_COUNTS: StatusCounts = {
   all: 0,
   active: 0,
@@ -24,30 +32,104 @@ const EMPTY_COUNTS: StatusCounts = {
   cancelled: 0,
 };
 
+export function isActive(job: JobRecord): boolean {
+  return ACTIVE.has(job.status);
+}
+
 export function matchesFilter(job: JobRecord, filter: StatusFilter, search: string): boolean {
   const statusOk =
-    filter === "all" || (filter === "active" ? ACTIVE.has(job.status) : job.status === filter);
+    filter === "all" ||
+    (filter === "active" ? isActive(job) : filter === "finished" ? !isActive(job) : job.status === filter);
   if (!statusOk) return false;
   const q = search.trim().toLowerCase();
   return !q || job.title.toLowerCase().includes(q) || job.url.toLowerCase().includes(q);
 }
 
+function byId(a: JobRecord, b: JobRecord): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** The order downloads run in, as Rust lists it. */
+function queueOrder(a: JobView, b: JobView): number {
+  const x = a.job;
+  const y = b.job;
+  return (
+    (RANK[x.status] ?? 2) - (RANK[y.status] ?? 2) ||
+    x.queuedAt - y.queuedAt ||
+    x.createdAt - y.createdAt ||
+    byId(x, y)
+  );
+}
+
+/** Most recently finished first, as Rust lists it. */
+function finishedOrder(a: JobView, b: JobView): number {
+  const x = a.job;
+  const y = b.job;
+  return (y.finishedAt ?? y.createdAt) - (x.finishedAt ?? x.createdAt) || byId(x, y);
+}
+
+/** Downloads just removed, while they can still be put back. */
+export interface Undo {
+  ids: string[];
+  /** The title, when it was one download. */
+  title: string | null;
+}
+
+/** Cancelling deletes what's downloaded so far: worth asking first when there is some.
+ *  A paused download may have kept files from an earlier session, so it always asks. */
+export function cancelNeedsConfirm(view: JobView): boolean {
+  if (view.job.status === "paused") return true;
+  return view.job.status === "running" && (view.progress?.downloadedBytes ?? 0) > 0;
+}
+
 class JobStore {
-  items = $state<JobView[]>([]);
+  /** Queued, running and paused downloads, in the order they run. */
+  active = $state<JobView[]>([]);
+  /** The queue is longer than what's listed (it's listed up to 500). */
+  activeMore = $state(false);
+  /** Completed, failed and cancelled downloads, most recently finished first. */
+  finished = $state<JobView[]>([]);
+  /** Older finished downloads aren't loaded yet. */
+  hasMore = $state(false);
+  /** Everything listed, queue first. */
+  items = $derived([...this.active, ...this.finished]);
   counts = $state<StatusCounts>({ ...EMPTY_COUNTS });
   filter = $state<StatusFilter>("all");
   search = $state("");
-  hasMore = $state(false);
   loading = $state(false);
   /** The last failed action (pause, remove...), shown above the list. */
   error = $state<SyphraError | null>(null);
+  /** A failed action on one row (open, show in folder...), shown in that row. */
+  rowErrors = $state<Record<string, SyphraError>>({});
   /** Jobs asked to stop that haven't stopped yet. */
   stopping = $state<Record<string, "pause" | "cancel">>({});
+  /** The download whose row asks "cancel and delete what's downloaded?". */
+  confirmCancel = $state<string | null>(null);
+  undo = $state<Undo | null>(null);
+  /** A short message for the status bar ("Link copied"). */
+  notice = $state<string | null>(null);
+  /** Read out by screen readers when a download finishes or fails. */
+  announcement = $state("");
+
+  /** Each waiting download's place in line (0: starts next), when the whole queue is listed. */
+  positions = $derived.by(() => {
+    const places = new Map<string, number>();
+    if (this.search.trim()) return places;
+    let next = 0;
+    for (const view of this.active) {
+      if (view.job.status === "queued") places.set(view.job.id, next++);
+    }
+    return places;
+  });
 
   #loadSeq = 0;
   /** Updates that arrive while a list query is in flight, merged into its result. */
   #pending: Map<string, JobView | null> | null = null;
+  /** The last status seen of each job, to tell when one has just finished. */
+  #statuses = new Map<string, JobStatus>();
   #countsTimer: ReturnType<typeof setTimeout> | undefined;
+  #undoTimer: ReturnType<typeof setTimeout> | undefined;
+  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   async init(): Promise<void> {
     // Subscribe before listing so nothing that happens in between is missed.
@@ -69,29 +151,51 @@ class JobStore {
 
   /** Show new jobs: drop a filter or search that would hide them. */
   revealNew(): void {
-    if (this.filter === "all" || this.filter === "active") {
-      if (!this.search) return;
-    }
+    if ((this.filter === "all" || this.filter === "active") && !this.search) return;
     this.filter = "all";
     this.search = "";
     void this.load();
+  }
+
+  /** List the downloads of one link (search for it), to point one out. */
+  async showLink(url: string): Promise<void> {
+    this.filter = "all";
+    this.search = url;
+    await this.load();
+  }
+
+  find(id: string): JobView | undefined {
+    return this.active.find((v) => v.job.id === id) ?? this.finished.find((v) => v.job.id === id);
   }
 
   async load(): Promise<void> {
     const seq = ++this.#loadSeq;
     this.loading = true;
     this.#pending = new Map();
+    const search = this.search.trim() || null;
+    const filter = this.filter;
+    const finishedFilter: StatusFilter | null = filter === "all" ? "finished" : filter === "active" ? null : filter;
     try {
-      const page = await api.listJobs({
-        search: this.search.trim() || null,
-        filter: this.filter,
-        limit: PAGE_SIZE,
-        before: null,
-      });
+      const [queue, done] = await Promise.all([
+        filter === "all" || filter === "active"
+          ? api.listJobs({ search, filter: "active", limit: 0, before: null })
+          : null,
+        finishedFilter ? api.listJobs({ search, filter: finishedFilter, limit: PAGE_SIZE, before: null }) : null,
+      ]);
       if (seq !== this.#loadSeq) return;
-      this.items = this.mergePending(page.jobs);
-      this.counts = page.counts;
-      this.hasMore = page.hasMore;
+      this.active = queue?.jobs ?? [];
+      this.activeMore = queue?.hasMore ?? false;
+      this.finished = done?.jobs ?? [];
+      this.hasMore = done?.hasMore ?? false;
+      const counts = (queue ?? done)?.counts;
+      if (counts) this.counts = counts;
+      for (const view of this.items) this.#statuses.set(view.job.id, view.job.status);
+      const pending = this.#pending;
+      this.#pending = null;
+      for (const [id, view] of pending ?? []) {
+        if (view) this.place(view);
+        else this.drop(new Set([id]));
+      }
     } catch (error) {
       if (seq === this.#loadSeq) this.error = toSyphraError(error);
     } finally {
@@ -102,19 +206,21 @@ class JobStore {
     }
   }
 
+  /** The next page of finished downloads. */
   async loadMore(): Promise<void> {
-    const last = this.items.at(-1);
-    if (!last || !this.hasMore || this.loading) return;
+    const last = this.finished.at(-1);
+    const filter: StatusFilter = this.filter === "all" ? "finished" : this.filter;
+    if (!last || !this.hasMore || this.loading || filter === "active") return;
     this.loading = true;
     try {
       const page = await api.listJobs({
         search: this.search.trim() || null,
-        filter: this.filter,
+        filter,
         limit: PAGE_SIZE,
-        before: last.job.createdAt,
+        before: last.job.finishedAt ?? last.job.createdAt,
       });
-      const known = new Set(this.items.map((v) => v.job.id));
-      this.items.push(...page.jobs.filter((v) => !known.has(v.job.id)));
+      const known = new Set(this.finished.map((v) => v.job.id));
+      this.finished.push(...page.jobs.filter((v) => !known.has(v.job.id)));
       this.hasMore = page.hasMore;
     } catch (error) {
       this.error = toSyphraError(error);
@@ -123,29 +229,10 @@ class JobStore {
     }
   }
 
-  private mergePending(jobs: JobView[]): JobView[] {
-    const pending = this.#pending;
-    if (!pending?.size) return jobs;
-    const merged = jobs
-      .filter((v) => pending.get(v.job.id) !== null)
-      .map((v) => {
-        const newer = pending.get(v.job.id);
-        return newer && newer.job.updatedAt >= v.job.updatedAt ? newer : v;
-      })
-      .filter((v) => matchesFilter(v.job, this.filter, this.search));
-    const listed = new Set(merged.map((v) => v.job.id));
-    for (const [id, view] of pending) {
-      if (view && !listed.has(id) && matchesFilter(view.job, this.filter, this.search)) {
-        merged.push(view);
-      }
-    }
-    return merged.sort((a, b) => b.job.createdAt - a.job.createdAt);
-  }
-
   private apply(update: JobUpdate): void {
     switch (update.type) {
       case "progress": {
-        const item = this.items.find((v) => v.job.id === update.data.id);
+        const item = this.active.find((v) => v.job.id === update.data.id);
         if (item && item.job.status === "running") item.progress = update.data.progress;
         break;
       }
@@ -155,37 +242,74 @@ class JobStore {
         if (view.job.status !== "running" && view.job.id in this.stopping) {
           delete this.stopping[view.job.id];
         }
-        this.upsert(view);
+        if (this.confirmCancel === view.job.id && !isActive(view.job)) this.confirmCancel = null;
+        this.announce(view);
+        this.place(view);
         this.scheduleCounts();
         break;
       }
       case "removed": {
         const gone = new Set(update.data);
-        for (const id of gone) this.#pending?.set(id, null);
-        this.items = this.items.filter((v) => !gone.has(v.job.id));
+        for (const id of gone) {
+          this.#pending?.set(id, null);
+          this.#statuses.delete(id);
+        }
+        this.drop(gone);
         this.scheduleCounts();
         break;
       }
     }
   }
 
-  private upsert(view: JobView): void {
-    const index = this.items.findIndex((v) => v.job.id === view.job.id);
+  /** Put a job where it belongs in the lists shown, or take it out of them. */
+  private place(view: JobView): void {
+    const id = view.job.id;
+    const current = this.find(id);
+    if (current && view.job.updatedAt < current.job.updatedAt) return; // stale
+    const active = isActive(view.job);
+    const list = active ? this.active : this.finished;
+    const order = active ? queueOrder : finishedOrder;
     const visible = matchesFilter(view.job, this.filter, this.search);
-    if (index >= 0) {
-      const current = this.items[index];
-      if (view.job.updatedAt < current.job.updatedAt) return; // stale
-      if (visible) this.items[index] = view;
-      else this.items.splice(index, 1);
-      return;
+    // Still in the same place: replaced where it is.
+    const index = list.findIndex((v) => v.job.id === id);
+    if (visible && index >= 0) {
+      const before = list[index - 1];
+      const after = list[index + 1];
+      if ((!before || order(before, view) < 0) && (!after || order(view, after) < 0)) {
+        list[index] = view;
+        return;
+      }
     }
+    if (current) this.drop(new Set([id]));
     if (!visible) return;
-    const last = this.items.at(-1);
-    // Older than everything loaded: it belongs to a page not loaded yet.
-    if (this.hasMore && last && view.job.createdAt < last.job.createdAt) return;
-    const at = this.items.findIndex((v) => v.job.createdAt < view.job.createdAt);
-    if (at < 0) this.items.push(view);
-    else this.items.splice(at, 0, view);
+    // Read again: dropping replaces the lists.
+    const target = active ? this.active : this.finished;
+    const at = target.findIndex((v) => order(view, v) < 0);
+    if (at >= 0) target.splice(at, 0, view);
+    // After everything listed: it belongs to a part not loaded yet, if there is one.
+    else if (!(active ? this.activeMore : this.hasMore)) target.push(view);
+  }
+
+  private drop(ids: Set<string>): void {
+    if (this.active.some((v) => ids.has(v.job.id))) this.active = this.active.filter((v) => !ids.has(v.job.id));
+    if (this.finished.some((v) => ids.has(v.job.id))) {
+      this.finished = this.finished.filter((v) => !ids.has(v.job.id));
+    }
+  }
+
+  private announce(view: JobView): void {
+    const { id, status, title } = view.job;
+    const before = this.#statuses.get(id);
+    this.#statuses.set(id, status);
+    if (before !== "running") return;
+    if (status === "completed") this.say(`Download finished: ${title}`);
+    else if (status === "failed") this.say(`Download failed: ${title}`);
+  }
+
+  private say(text: string): void {
+    // Emptied first, so the same words are read out again.
+    this.announcement = "";
+    setTimeout(() => (this.announcement = text), 60);
   }
 
   /** Counts cover the whole history; refresh them shortly after changes settle. */
@@ -212,11 +336,33 @@ class JobStore {
     }
   }
 
-  enqueue(requests: DownloadRequest[]): Promise<boolean> {
-    return this.run(async () => {
-      await api.enqueueDownloads(requests);
+  /** An action on one row: its error shows in that row. */
+  private async runOn(view: JobView, action: () => Promise<unknown>): Promise<boolean> {
+    const id = view.job.id;
+    delete this.rowErrors[id];
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      this.rowErrors[id] = toSyphraError(error);
+      return false;
+    }
+  }
+
+  showNotice(text: string): void {
+    this.notice = text;
+    clearTimeout(this.#noticeTimer);
+    this.#noticeTimer = setTimeout(() => (this.notice = null), NOTICE_MS);
+  }
+
+  /** Resolves with the new jobs' ids, or null if they couldn't be added. */
+  async enqueue(requests: DownloadRequest[]): Promise<string[] | null> {
+    let ids: string[] | null = null;
+    await this.run(async () => {
+      ids = await api.enqueueDownloads(requests);
       this.revealNew();
     });
+    return ids;
   }
 
   async pause(view: JobView): Promise<void> {
@@ -229,8 +375,15 @@ class JobStore {
     return this.run(() => api.resumeJob(view.job.id));
   }
 
+  /** Cancel, or first ask in the row when something has been downloaded already. */
+  requestCancel(view: JobView): void {
+    if (cancelNeedsConfirm(view)) this.confirmCancel = view.job.id;
+    else void this.cancel(view);
+  }
+
   async cancel(view: JobView): Promise<void> {
     const id = view.job.id;
+    if (this.confirmCancel === id) this.confirmCancel = null;
     if (view.job.status === "running") this.stopping[id] = "cancel";
     if (!(await this.run(() => api.cancelJob(id)))) delete this.stopping[id];
   }
@@ -239,16 +392,62 @@ class JobStore {
     return this.run(() => api.retryJob(view.job.id));
   }
 
+  retryFailed(): Promise<boolean> {
+    return this.run(() => api.retryFailed());
+  }
+
+  moveToFront(view: JobView): Promise<boolean> {
+    return this.run(() => api.moveJobToFront(view.job.id));
+  }
+
   remove(view: JobView): Promise<boolean> {
-    return this.run(() => api.removeJobs([view.job.id]));
+    return this.run(async () => {
+      const ids = await api.removeJobs([view.job.id]);
+      this.offerUndo({ ids, title: view.job.title });
+    });
   }
 
   clearFinished(): Promise<boolean> {
-    return this.run(() => api.clearFinished());
+    return this.run(async () => {
+      const ids = await api.clearFinished();
+      this.offerUndo({ ids, title: null });
+    });
+  }
+
+  private offerUndo(undo: Undo): void {
+    clearTimeout(this.#undoTimer);
+    if (!undo.ids.length) return;
+    this.undo = undo;
+    this.#undoTimer = setTimeout(() => (this.undo = null), UNDO_MS);
+  }
+
+  async undoRemove(): Promise<void> {
+    const undo = this.undo;
+    if (!undo) return;
+    clearTimeout(this.#undoTimer);
+    this.undo = null;
+    await this.run(() => api.undoRemove(undo.ids));
+  }
+
+  open(view: JobView): Promise<boolean> {
+    return this.runOn(view, () => api.openJobFile(view.job.id));
+  }
+
+  reveal(view: JobView): Promise<boolean> {
+    const path = view.job.filePath;
+    return path ? this.runOn(view, () => api.revealPath(path)) : Promise.resolve(false);
+  }
+
+  async copyLink(view: JobView): Promise<void> {
+    if (await this.runOn(view, () => api.copyJobLink(view.job.id))) this.showNotice("Link copied");
+  }
+
+  openPage(view: JobView): Promise<boolean> {
+    return this.runOn(view, () => api.openJobPage(view.job.id));
   }
 
   pauseAll(): Promise<boolean> {
-    for (const view of this.items) {
+    for (const view of this.active) {
       if (view.job.status === "running") this.stopping[view.job.id] = "pause";
     }
     return this.run(() => api.pauseAll());

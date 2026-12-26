@@ -8,25 +8,30 @@
   import type { DownloadRequest } from "./lib/bindings/DownloadRequest";
   import type { ErrorCode } from "./lib/bindings/ErrorCode";
   import type { FetchResponse } from "./lib/bindings/FetchResponse";
+  import type { JobView } from "./lib/bindings/JobView";
   import type { SyphraError } from "./lib/bindings/SyphraError";
   import BatchPanel from "./lib/components/BatchPanel.svelte";
   import ConsentDialog from "./lib/components/ConsentDialog.svelte";
+  import ContextMenu from "./lib/components/ContextMenu.svelte";
   import DependencyNotice from "./lib/components/DependencyNotice.svelte";
   import ErrorBox from "./lib/components/ErrorBox.svelte";
   import Icon from "./lib/components/Icon.svelte";
   import IntroPanel from "./lib/components/IntroPanel.svelte";
   import JobList from "./lib/components/JobList.svelte";
-  import OptionsPanel from "./lib/components/OptionsPanel.svelte";
+  import OptionsPanel, { formatSummary } from "./lib/components/OptionsPanel.svelte";
   import PlaylistPicker from "./lib/components/PlaylistPicker.svelte";
   import SettingsDialog, { type SettingsTab } from "./lib/components/SettingsDialog.svelte";
   import StatusBar from "./lib/components/StatusBar.svelte";
   import StatusButton from "./lib/components/StatusButton.svelte";
   import VideoCard from "./lib/components/VideoCard.svelte";
   import VideoDetails from "./lib/components/VideoDetails.svelte";
-  import { jobs } from "./lib/jobs.svelte";
+  import { contextMenu } from "./lib/contextmenu.svelte";
+  import { formatDateTime, formatWhen } from "./lib/format";
+  import { isActive, jobs } from "./lib/jobs.svelte";
   import { plural, shortLink } from "./lib/messages";
   import { settings } from "./lib/settings.svelte";
   import { tools } from "./lib/tools.svelte";
+  import { ui } from "./lib/ui.svelte";
 
   /** Errors where signing in (cookies) is what helps. */
   const COOKIE_ERRORS: ErrorCode[] = ["loginRequired", "ageRestricted", "membersOnly", "botCheck"];
@@ -48,9 +53,9 @@
   let addedTimer: ReturnType<typeof setTimeout> | undefined;
   let folderError = $state<SyphraError | null>(null);
   let urlInput = $state<HTMLInputElement>();
+  /** An earlier download of the fetched video: still in the queue, or completed. */
+  let previous = $state<JobView | null>(null);
 
-  let settingsOpen = $state(false);
-  let settingsTab = $state<SettingsTab>("general");
   let appVersion = $state<string | null>(null);
   let consentOpen = $state(false);
   let afterConsent: (() => void) | null = null;
@@ -72,7 +77,10 @@
     playlist ? playlist.entries.filter((e) => e.available && selected.has(e.index)).length : 0,
   );
   const showCard = $derived(batch.active || fetching || info != null || fetchError != null);
-  const pasteKeys = $derived(tools.os === "macos" ? "⌘V" : "Ctrl+V");
+  const mod = $derived(tools.os === "macos" ? "⌘" : "Ctrl");
+  const pasteKeys = $derived(`${mod}${tools.os === "macos" ? "" : "+"}V`);
+  /** "MP4 · 1080p · ~245 MB", beside the Download button. */
+  const summary = $derived(options ? formatSummary(options, video) : "");
 
   const blockReason = $derived.by(() => {
     if (!tools.report) return tools.loading ? "Checking tools…" : "Couldn't check tools";
@@ -169,6 +177,7 @@
     fetching = true;
     fetchError = null;
     info = null;
+    previous = null;
     selected.clear();
     try {
       const response = await api.fetchInfo(target);
@@ -178,6 +187,8 @@
       // Playlists start with every available entry chosen.
       if (response.result.kind === "playlist") {
         for (const e of response.result.data.entries) if (e.available) selected.add(e.index);
+      } else {
+        void checkPrevious(seq, [target, response.result.data.webpageUrl]);
       }
     } catch (error) {
       if (seq === fetchSeq) {
@@ -189,6 +200,28 @@
     }
   }
 
+  /** Mention a video that's in the queue or was downloaded before, before it's added again. */
+  async function checkPrevious(seq: number, urls: string[]) {
+    let found: JobView[] = [];
+    try {
+      found = await api.previousDownloads([...new Set(urls)]);
+    } catch {
+      // Only a hint: without it the download works the same.
+    }
+    if (seq !== fetchSeq) return;
+    previous = found.find((v) => isActive(v.job)) ?? found.find((v) => v.job.status === "completed") ?? null;
+  }
+
+  /** Point out the earlier download in the queue: list that link's downloads, focus the row. */
+  async function showPrevious() {
+    const view = previous;
+    if (!view) return;
+    await jobs.showLink(view.job.url);
+    const row = await rowFor(view.job.id);
+    row?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    row?.focus({ preventScroll: true });
+  }
+
   /** Back to the empty state: no details, no list of links. */
   function closeCard() {
     if (batch.running) return;
@@ -197,6 +230,7 @@
     fetching = false;
     info = null;
     fetchError = null;
+    previous = null;
     selected.clear();
     url = "";
     urlInput?.focus();
@@ -291,7 +325,7 @@
 
   /** Ctrl+V with nothing editable focused pastes links too. */
   function onWindowPaste(event: ClipboardEvent) {
-    if (event.defaultPrevented || isEditable(event.target) || settingsOpen || consentOpen) return;
+    if (event.defaultPrevented || isEditable(event.target) || ui.settingsOpen || consentOpen) return;
     const text = event.clipboardData?.getData("text") ?? "";
     if (!text.trim() || !settings.value) return;
     event.preventDefault();
@@ -311,7 +345,7 @@
   }
 
   async function suggestFromClipboard() {
-    if (!settings.value?.suggestClipboardLinks || fetching || batch.running || settingsOpen) return;
+    if (!settings.value?.suggestClipboardLinks || fetching || batch.running || ui.settingsOpen) return;
     let links: string[];
     try {
       links = await api.clipboardLinks();
@@ -407,6 +441,12 @@
         },
       ];
     } else if (playlist) {
+      // Its own folder, the files numbered in playlist order: "01 - ...", or "001 - ..."
+      // for a playlist of a hundred or more.
+      const ownFolder = settings.value?.playlistFolder ?? true;
+      const last = Math.max(playlist.count ?? 0, ...playlist.entries.map((e) => e.index));
+      const width = Math.max(2, String(last).length);
+      const subfolder = ownFolder ? (playlist.title ?? playlist.id) : null;
       requests = playlist.entries
         .filter((e) => e.available && selected.has(e.index))
         .map((e) => ({
@@ -415,23 +455,35 @@
           title: e.title,
           thumbnail: e.thumbnail,
           probeId: null,
-          options: { ...opts, trim: null },
+          options: { ...opts, trim: null, ...(ownFolder ? { number: { value: e.index, width } } : {}) },
+          ...(subfolder ? { subfolder } : {}),
           ...common,
         }));
     }
     if (!requests.length) return;
     enqueuing = true;
-    const ok = await jobs.enqueue(requests);
+    const ids = await jobs.enqueue(requests);
     enqueuing = false;
-    if (!ok) return;
+    if (!ids) return;
     added = true;
     clearTimeout(addedTimer);
     addedTimer = setTimeout(() => (added = false), 1800);
     // Keep the details so another format can be queued; a paste replaces the link.
     urlInput?.select();
-    // Bring the new row into view, scrolling as little as possible.
-    await tick();
-    document.querySelector(".jobs .job")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    // Bring the new row into view (it may be far down the queue), scrolling as little as possible.
+    const row = ids[0] ? await rowFor(ids[0]) : null;
+    row?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  /** A job's row, once the list shows it (its update can arrive just after the reply). */
+  async function rowFor(id: string): Promise<HTMLElement | null> {
+    for (let i = 0; i < 20; i++) {
+      await tick();
+      const row = document.querySelector<HTMLElement>(`.jobs .job[data-id="${CSS.escape(id)}"]`);
+      if (row) return row;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return null;
   }
 
   async function chooseFolder() {
@@ -445,13 +497,110 @@
   }
 
   function openSettings(tab: SettingsTab) {
-    settingsTab = tab;
-    settingsOpen = true;
+    ui.openSettings(tab);
   }
+
+  // ---- keyboard, mouse wheel and right-click, for the whole window ----
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return;
+    const ctrl = tools.os === "macos" ? event.metaKey : event.ctrlKey;
+    if (!ctrl || event.altKey) return;
+    // Zooming works everywhere, dialogs included.
+    if (event.key === "=" || event.key === "+" || event.code === "NumpadAdd") {
+      event.preventDefault();
+      ui.stepZoom(1);
+      return;
+    }
+    if (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract") {
+      event.preventDefault();
+      ui.stepZoom(-1);
+      return;
+    }
+    if ((event.key === "0" || event.code === "Numpad0") && !event.shiftKey) {
+      event.preventDefault();
+      ui.setZoom(1);
+      return;
+    }
+    if (ui.settingsOpen || consentOpen || contextMenu.current || event.shiftKey) return;
+    switch (event.key.toLowerCase()) {
+      case "l":
+        if (!urlInput || urlInput.disabled) return;
+        urlInput.focus();
+        urlInput.select();
+        break;
+      case "enter":
+        // The button's own rules: nothing happens while it is greyed out.
+        if (!showCard || blockReason || enqueuing || batch.running) return;
+        requestDownload();
+        break;
+      case "f": {
+        const search = document.querySelector<HTMLInputElement>(".queue-search");
+        if (!search) return;
+        search.focus();
+        search.select();
+        break;
+      }
+      case ",":
+        ui.openSettings("general");
+        break;
+      case "z":
+        // Typing has its own undo.
+        if (!jobs.undo || isEditable(event.target)) return;
+        void jobs.undoRemove();
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
+
+  /** Ctrl + wheel zooms, a step per notch (a touchpad sends smaller steps, added up). */
+  let wheelTotal = 0;
+  function onWheel(event: WheelEvent) {
+    const ctrl = tools.os === "macos" ? event.metaKey : event.ctrlKey;
+    if (!ctrl) return;
+    event.preventDefault();
+    wheelTotal += event.deltaY;
+    if (Math.abs(wheelTotal) < 50) return;
+    ui.stepZoom(wheelTotal < 0 ? 1 : -1);
+    wheelTotal = 0;
+  }
+
+  /** The webview's own menu is off. Text fields keep the system's (cut, copy, paste);
+   *  selected text gets Copy. Queue rows have their own (JobList.svelte). */
+  function onContextMenu(event: MouseEvent) {
+    if (event.defaultPrevented || isEditable(event.target)) return;
+    event.preventDefault();
+    const text = window.getSelection()?.toString() ?? "";
+    if (!text.trim()) return;
+    contextMenu.show(event.clientX, event.clientY, [
+      {
+        label: "Copy",
+        icon: "copy",
+        keys: `${mod}${tools.os === "macos" ? "" : "+"}C`,
+        run: async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+          } catch {
+            document.execCommand("copy");
+          }
+        },
+      },
+    ], "Selected text");
+  }
+
+  onMount(() => {
+    // Not passive: it has to stop the page from scrolling while zooming.
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onWheel);
+  });
 </script>
 
 <svelte:window
   onfocus={() => void suggestFromClipboard()}
+  onkeydown={onKeyDown}
+  oncontextmenu={onContextMenu}
   onpaste={onWindowPaste}
   ondragenter={onDragEnter}
   ondragover={onDragOver}
@@ -621,46 +770,71 @@
                   allowTrim={!playlist && !batch.active}
                 />
               </div>
+            {/if}
 
-              <div class="part actions-row">
-                <Icon name="folder" size={16} class="folder-icon" />
-                <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
-                <span class="path" title={settings.destDir}>
-                  <span dir="ltr">{settings.destDir || "No folder chosen"}</span>
-                </span>
-                <button type="button" class="btn btn-xs" onclick={chooseFolder}>Change…</button>
-                <span class="spacer"></span>
-                {#if batch.running}
-                  <button type="button" class="btn btn-lg" onclick={() => batch.stop()}>
-                    <Icon name="pause" size={15} /> Stop adding
-                  </button>
-                {:else}
-                  {#if blockReason}
-                    <span class="reason">{blockReason}</span>
-                  {/if}
-                  <button
-                    type="button"
-                    class="btn btn-primary btn-lg"
-                    onclick={requestDownload}
-                    disabled={blockReason != null || enqueuing}
-                  >
-                    <Icon name={added ? "check" : "download"} />
-                    {added ? "Added to queue" : downloadLabel}
-                  </button>
-                {/if}
-              </div>
+            <!-- In here so its rule follows the parts above. -->
+            {#if video}
+              {#key video.id}
+                <VideoDetails {video} onClip={isLive ? undefined : clipChapter} />
+              {/key}
+            {/if}
+
+            {#if !fetchError}
               {#if folderError}
                 <div class="part">
                   <ErrorBox error={folderError} variant="compact" />
                 </div>
               {/if}
-            {/if}
-
-            <!-- In here so its rule follows the download row like the parts above. -->
-            {#if video}
-              {#key video.id}
-                <VideoDetails {video} onClip={isLive ? undefined : clipChapter} />
-              {/key}
+              <!-- Last, and pinned to the bottom of the column: the details scroll under it,
+                   so the folder and the Download button are always in reach. -->
+              <div class="part dock">
+                {#if previous && !batch.active}
+                  <p class="seen">
+                    <Icon name="info" size={14} />
+                    <span class="seen-text">
+                      {#if isActive(previous.job)}
+                        This video is already in the queue.
+                      {:else}
+                        You downloaded this video
+                        <span title={formatDateTime(previous.job.finishedAt ?? previous.job.createdAt)}
+                          >{formatWhen(previous.job.finishedAt ?? previous.job.createdAt)}</span
+                        >.
+                      {/if}
+                    </span>
+                    <button type="button" class="text-link seen-link" onclick={showPrevious}>Show</button>
+                  </p>
+                {/if}
+                <div class="actions-row">
+                  <Icon name="folder" size={16} class="folder-icon" />
+                  <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
+                  <span class="path selectable" title={settings.destDir}>
+                    <span dir="ltr">{settings.destDir || "No folder chosen"}</span>
+                  </span>
+                  <button type="button" class="btn btn-xs" onclick={chooseFolder}>Change…</button>
+                  <span class="spacer"></span>
+                  {#if batch.running}
+                    <button type="button" class="btn btn-lg" onclick={() => batch.stop()}>
+                      <Icon name="pause" size={15} /> Stop adding
+                    </button>
+                  {:else}
+                    {#if blockReason}
+                      <span class="reason">{blockReason}</span>
+                    {:else if summary}
+                      <span class="summary num" title="What will be downloaded">{summary}</span>
+                    {/if}
+                    <button
+                      type="button"
+                      class="btn btn-primary btn-lg"
+                      onclick={requestDownload}
+                      disabled={blockReason != null || enqueuing}
+                      title="{mod}{tools.os === 'macos' ? '' : '+'}Enter"
+                    >
+                      <Icon name={added ? "check" : "download"} />
+                      {added ? "Added to queue" : downloadLabel}
+                    </button>
+                  {/if}
+                </div>
+              </div>
             {/if}
           </section>
         {:else}
@@ -677,6 +851,9 @@
   </main>
 
   <StatusBar version={appVersion} onOpenSettings={openSettings} />
+  <!-- Read out by screen readers: a download finished or failed. In here, not after
+       the app, where its 1px box would make the page scroll. -->
+  <p class="sr-only" aria-live="polite">{jobs.announcement}</p>
 </div>
 
 {#if dragging}
@@ -689,7 +866,8 @@
   </div>
 {/if}
 
-<SettingsDialog bind:open={settingsOpen} bind:tab={settingsTab} />
+<SettingsDialog bind:open={ui.settingsOpen} bind:tab={ui.settingsTab} />
+<ContextMenu />
 <ConsentDialog bind:open={consentOpen} onAccept={acceptConsent} />
 
 <style>
@@ -1025,11 +1203,76 @@
     padding: 14px 0;
   }
 
+  /* The download bar: at the end of the column, held at the bottom of the view while
+     there is more above (the scroll box of the wide layout, or the window above the
+     status bar in the narrow one). Plain page colour behind it, a rule above. */
+  .dock {
+    position: sticky;
+    bottom: 33px;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 0 0;
+    border-top: 1px solid var(--hairline);
+    background: var(--bg);
+  }
+
+  /* Wide: the column is its own scroll box, ending at the status bar. Sticking
+     happens inside its padding, so -24px (its bottom padding) puts the bar right
+     at the bottom edge. (After the rule above, so it wins.) */
+  @media (min-width: 1200px) {
+    .dock {
+      bottom: -24px;
+    }
+  }
+
   .actions-row {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 0;
+    padding: 8px 0 12px;
+  }
+
+  .summary {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+
+  /* "You downloaded this video 3 days ago. Show" */
+  .seen {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 6px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .seen :global(svg) {
+    flex: none;
+    color: var(--accent-text);
+  }
+
+  .seen-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .seen-link {
+    flex: none;
+    color: var(--blood);
+    font-size: 13px;
+  }
+
+  .seen-link:hover {
+    color: var(--blood-hover);
   }
 
   .actions-row :global(.folder-icon) {

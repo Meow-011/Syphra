@@ -6,11 +6,12 @@
 //! progress (frequent, disposable) lives purely in memory.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, RwLock},
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -23,11 +24,15 @@ use crate::{
     fsutil,
     job::{self, JobOutcome, JobSpec, StopReason, StopSignal},
     network::NetworkOptions,
-    options::DownloadOptions,
+    options::{DownloadOptions, DownloadPrefs},
     store::{JobQuery, JobRecord, JobStatus, MAX_PAGE, StatusCounts, Store, now_ms},
     url::normalize_url,
     ytdlp::progress::ProgressSnapshot,
 };
+
+/// How long deleted jobs can be put back ("Undo"), and how many are kept for it.
+const TRASH_TTL: Duration = Duration::from_secs(10 * 60);
+const TRASH_CAPACITY: usize = 10_000;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 pub type ProgressFn = Arc<dyn Fn(ProgressSnapshot) + Send + Sync>;
@@ -110,10 +115,12 @@ pub trait Runner: Send + Sync + 'static {
     fn run(&self, job: JobRecord, ctx: RunContext) -> BoxFuture<JobOutcome>;
 }
 
-/// Runs jobs with yt-dlp, using the current tools and network settings.
+/// Runs jobs with yt-dlp, using the current tools, network settings and download
+/// preferences (file names, speed limit).
 pub struct YtDlpRunner {
     pub tools: Arc<ToolBox>,
     pub network: Arc<RwLock<NetworkOptions>>,
+    pub prefs: Arc<RwLock<DownloadPrefs>>,
 }
 
 impl Runner for YtDlpRunner {
@@ -124,6 +131,7 @@ impl Runner for YtDlpRunner {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        let prefs = *self.prefs.read().unwrap_or_else(|e| e.into_inner());
         Box::pin(async move {
             // Waits while a tool update is in progress; a pause or cancel still works.
             let acquired = tokio::select! {
@@ -151,6 +159,7 @@ impl Runner for YtDlpRunner {
                 url: &job.url,
                 playlist_item: job.playlist_item,
                 options: &job.options,
+                prefs,
                 network: &network,
                 use_cookies: job.use_cookies,
                 dest_dir: Path::new(&job.dest_dir),
@@ -182,12 +191,34 @@ struct State {
     prefetched: HashMap<String, String>,
     /// Where paused jobs stopped (this session only).
     paused_at: HashMap<String, ProgressSnapshot>,
+    /// Jobs deleted from the history lately, oldest first, for "Undo".
+    trash: Vec<Trashed>,
     shutting_down: bool,
 }
 
 struct Live {
     stop: StopSignal,
     progress: Option<ProgressSnapshot>,
+}
+
+struct Trashed {
+    at: Instant,
+    job: JobRecord,
+}
+
+impl State {
+    fn prune_trash(&mut self) {
+        self.trash.retain(|t| t.at.elapsed() < TRASH_TTL);
+    }
+
+    fn keep_in_trash(&mut self, jobs: Vec<JobRecord>) {
+        self.prune_trash();
+        let at = Instant::now();
+        self.trash
+            .extend(jobs.into_iter().map(|job| Trashed { at, job }));
+        let excess = self.trash.len().saturating_sub(TRASH_CAPACITY);
+        self.trash.drain(..excess);
+    }
 }
 
 fn invalid_state(message: &str) -> SyphraError {
@@ -215,6 +246,7 @@ impl JobManager {
                     live: HashMap::new(),
                     prefetched: HashMap::new(),
                     paused_at: HashMap::new(),
+                    trash: Vec::new(),
                     shutting_down: false,
                 }),
                 wake: Notify::new(),
@@ -612,6 +644,33 @@ impl JobManager {
         })
     }
 
+    /// Queue every failed download again, in the order they were queued before.
+    /// Returns how many went back into the queue.
+    pub fn retry_failed(&self) -> Result<usize, SyphraError> {
+        let failed = self.inner.store.jobs_with_status(&[JobStatus::Failed])?;
+        Ok(failed
+            .iter()
+            .filter(|job| self.retry(&job.id).is_ok())
+            .count())
+    }
+
+    /// Make a waiting download the next one to start.
+    pub fn move_to_front(&self, id: &str) -> Result<(), SyphraError> {
+        self.update(id, |_, job| {
+            if job.status != JobStatus::Queued {
+                return Err(invalid_state("only waiting downloads can be moved up"));
+            }
+            // Under the state lock, so the scheduler can't take the first one meanwhile.
+            match self.inner.store.next_queued()? {
+                Some(first) if first.id != job.id => {
+                    job.queued_at = first.queued_at - 1.0;
+                    Ok(true)
+                }
+                _ => Ok(false),
+            }
+        })
+    }
+
     pub async fn cancel(&self, id: &str) -> Result<(), SyphraError> {
         let mut drop_dir = false;
         self.update(id, |state, job| {
@@ -637,26 +696,29 @@ impl JobManager {
     }
 
     /// Delete jobs from the history. Running and queued jobs are skipped (cancel
-    /// them first); a paused job's partial files are deleted with it.
+    /// them first); a paused job's partial files are deleted with it. Downloaded
+    /// files are never touched. For a while the jobs can be put back with
+    /// [`Self::restore_removed`].
     pub async fn remove(&self, ids: &[String]) -> Result<Vec<String>, SyphraError> {
         let removable: Vec<String> = {
             let mut state = self.lock();
-            let removable: Vec<String> = ids
+            let records: Vec<JobRecord> = ids
                 .iter()
                 .filter(|id| !state.live.contains_key(id.as_str()))
-                .filter(|id| {
-                    matches!(
-                        self.inner.store.get_job(id),
-                        Ok(Some(job)) if job.status.is_finished() || job.status == JobStatus::Paused
-                    )
+                .filter_map(|id| match self.inner.store.get_job(id) {
+                    Ok(Some(job)) if job.status.is_finished() || job.status == JobStatus::Paused => {
+                        Some(job)
+                    }
+                    _ => None,
                 })
-                .cloned()
                 .collect();
+            let removable: Vec<String> = records.iter().map(|job| job.id.clone()).collect();
             self.inner.store.delete_jobs(&removable)?;
             for id in &removable {
                 state.paused_at.remove(id);
                 state.prefetched.remove(id);
             }
+            state.keep_in_trash(records);
             removable
         };
         for id in &removable {
@@ -666,6 +728,60 @@ impl JobManager {
             self.emit(JobUpdate::Removed(removable.clone()));
         }
         Ok(removable)
+    }
+
+    /// Put jobs deleted in the last few minutes back into the history ("Undo").
+    /// A paused job's partial files went with it, so it starts over when resumed.
+    /// Returns the ids put back.
+    pub fn restore_removed(&self, ids: &[String]) -> Result<Vec<String>, SyphraError> {
+        let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let restored = {
+            let mut state = self.lock();
+            state.prune_trash();
+            let (back, keep): (Vec<Trashed>, Vec<Trashed>) = std::mem::take(&mut state.trash)
+                .into_iter()
+                .partition(|t| wanted.contains(t.job.id.as_str()));
+            state.trash = keep;
+            let records: Vec<JobRecord> = back
+                .into_iter()
+                .map(|t| t.job)
+                .filter(|job| matches!(self.inner.store.get_job(&job.id), Ok(None)))
+                .collect();
+            if let Err(e) = self.inner.store.insert_jobs(&records) {
+                // Still undoable after a failed attempt.
+                state.keep_in_trash(records);
+                return Err(e);
+            }
+            records
+        };
+        for job in &restored {
+            self.upsert(self.view(job.clone(), None));
+        }
+        Ok(restored.into_iter().map(|job| job.id).collect())
+    }
+
+    /// The newest downloads of a link (any of `urls`, e.g. the one entered and the
+    /// one the site reports), so the UI can mention a repeat before it is queued.
+    pub fn find_by_url(&self, urls: &[String]) -> Result<Vec<JobView>, SyphraError> {
+        let mut normalized: Vec<String> = urls
+            .iter()
+            .filter_map(|u| normalize_url(u).ok())
+            .map(|u| u.to_string())
+            .collect();
+        normalized.dedup();
+        let jobs = self.inner.store.jobs_by_url(&normalized, 5)?;
+        let state = self.lock();
+        Ok(jobs
+            .into_iter()
+            .map(|job| {
+                let progress = state
+                    .live
+                    .get(&job.id)
+                    .and_then(|l| l.progress.clone())
+                    .or_else(|| state.paused_at.get(&job.id).cloned());
+                self.view(job, progress)
+            })
+            .collect())
     }
 
     /// Delete every completed, failed and cancelled job from the history.
@@ -941,6 +1057,80 @@ mod tests {
         wait_for(|| status(&m, &ids[1]) == JobStatus::Completed).await;
         wait_for(|| m.is_idle()).await;
         assert_eq!(m.activity().running, 0);
+    }
+
+    #[tokio::test]
+    async fn move_up_retry_failed_and_undo_removal() {
+        let (m, updates, _max_running, _tmp) = setup(1);
+        let ids: Vec<String> = m
+            .enqueue(vec![new_job("long"), new_job("w1"), new_job("w2"), new_job("w3")])
+            .unwrap()
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        wait_for(|| status(&m, &ids[0]) == JobStatus::Running).await;
+        let queue = |m: &JobManager| -> Vec<String> {
+            m.list(&JobQuery {
+                filter: crate::store::StatusFilter::Active,
+                ..JobQuery::default()
+            })
+            .unwrap()
+            .jobs
+            .into_iter()
+            .map(|v| v.job.id)
+            .collect()
+        };
+        assert_eq!(queue(&m), ids);
+
+        // The last one waiting moves to the front; moving the first is a no-op.
+        m.move_to_front(&ids[3]).unwrap();
+        assert_eq!(queue(&m), [0, 3, 1, 2].map(|i| ids[i].clone()));
+        m.move_to_front(&ids[3]).unwrap();
+        assert_eq!(queue(&m), [0, 3, 1, 2].map(|i| ids[i].clone()));
+        assert_eq!(
+            m.move_to_front(&ids[0]).unwrap_err().code,
+            ErrorCode::InvalidState,
+            "a running job isn't waiting"
+        );
+        // Freeing the slot starts the one moved up.
+        m.cancel(&ids[0]).await.unwrap();
+        wait_for(|| status(&m, &ids[3]) == JobStatus::Running).await;
+        m.cancel(&ids[3]).await.unwrap();
+        m.cancel(&ids[1]).await.unwrap();
+        m.cancel(&ids[2]).await.unwrap();
+
+        // Two failures, retried together, fail again.
+        let failed: Vec<String> = m
+            .enqueue(vec![new_job("fail"), new_job("fail")])
+            .unwrap()
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        wait_for(|| failed.iter().all(|id| status(&m, id) == JobStatus::Failed)).await;
+        assert_eq!(m.retry_failed().unwrap(), 2);
+        wait_for(|| failed.iter().all(|id| status(&m, id) == JobStatus::Failed)).await;
+
+        // Removed jobs come back with everything they had; unknown ids are ignored.
+        let before = m.store().get_job(&failed[0]).unwrap().unwrap();
+        assert_eq!(m.remove(&failed).await.unwrap().len(), 2);
+        assert!(m.store().get_job(&failed[0]).unwrap().is_none());
+        let mut asked = failed.clone();
+        asked.push("nope".into());
+        let seen = updates.lock().unwrap().len();
+        assert_eq!(m.restore_removed(&asked).unwrap(), failed);
+        assert_eq!(m.store().get_job(&failed[0]).unwrap().unwrap(), before);
+        assert!(m.restore_removed(&failed).unwrap().is_empty(), "only once");
+        // The UI hears about the jobs coming back.
+        assert!(updates.lock().unwrap()[seen..].iter().any(
+            |u| matches!(u, JobUpdate::Upsert(v) if v.job.id == failed[0] && v.job.status == JobStatus::Failed)
+        ));
+
+        // Earlier downloads of a link are found by it.
+        let found = m
+            .find_by_url(&["https://example.com/fail".into(), "not a link".into()])
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|v| v.job.status == JobStatus::Failed));
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 //! What to download and how: a format preset plus optional extras (resolution cap,
-//! time range, subtitles, embedded metadata and cover art).
+//! time range, subtitles, embedded metadata and cover art), and the preferences
+//! every download follows (file names, speed limit).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -11,6 +12,50 @@ pub const HEIGHT_CHOICES: [u32; 7] = [4320, 2160, 1440, 1080, 720, 480, 360];
 /// Longest clip range accepted (48 h: longer than any VOD we expect).
 const MAX_SECONDS: f64 = 48.0 * 3600.0;
 const MAX_SUBTITLE_LANGS: usize = 10;
+/// Largest file number accepted (playlists list at most a few thousand entries).
+const MAX_FILE_NUMBER: u32 = 99_999;
+
+/// How saved files are named. The id keeps names unique per video; without it, a
+/// second file with the same name gets " (1)" added instead of replacing the first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub enum FileNameStyle {
+    /// `Title [id].mp4`
+    #[default]
+    TitleId,
+    /// `Title.mp4`
+    Title,
+    /// `Channel - Title.mp4`
+    ChannelTitle,
+}
+
+/// Preferences every download follows, taken from the settings when it starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DownloadPrefs {
+    pub file_names: FileNameStyle,
+    /// The most one download may use, in KiB per second. `None`: no limit.
+    pub speed_limit: Option<u32>,
+}
+
+/// A number in front of the file name, so a playlist's files sort in its order:
+/// `03 - Title.mp4`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct FileNumber {
+    /// Usually the video's 1-based position in its playlist.
+    pub value: u32,
+    /// Digits to pad to: enough for the playlist's last position (2 gives `03`).
+    pub width: u8,
+}
+
+impl FileNumber {
+    /// The text that goes in front of the name: `"03 - "`.
+    pub fn prefix(self) -> String {
+        format!("{:0width$} - ", self.value, width = usize::from(self.width))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -29,6 +74,10 @@ pub struct DownloadOptions {
     pub embed_metadata: bool,
     /// The video's thumbnail as cover art.
     pub embed_thumbnail: bool,
+    /// Playlists saved in order: this number goes in front of the file name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub number: Option<FileNumber>,
 }
 
 impl Default for DownloadOptions {
@@ -41,6 +90,7 @@ impl Default for DownloadOptions {
             auto_subtitles: false,
             embed_metadata: true,
             embed_thumbnail: true,
+            number: None,
         }
     }
 }
@@ -83,6 +133,13 @@ impl DownloadOptions {
             return Err(SyphraError::invalid_options(format!(
                 "invalid subtitle language code: {bad:?}"
             )));
+        }
+        if let Some(n) = self.number {
+            let value_ok = (1..=MAX_FILE_NUMBER).contains(&n.value);
+            let width_ok = (1..=5).contains(&n.width);
+            if !(value_ok && width_ok) {
+                return Err(SyphraError::invalid_options("invalid file number"));
+            }
         }
         Ok(())
     }
@@ -176,6 +233,27 @@ mod tests {
             precise: false,
         });
         assert!(!o.wants_subtitles());
+    }
+
+    #[test]
+    fn file_numbers_pad_and_validate() {
+        let n = |value, width| FileNumber { value, width };
+        assert_eq!(n(3, 2).prefix(), "03 - ");
+        assert_eq!(n(12, 2).prefix(), "12 - ");
+        assert_eq!(n(7, 3).prefix(), "007 - ");
+        assert_eq!(n(1234, 2).prefix(), "1234 - ", "never cut short");
+        let mut o = DownloadOptions {
+            number: Some(n(3, 2)),
+            ..DownloadOptions::default()
+        };
+        assert!(o.validate().is_ok());
+        for bad in [n(0, 2), n(3, 0), n(3, 9), n(MAX_FILE_NUMBER + 1, 5)] {
+            o.number = Some(bad);
+            assert!(o.validate().is_err(), "{bad:?}");
+        }
+        // Left out of the JSON when there is none, so saved options stay as before.
+        let json = serde_json::to_string(&DownloadOptions::default()).unwrap();
+        assert!(!json.contains("number"));
     }
 
     #[test]

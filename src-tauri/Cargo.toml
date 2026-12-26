@@ -26,12 +26,21 @@ tauri-plugin-dialog = "2.8.4"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-window-state = "2.5.0"
 tokio = { version = "1.55.0", features = ["macros", "sync", "time"] }
 tokio-util = "0.7.20"
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 uuid = { version = "1.30.0", features = ["v4"] }
+
+# Keeping the computer awake while downloading (a power request, see awake.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Power",
+  "Win32_System_Threading",
+] }
 
 # Wayland sessions: read the clipboard natively, not only through XWayland.
 [target.'cfg(target_os = "linux")'.dependencies]

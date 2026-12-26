@@ -8,8 +8,8 @@ use std::{
 };
 
 use syphra_core::{
-    JobManager, JobStatus, JobUpdate, NetworkOptions, Settings, Store, SyphraError, ToolBox,
-    ToolUpdate, YtDlpRunner, queue::UpdateSink,
+    DownloadPrefs, JobManager, JobStatus, JobUpdate, NetworkOptions, Settings, Store, SyphraError,
+    ToolBox, ToolUpdate, YtDlpRunner, queue::UpdateSink,
 };
 use tauri::ipc::Channel;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -35,6 +35,8 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub tools: Arc<ToolBox>,
     pub network: Arc<RwLock<NetworkOptions>>,
+    /// File names and speed limit, read by each download as it starts.
+    prefs: Arc<RwLock<DownloadPrefs>>,
     pub manager: JobManager,
     settings: Mutex<Settings>,
     /// Where job updates go: the window's channel, replaced when the page reloads.
@@ -91,6 +93,7 @@ impl AppState {
         let settings = store.load_settings()?;
         let tools = Arc::new(ToolBox::new(data_dir.join("bin")));
         let network = Arc::new(RwLock::new(settings.network.clone()));
+        let prefs = Arc::new(RwLock::new(settings.download_prefs()));
         let jobs_dir = data_dir.join("jobs");
 
         let subscriber: Arc<Mutex<Option<Channel<JobUpdate>>>> = Arc::default();
@@ -116,6 +119,7 @@ impl AppState {
         let runner = Arc::new(YtDlpRunner {
             tools: tools.clone(),
             network: network.clone(),
+            prefs: prefs.clone(),
         });
         let manager = JobManager::new(
             store.clone(),
@@ -131,6 +135,7 @@ impl AppState {
             store,
             tools,
             network,
+            prefs,
             manager,
             settings: Mutex::new(settings),
             subscriber,
@@ -146,17 +151,19 @@ impl AppState {
         lock(&self.settings).clone()
     }
 
-    /// Validate, store and apply new settings.
-    pub fn save_settings(&self, settings: Settings) -> Result<Settings, SyphraError> {
+    /// Validate, store and apply new settings. Returns them with the previous ones
+    /// (the window's zoom is applied by the caller).
+    pub fn save_settings(&self, settings: Settings) -> Result<(Settings, Settings), SyphraError> {
         settings.validate()?;
         let mut current = lock(&self.settings);
         self.store.save_settings(&settings)?;
         *self.network.write().unwrap_or_else(|e| e.into_inner()) = settings.network.clone();
+        *self.prefs.write().unwrap_or_else(|e| e.into_inner()) = settings.download_prefs();
         if current.parallel_downloads != settings.parallel_downloads {
             self.manager.set_limit(settings.parallel_downloads);
         }
-        *current = settings.clone();
-        Ok(settings)
+        let previous = std::mem::replace(&mut *current, settings.clone());
+        Ok((settings, previous))
     }
 
     pub fn network(&self) -> NetworkOptions {

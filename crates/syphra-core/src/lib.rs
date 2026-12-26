@@ -26,7 +26,7 @@ pub use deps::{DependencyReport, ToolBox, ToolSource, ToolStatus, Toolchain};
 pub use error::{ErrorCode, SyphraError};
 pub use job::{CompletedInfo, DownloadRequest, JobOutcome, JobSpec, StopReason, StopSignal};
 pub use network::{Browser, CookieMode, CookieSource, NetworkOptions};
-pub use options::{DownloadOptions, TrimRange};
+pub use options::{DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, TrimRange};
 pub use preset::Preset;
 pub use queue::{
     Activity, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob, YtDlpRunner,

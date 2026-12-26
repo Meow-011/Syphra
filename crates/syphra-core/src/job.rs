@@ -26,7 +26,7 @@ use crate::{
     error::{ErrorCode, SyphraError},
     fsutil,
     network::{self, NetworkOptions},
-    options::DownloadOptions,
+    options::{DownloadOptions, DownloadPrefs},
     process::{self, StreamLine},
     url::normalize_url,
     ytdlp::{
@@ -63,6 +63,11 @@ pub struct DownloadRequest {
     /// See `PlaylistEntry::playlist_item`.
     #[serde(default)]
     pub playlist_item: Option<u32>,
+    /// Save into this folder inside `dest_dir` (a playlist's name). It is made safe
+    /// for a folder name first; a name with nothing usable left is ignored.
+    #[serde(default)]
+    #[ts(optional)]
+    pub subfolder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -135,6 +140,8 @@ pub struct JobSpec<'a> {
     /// Only this position of the playlist at `url` (see `PlaylistEntry::playlist_item`).
     pub playlist_item: Option<u32>,
     pub options: &'a DownloadOptions,
+    /// File names and speed limit from the settings.
+    pub prefs: DownloadPrefs,
     pub network: &'a NetworkOptions,
     /// Start with cookies (the probe needed them).
     pub use_cookies: bool,
@@ -317,6 +324,7 @@ async fn attempt(
         source,
         spec.playlist_item,
         spec.options,
+        spec.prefs,
         &network,
         paths,
     );

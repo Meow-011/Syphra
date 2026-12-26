@@ -1,3 +1,29 @@
+<script lang="ts" module>
+  import type { DownloadOptions as Options } from "../bindings/DownloadOptions";
+  import type { VideoInfo as Video } from "../bindings/VideoInfo";
+  import { formatBytes as bytes, formatClockPrecise as clock } from "../format";
+  import { heightShort as short, isAudioPreset as isAudio, presetTag } from "../messages";
+
+  /** What will be downloaded, in a few words: "MP4 · 1080p · ~245 MB". */
+  export function formatSummary(options: Options, video: Video | null): string {
+    const audio = isAudio(options.preset);
+    const cap = audio ? null : options.maxHeight;
+    const pick = video?.picks.find((e) => e.preset === options.preset && e.maxHeight === cap) ?? null;
+    const parts = [presetTag[options.preset]];
+    if (!audio) {
+      const height = pick?.height ?? options.maxHeight;
+      parts.push(height ? short(height) : "Highest");
+    }
+    const trim = options.trim;
+    if (trim) parts.push(`${clock(trim.start)}–${clock(trim.end)}`);
+    if (pick?.bytes != null) {
+      const share = trim && video?.duration ? Math.min(1, Math.max(0, (trim.end - trim.start) / video.duration)) : 1;
+      parts.push(`~${bytes(pick.bytes * share)}`);
+    }
+    return parts.join(" · ");
+  }
+</script>
+
 <script lang="ts">
   import type { DownloadOptions } from "../bindings/DownloadOptions";
   import type { FormatPick } from "../bindings/FormatPick";

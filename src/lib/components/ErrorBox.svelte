@@ -1,18 +1,21 @@
 <script lang="ts">
   import type { SyphraError } from "../bindings/SyphraError";
   import { errorText } from "../messages";
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
 
   let {
     error,
     label = "Error",
     variant = "block",
+    action,
   }: {
     error: SyphraError;
     /** What failed, in words: red alone can't say it, since red also marks what is selected. */
     label?: string;
     /** block: a tinted box. compact: a smaller box. inline: one line, for list rows. */
     variant?: "block" | "compact" | "inline";
+    /** Where the fix is (cookie settings, tools), on the inline line. */
+    action?: { label: string; icon: IconName; run: () => void } | null;
   } = $props();
 
   const text = $derived(errorText[error.code] ?? errorText.unknown);
@@ -52,6 +55,12 @@
         Details
         <Icon name="chevronDown" size={12} class={expanded ? "chev open" : "chev"} />
       </button>
+      {#if action}
+        <button type="button" class="fix" onclick={action.run}>
+          <Icon name={action.icon} size={13} />
+          {action.label}
+        </button>
+      {/if}
     </p>
     {#if expanded}
       <div class="more">
@@ -216,5 +225,31 @@
 
   .toggle :global(.chev.open) {
     transform: rotate(180deg);
+  }
+
+  /* Where to fix it, in the app's link red. */
+  .fix {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--blood);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .fix:hover {
+    color: var(--blood-hover);
+  }
+
+  /* The message and the technical details can be selected and copied. */
+  .message,
+  .what,
+  .hint {
+    user-select: text;
   }
 </style>

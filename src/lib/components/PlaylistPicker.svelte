@@ -3,6 +3,7 @@
   import type { PlaylistSummary } from "../bindings/PlaylistSummary";
   import { formatClock } from "../format";
   import { plural } from "../messages";
+  import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -64,6 +65,12 @@
 
   const totalDuration = $derived(
     available.filter((e) => selected.has(e.index)).reduce((sum, e) => sum + (e.duration ?? 0), 0),
+  );
+
+  const inFolder = $derived(settings.value?.playlistFolder ?? true);
+  /** "01", "001"...: as many digits as the playlist's last number needs, at least two. */
+  const firstNumber = $derived(
+    "1".padStart(Math.max(2, String(Math.max(total, ...playlist.entries.map((e) => e.index))).length), "0"),
   );
 </script>
 
@@ -130,6 +137,22 @@
     </button>
   {/if}
   <p class="tip muted">Shift-click to select a range of videos.</p>
+  <label class="check">
+    <input
+      type="checkbox"
+      checked={inFolder}
+      onchange={(e) => {
+        const on = e.currentTarget.checked;
+        void settings.update((d) => (d.playlistFolder = on));
+      }}
+    />
+    <span>
+      Save in a folder named after the playlist
+      <span class="muted block">
+        Files are numbered in playlist order, like “{firstNumber} - {playlist.entries[0]?.title ?? "First video"}”.
+      </span>
+    </span>
+  </label>
 </div>
 
 <style>
@@ -302,6 +325,26 @@
   }
 
   .tip {
+    font-size: 12.5px;
+  }
+
+  .check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13.5px;
+    cursor: pointer;
+  }
+
+  .check input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 3px 0 0;
+  }
+
+  .block {
+    display: block;
     font-size: 12.5px;
   }
 </style>

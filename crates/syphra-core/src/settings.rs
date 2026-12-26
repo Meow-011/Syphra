@@ -5,11 +5,19 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{error::SyphraError, network::NetworkOptions, options::DownloadOptions};
+use crate::{
+    error::SyphraError,
+    network::NetworkOptions,
+    options::{DownloadOptions, DownloadPrefs, FileNameStyle},
+};
 
 /// Downloads allowed at the same time. More than three mostly invites YouTube's
 /// rate limiting (bot checks) without finishing sooner.
 pub const MAX_PARALLEL: u32 = 3;
+/// Speed limits accepted, in KiB/s: 50 KiB/s up to about 1 GB/s.
+pub const SPEED_LIMIT_RANGE: std::ops::RangeInclusive<u32> = 50..=1_000_000;
+/// Interface sizes accepted (1.0 = 100%).
+pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -34,6 +42,18 @@ pub struct Settings {
     /// Offer links found in the clipboard when the window comes to the front. They
     /// are only offered, never fetched on their own.
     pub suggest_clipboard_links: bool,
+    /// How saved files are named.
+    pub file_names: FileNameStyle,
+    /// A playlist's videos go into a folder named after it, numbered in playlist
+    /// order ("01 - ..."). Chosen in the playlist view.
+    pub playlist_folder: bool,
+    /// The most each download may use, in KiB per second. `None`: no limit.
+    pub speed_limit: Option<u32>,
+    /// Keep the computer from going to sleep while downloads run. The screen can
+    /// still turn off.
+    pub keep_awake: bool,
+    /// Size of the whole interface: 1.0 is 100%.
+    pub zoom: f64,
 }
 
 impl Default for Settings {
@@ -48,6 +68,11 @@ impl Default for Settings {
             consent_accepted: false,
             notify_on_finish: true,
             suggest_clipboard_links: true,
+            file_names: FileNameStyle::default(),
+            playlist_folder: true,
+            speed_limit: None,
+            keep_awake: true,
+            zoom: 1.0,
         }
     }
 }
@@ -80,14 +105,41 @@ impl Settings {
                 "the download folder must be an absolute path",
             ));
         }
-        // A time range belongs to one video, never to the defaults.
+        // A time range or a file number belongs to one video, never to the defaults.
         if self.defaults.trim.is_some() {
             return Err(SyphraError::invalid_options(
                 "default options cannot include a time range",
             ));
         }
+        if self.defaults.number.is_some() {
+            return Err(SyphraError::invalid_options(
+                "default options cannot include a file number",
+            ));
+        }
+        if let Some(limit) = self.speed_limit
+            && !SPEED_LIMIT_RANGE.contains(&limit)
+        {
+            return Err(SyphraError::invalid_options(format!(
+                "the speed limit must be between {} and {} KiB/s",
+                SPEED_LIMIT_RANGE.start(),
+                SPEED_LIMIT_RANGE.end()
+            )));
+        }
+        if !ZOOM_RANGE.contains(&self.zoom) {
+            return Err(SyphraError::invalid_options(
+                "the zoom must be between 50% and 200%",
+            ));
+        }
         self.defaults.validate()?;
         self.network.validate()
+    }
+
+    /// What every download takes from these settings when it starts.
+    pub fn download_prefs(&self) -> DownloadPrefs {
+        DownloadPrefs {
+            file_names: self.file_names,
+            speed_limit: self.speed_limit,
+        }
     }
 }
 
@@ -101,8 +153,47 @@ mod tests {
         assert_eq!(s.parallel_downloads, 3);
         assert!(s.check_updates_on_start && !s.consent_accepted);
         // Settings saved before these existed turn them on.
-        assert!(s.notify_on_finish && s.suggest_clipboard_links);
+        assert!(s.notify_on_finish && s.suggest_clipboard_links && s.keep_awake && s.playlist_folder);
+        assert_eq!(s.file_names, FileNameStyle::TitleId);
+        assert_eq!((s.speed_limit, s.zoom), (None, 1.0));
         assert!(s.validate().is_ok());
+    }
+
+    #[test]
+    fn limits_zoom_and_defaults_are_checked() {
+        let ok = Settings {
+            speed_limit: Some(2048),
+            zoom: 1.25,
+            file_names: FileNameStyle::ChannelTitle,
+            ..Settings::default()
+        };
+        assert!(ok.validate().is_ok());
+        assert_eq!(
+            ok.download_prefs(),
+            DownloadPrefs {
+                file_names: FileNameStyle::ChannelTitle,
+                speed_limit: Some(2048),
+            }
+        );
+        for bad in [
+            Settings {
+                speed_limit: Some(10),
+                ..Settings::default()
+            },
+            Settings {
+                zoom: 3.0,
+                ..Settings::default()
+            },
+            Settings {
+                zoom: f64::NAN,
+                ..Settings::default()
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+        let mut numbered = Settings::default();
+        numbered.defaults.number = Some(crate::options::FileNumber { value: 1, width: 2 });
+        assert!(numbered.validate().is_err());
     }
 
     #[test]

@@ -1,7 +1,15 @@
+<script lang="ts" module>
+  /** "2nd", "3rd", "11th", "21st". */
+  export function ordinal(n: number): string {
+    const tens = n % 100;
+    const suffix = tens >= 11 && tens <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th");
+    return `${n}${suffix}`;
+  }
+</script>
+
 <script lang="ts">
-  import { api, toSyphraError } from "../api";
+  import type { ErrorCode } from "../bindings/ErrorCode";
   import type { JobView } from "../bindings/JobView";
-  import type { SyphraError } from "../bindings/SyphraError";
   import {
     formatBytes,
     formatClock,
@@ -13,10 +21,27 @@
   } from "../format";
   import { jobs } from "../jobs.svelte";
   import { heightShort, isAudioPreset, postprocessorText, presetTag, stageText } from "../messages";
+  import { settings } from "../settings.svelte";
+  import { ui } from "../ui.svelte";
   import ErrorBox from "./ErrorBox.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
 
-  let { view }: { view: JobView } = $props();
+  let {
+    view,
+    position = null,
+    tabbable = false,
+  }: {
+    view: JobView;
+    /** Place in line of a waiting download (0: starts next), when known. */
+    position?: number | null;
+    /** The row reached with Tab (the others with the arrow keys). */
+    tabbable?: boolean;
+  } = $props();
+
+  /** Errors where signing in (cookies) is what helps. */
+  const COOKIE_ERRORS: ErrorCode[] = ["loginRequired", "ageRestricted", "membersOnly", "botCheck"];
+  /** Errors a newer yt-dlp or a missing tool can explain. */
+  const TOOL_ERRORS: ErrorCode[] = ["dependencyMissing", "ffmpegMissing", "forbidden", "unknown"];
 
   const job = $derived(view.job);
   const progress = $derived(view.progress);
@@ -25,6 +50,46 @@
   const active = $derived(job.status === "queued" || job.status === "running" || job.status === "paused");
   const fileName = $derived(job.filePath?.split(/[\\/]/).pop() ?? "");
   const missingFile = $derived(job.status === "completed" && view.fileExists === false);
+  const confirming = $derived(jobs.confirmCancel === job.id);
+  const rowError = $derived(jobs.rowErrors[job.id]);
+  const placeText = $derived(
+    position == null ? "Waiting" : position === 0 ? "Starts next" : `${ordinal(position + 1)} in line`,
+  );
+
+  /** Where a failed download's fix is, if Syphra has a place for it. */
+  const fix = $derived.by((): { label: string; icon: IconName; run: () => void } | null => {
+    const code = job.status === "failed" ? job.error?.code : undefined;
+    if (!code) return null;
+    const cookiesOff = settings.value?.network.cookieMode === "off";
+    if ((COOKIE_ERRORS.includes(code) && cookiesOff) || code === "cookiesUnavailable") {
+      return { label: "Cookie settings", icon: "cookie", run: () => ui.openSettings("network") };
+    }
+    if (code === "geoBlocked" || code === "proxy") {
+      return { label: "Network settings", icon: "globe", run: () => ui.openSettings("network") };
+    }
+    if (TOOL_ERRORS.includes(code)) {
+      return { label: "Check tools", icon: "wrench", run: () => ui.openSettings("tools") };
+    }
+    return null;
+  });
+
+  let confirmButton = $state<HTMLButtonElement>();
+  let row = $state<HTMLElement>();
+
+  // The question takes the focus, so Enter answers it and Esc keeps the download.
+  $effect(() => {
+    if (confirming) confirmButton?.focus();
+  });
+
+  function keep() {
+    jobs.confirmCancel = null;
+    row?.focus();
+  }
+
+  function onDoubleClick(event: MouseEvent) {
+    if ((event.target as HTMLElement).closest("button, a, input")) return;
+    if (job.status === "completed" && !missingFile) void jobs.open(view);
+  }
 
   /** "MP4 · 1080p · Trim 1:00–2:00" */
   const format = $derived.by(() => {
@@ -54,20 +119,37 @@
   const percent = $derived(progress?.percent ?? null);
   const when = $derived(formatWhen(job.finishedAt ?? job.createdAt));
 
-  let localError = $state<SyphraError | null>(null);
   let thumbFailed = $state(false);
-
-  async function attempt(action: () => Promise<unknown>) {
-    localError = null;
-    try {
-      await action();
-    } catch (error) {
-      localError = toSyphraError(error);
-    }
-  }
 </script>
 
-<article class={["job", { failed: job.status === "failed" }]} data-status={job.status}>
+{#snippet confirmCancel()}
+  <p class="confirm">
+    <span class="confirm-text">Cancel and delete what's downloaded so far?</span>
+    <button type="button" class="btn btn-xs danger" bind:this={confirmButton} onclick={() => jobs.cancel(view)}>
+      Cancel download
+    </button>
+    <button type="button" class="btn btn-xs" onclick={keep}>Keep</button>
+  </p>
+{/snippet}
+
+<!-- Focusable for the queue's keyboard keys (JobList.svelte handles them). -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<article
+  class={["job", { failed: job.status === "failed" }]}
+  data-status={job.status}
+  data-id={job.id}
+  tabindex={tabbable ? 0 : -1}
+  aria-label={job.title}
+  bind:this={row}
+  ondblclick={onDoubleClick}
+  onkeydown={(e) => {
+    if (confirming && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      keep();
+    }
+  }}
+>
   <div class="thumb">
     {#if job.thumbnail && !thumbFailed}
       <img src={job.thumbnail} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={() => (thumbFailed = true)} />
@@ -95,32 +177,40 @@
       >
         <div class="fill" style:width={percent != null ? `${percent}%` : null}></div>
       </div>
-      <p class="facts num">
-        <span class="strong">{stageLine}</span>
-        {#if downloading && progress}
-          <span>{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
-          <span>{formatSpeed(progress.speed)}</span>
-          <span>{formatClock(progress.eta)} left</span>
-        {:else if progress?.totalBytes}
-          <span>{formatBytes(progress.totalBytes)}</span>
-        {/if}
-        <span class="fit" title={format}>{format}</span>
-      </p>
+      {#if confirming}
+        {@render confirmCancel()}
+      {:else}
+        <p class="facts num">
+          <span class="strong">{stageLine}</span>
+          {#if downloading && progress}
+            <span>{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
+            <span>{formatSpeed(progress.speed)}</span>
+            <span>{formatClock(progress.eta)} left</span>
+          {:else if progress?.totalBytes}
+            <span>{formatBytes(progress.totalBytes)}</span>
+          {/if}
+          <span class="fit" title={format}>{format}</span>
+        </p>
+      {/if}
     {:else if job.status === "paused"}
       {#if percent != null}
         <div class="bar paused"><div class="fill" style:width="{percent}%"></div></div>
       {/if}
-      <p class="facts num">
-        <span class="paused-label"><Icon name="pause" size={12} /> Paused</span>
-        {#if progress?.totalBytes}
-          <span>{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
-        {/if}
-        <span class="fit" title={format}>{format}</span>
-      </p>
+      {#if confirming}
+        {@render confirmCancel()}
+      {:else}
+        <p class="facts num">
+          <span class="paused-label"><Icon name="pause" size={12} /> Paused</span>
+          {#if progress?.totalBytes}
+            <span>{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
+          {/if}
+          <span class="fit" title={format}>{format}</span>
+        </p>
+      {/if}
     {:else if job.status === "queued"}
       <p class="facts num">
         <span class="strong"><Icon name="clock" size={13} /> Queued</span>
-        <span>Starts when a slot is free</span>
+        <span class="place">{placeText}</span>
         <span class="fit" title={format}>{format}</span>
       </p>
     {:else if job.status === "completed"}
@@ -136,7 +226,7 @@
         <span title={formatDateTime(job.finishedAt ?? job.createdAt)}>{when}</span>
       </p>
     {:else if job.status === "failed" && job.error}
-      <ErrorBox error={job.error} variant="inline" />
+      <ErrorBox error={job.error} variant="inline" action={fix} />
     {:else if job.status === "cancelled"}
       <p class="facts num">
         <span class="strong">Cancelled</span>
@@ -144,13 +234,24 @@
         <span title={formatDateTime(job.finishedAt ?? job.createdAt)}>{when}</span>
       </p>
     {/if}
-    {#if localError}
-      <ErrorBox error={localError} variant="inline" />
+    {#if rowError}
+      <ErrorBox error={rowError} variant="inline" />
     {/if}
   </div>
 
   <div class="actions">
     {#if active}
+      {#if job.status === "queued" && position != null && position > 0}
+        <button
+          type="button"
+          class="btn btn-ghost btn-icon"
+          onclick={() => jobs.moveToFront(view)}
+          title="Move to top (start next)"
+          aria-label="Move to top"
+        >
+          <Icon name="arrowUp" size={16} />
+        </button>
+      {/if}
       {#if job.status === "paused"}
         <button type="button" class="btn btn-sm" onclick={() => jobs.resume(view)}>
           <Icon name="play" size={13} /> Resume
@@ -170,8 +271,8 @@
       <button
         type="button"
         class="btn btn-ghost btn-icon"
-        onclick={() => jobs.cancel(view)}
-        disabled={stopping === "cancel"}
+        onclick={() => jobs.requestCancel(view)}
+        disabled={stopping === "cancel" || confirming}
         title="Cancel"
         aria-label="Cancel"
       >
@@ -179,13 +280,13 @@
       </button>
     {:else}
       {#if job.status === "completed" && !missingFile}
-        <button type="button" class="btn btn-sm" onclick={() => attempt(() => api.openJobFile(job.id))}>
+        <button type="button" class="btn btn-sm" onclick={() => jobs.open(view)}>
           <Icon name="play" size={13} /> Open
         </button>
         <button
           type="button"
           class="btn btn-ghost btn-icon"
-          onclick={() => job.filePath && attempt(() => api.revealPath(job.filePath!))}
+          onclick={() => jobs.reveal(view)}
           title="Show in folder"
           aria-label="Show in folder"
         >
@@ -219,6 +320,45 @@
     border-top: 1px solid var(--divider);
     /* Room above the row when it is scrolled into view after "download". */
     scroll-margin: 16px;
+  }
+
+  /* Reached with the keyboard: a ring inside the row, which the list would cut off outside. */
+  .job:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .place {
+    color: var(--text-2);
+  }
+
+  /* "Cancel and delete what's downloaded so far?" in place of the row's facts. */
+  .confirm {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12.5px;
+  }
+
+  .confirm-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+  }
+
+  .confirm .btn {
+    flex: none;
+  }
+
+  .danger {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+
+  .danger:hover:not(:disabled) {
+    background: var(--danger-soft);
   }
 
   .job:first-child {

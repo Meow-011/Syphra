@@ -41,6 +41,8 @@
   });
 
   const versions = $derived([version ? `Syphra ${version}` : null, ytDlp].filter(Boolean).join(" · "));
+  const mod = $derived(tools.os === "macos" ? "⌘" : "Ctrl");
+  const undoCount = $derived(jobs.undo?.ids.length ?? 0);
 </script>
 
 <footer class="statusbar">
@@ -49,7 +51,26 @@
       <span class={["light", { on: jobs.counts.running > 0 }]} aria-hidden="true"></span>
       {activity}
     </p>
-    {#if versions}
+    <!-- What just happened, for a few seconds, in place of the versions. -->
+    <div class="message" role="status">
+      {#if jobs.undo}
+        <p class="said">
+          <span class="said-text">
+            {#if undoCount === 1 && jobs.undo.title}
+              Removed “{jobs.undo.title}”
+            {:else}
+              Removed <span class="num">{undoCount}</span> downloads
+            {/if}
+          </span>
+          <button type="button" class="text-link link undo" onclick={() => jobs.undoRemove()} title="{mod}+Z">
+            Undo
+          </button>
+        </p>
+      {:else if jobs.notice}
+        <p class="said"><Icon name="check" size={13} /> {jobs.notice}</p>
+      {/if}
+    </div>
+    {#if versions && !jobs.undo && !jobs.notice}
       <p class="versions num">{versions}</p>
     {/if}
     <span class="spacer"></span>
@@ -114,6 +135,41 @@
     padding-left: 16px;
     border-left: 1px solid var(--hairline);
     line-height: 14px;
+  }
+
+  /* A box of its own (not display: contents), so screen readers keep its role. */
+  .message {
+    display: flex;
+    min-width: 0;
+  }
+
+  /* "Removed ... Undo": plain text on the bar, set off by the same rule as the versions. */
+  .said {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding-left: 16px;
+    border-left: 1px solid var(--hairline);
+    line-height: 14px;
+    color: var(--text-2);
+  }
+
+  .said :global(svg) {
+    flex: none;
+    color: var(--ok);
+  }
+
+  .said-text {
+    min-width: 0;
+    max-width: 420px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .undo {
+    flex: none;
+    font-weight: 600;
   }
 
   .spacer {
