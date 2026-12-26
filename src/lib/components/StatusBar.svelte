@@ -206,10 +206,4 @@
       display: none;
     }
   }
-
-  @media (max-width: 820px) {
-    .inner {
-      padding: 0 16px;
-    }
-  }
 </style>

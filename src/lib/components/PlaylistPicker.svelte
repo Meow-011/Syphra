@@ -197,10 +197,11 @@
     font-size: 13px;
   }
 
+  /* Reaches 4px past the edge, no more: the page keeps 8px there (App.svelte). */
   .close {
     flex: none;
     align-self: flex-start;
-    margin: -6px -6px 0 0;
+    margin: -6px -4px 0 0;
   }
 
   .note {

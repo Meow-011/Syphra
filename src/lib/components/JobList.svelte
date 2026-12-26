@@ -208,17 +208,11 @@
     min-height: 100%;
   }
 
-  .rows {
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    overflow: hidden;
-  }
-
   /* "Active" over the queue on the All tab, and "Today", "Yesterday" or "Earlier"
-     over the finished downloads. */
+     over the finished downloads. The rows under them sit straight on the page,
+     with no box around them (JobCard.svelte). */
   .group {
-    margin: 4px 2px -4px;
+    margin: 4px 0 -4px;
     color: var(--muted);
     font-size: 12px;
     font-weight: 600;
@@ -227,7 +221,6 @@
 
   .more-waiting {
     margin-top: -4px;
-    padding-left: 2px;
     font-size: 12.5px;
   }
 
@@ -237,9 +230,6 @@
     align-items: center;
     gap: 4px;
     padding: 32px 24px;
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
     text-align: center;
   }
 

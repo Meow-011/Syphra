@@ -264,9 +264,10 @@
     overflow-wrap: anywhere;
   }
 
+  /* Reaches 4px past the edge, no more: the page keeps 8px there (App.svelte). */
   .close {
     flex: none;
-    margin: -2px -6px 0 0;
+    margin: -2px -4px 0 0;
   }
 
   /* ---- channel ---- */

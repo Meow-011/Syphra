@@ -78,13 +78,15 @@
 </div>
 
 <style>
-  /* Last in the column, and held at the bottom of the view while there is more
-     above (the column's scroll box in the wide layout, the window above the status
-     bar in the narrow one): the details scroll under it, so the folder and the
-     Download button are always in reach. Plain page colour behind it, a rule above. */
+  /* Last in the column, and held at the bottom of the scroll box while there is
+     more above (the link column's in the wide layout, the whole page's in the
+     narrow one; both end at the status bar): the details scroll under it, so the
+     folder and the Download button are always in reach. Sticking happens inside
+     the box's padding, so -24px (its bottom padding, App.svelte) puts the bar
+     right at the bottom edge. Plain page colour behind it, a rule above. */
   .dock {
     position: sticky;
-    bottom: 33px;
+    bottom: -24px;
     z-index: 4;
     display: flex;
     flex-direction: column;
@@ -92,15 +94,6 @@
     padding: 4px 0 0;
     border-top: 1px solid var(--hairline);
     background: var(--bg);
-  }
-
-  /* Wide: the column is its own scroll box, ending at the status bar. Sticking
-     happens inside its padding, so -24px (its bottom padding, App.svelte) puts the
-     bar right at the bottom edge. (After the rule above, so it wins.) */
-  @media (min-width: 1200px) {
-    .dock {
-      bottom: -24px;
-    }
   }
 
   .actions-row {

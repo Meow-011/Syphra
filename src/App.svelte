@@ -110,13 +110,17 @@
   .app {
     /* Width of the page: one centered column, or two columns on wide windows. */
     --page: 920px;
-    min-height: 100vh;
+    /* The window itself never scrolls. What is between the top bar and the
+       status bar does, so no scrollbar runs past the two bars. */
+    height: 100vh;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
   }
 
   main {
     flex: 1;
+    min-height: 0;
     width: 100%;
     max-width: var(--page);
     margin: 0 auto;
@@ -124,6 +128,14 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  /* Positioned, so the visually hidden labels and inputs in here (.sr-only, placed
+     absolutely) are laid out inside the scroll box. Otherwise they belong to the
+     window, and one below the fold makes the whole window scroll. */
+  .compose,
+  .queue {
+    position: relative;
   }
 
   .compose {
@@ -143,10 +155,27 @@
     border-top: 1px solid var(--hairline);
   }
 
-  @media (max-width: 820px) {
+  /* ---- narrow windows: one column, scrolling between the two bars ---- */
+
+  @media (width < 1200px) {
+    /* The scroll box spans the window, so its scrollbar runs down the window's
+       edge. The side padding centres the page in it, the scrollbar's 12px coming
+       out of the right side, so the cards still line up with the top bar. That
+       leaves at least 8px on the right: room for a focus ring, and for the close
+       buttons that reach 4px past the edge. No padding at the top: the queue's
+       tab bar sticks there, and padding would leave a gap above it. */
     main {
-      padding-left: 16px;
-      padding-right: 16px;
+      --side: max(20px, calc((100% - var(--page)) / 2 + 20px));
+      max-width: none;
+      padding: 0 calc(var(--side) - 12px) 24px var(--side);
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      /* A row scrolled into view stops below the tab bar, not under it. */
+      scroll-padding-top: 48px;
+    }
+
+    .compose {
+      padding-top: 18px;
     }
   }
 
@@ -155,14 +184,10 @@
   @media (min-width: 1200px) {
     .app {
       --page: 1920px;
-      height: 100vh;
-      min-height: 0;
-      overflow: hidden;
     }
 
     /* The queue's scrollbar sits at the window's edge, so no padding on the right. */
     main {
-      min-height: 0;
       display: grid;
       /* +20px: the column also holds the room before its scrollbar. */
       grid-template-columns: clamp(540px, calc(46vw + 20px), 960px) minmax(0, 1fr);

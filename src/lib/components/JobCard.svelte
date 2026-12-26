@@ -170,7 +170,7 @@
 <!-- Focusable for the queue's keyboard keys (JobList.svelte handles them). -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <article
-  class={["job", { failed: job.status === "failed" }]}
+  class="job"
   data-status={job.status}
   data-id={job.id}
   tabindex={tabbable ? 0 : -1}
@@ -344,19 +344,16 @@
 </article>
 
 <style>
+  /* Straight on the page with a rule between rows and no box around them, so
+     the picture lines up with the queue's tabs and headings. */
   .job {
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 12px 14px;
-    border-top: 1px solid var(--divider);
+    padding: 12px 0;
+    border-top: 1px solid var(--hairline);
     /* Room above the row when it is scrolled into view after "download". */
     scroll-margin: 16px;
-  }
-
-  /* Reached with the keyboard: a ring inside the row, which the list would cut off outside. */
-  .job:focus-visible {
-    outline-offset: -2px;
   }
 
   .place {
@@ -395,10 +392,6 @@
 
   .job:first-child {
     border-top: 0;
-  }
-
-  .job.failed {
-    background: var(--failed-tint);
   }
 
   /* An opened error makes the row tall: keep the picture and buttons at the top. */

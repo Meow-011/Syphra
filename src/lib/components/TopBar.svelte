@@ -75,11 +75,4 @@
   .settings-button:active:not(:disabled) {
     color: var(--blood-active);
   }
-
-  @media (max-width: 820px) {
-    .bar {
-      padding-left: 16px;
-      padding-right: 16px;
-    }
-  }
 </style>
