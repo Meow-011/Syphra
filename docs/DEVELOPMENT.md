@@ -217,9 +217,11 @@ Rules the interface keeps, so new parts fit in:
 
 ## Contributing
 
-Pull requests are welcome. Contributions are accepted under the same license as
-Syphra, the GNU General Public License, version 3 or later. Before you send one,
-run the checks in [Commands](#commands), and keep to the rules above.
+Pull requests are welcome. [`CONTRIBUTING.md`](../CONTRIBUTING.md) says how to
+report a problem, suggest an idea or send a change. Contributions are accepted
+under the same license as Syphra, the GNU General Public License, version 3 or
+later. Before you send one, run the checks in [Commands](#commands), and keep to
+the rules above.
 
 ## What's next
 

@@ -1,0 +1,26 @@
+name: Suggest an idea
+description: Something Syphra could do, or do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. [What's next](https://github.com/Meow-011/Syphra/blob/main/docs/DEVELOPMENT.md#whats-next) lists what's already planned.
+
+        Syphra is for content you have the right to download, so ideas for getting around DRM, paywalls or other protection will be closed.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you're trying to do
+      description: The task, or the problem you run into. This matters more than the feature itself, since there may be a simpler way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How Syphra could help
+      description: What you'd like it to do. A sketch, or a picture of something similar elsewhere, helps.
+  - type: textarea
+    id: today
+    attributes:
+      label: What you do now instead (optional)

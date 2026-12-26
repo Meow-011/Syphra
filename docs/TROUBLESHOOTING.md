@@ -110,6 +110,10 @@ When something still doesn't work:
    started each day, and the last seven are kept. The logs never contain
    cookies, passwords or proxy credentials, but they do show the names and
    folders of your downloads, so look them over before you share them.
+5. **Report it** with the
+   [problem form](https://github.com/Meow-011/Syphra/issues/new?template=bug_report.yml),
+   which asks for all of this. [Contributing](../CONTRIBUTING.md#reporting-a-problem)
+   has more on what helps.
 
 Please don't post cookies or a `cookies.txt` file anywhere, even to help with a
 problem.

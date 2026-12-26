@@ -102,6 +102,7 @@ drawing it down for you to keep.
 | **[Troubleshooting](docs/TROUBLESHOOTING.md)** | Symptoms, causes and fixes, from bot checks to missing tools |
 | **[Changelog](CHANGELOG.md)** | What's new in each version |
 | **[Architecture](docs/ARCHITECTURE.md)** · **[Development](docs/DEVELOPMENT.md)** | For developers: how it's built, building from source, tests and releases |
+| **[Contributing](CONTRIBUTING.md)** · **[Code of conduct](CODE_OF_CONDUCT.md)** | Reporting a problem, suggesting an idea or sending a change, and how everyone taking part treats each other |
 | **[Security and privacy](SECURITY.md)** · **[Third-party notices](THIRD-PARTY-NOTICES.md)** | What leaves the machine, reporting a problem, and the software Syphra uses |
 | **[Code signing policy](docs/CODE_SIGNING.md)** | How the installers are built and approved, and the plan to sign the Windows ones |
 
@@ -109,8 +110,8 @@ drawing it down for you to keep.
 
 Syphra is free. If it's useful to you,
 [sponsoring it on GitHub](https://github.com/sponsors/Meow-011) helps keep it
-going. Starring the repository, reporting a problem or suggesting an idea helps
-too.
+going. Starring the repository,
+[reporting a problem or suggesting an idea](CONTRIBUTING.md) helps too.
 
 ## License and use
 

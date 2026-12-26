@@ -1,0 +1,86 @@
+name: Report a problem
+description: Something in Syphra doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. Before you do:
+
+        - **Update yt-dlp** with **Check for updates** in Settings › Tools, and try again. Sites change often, and a newer yt-dlp fixes most failed downloads.
+        - Look in [Troubleshooting](https://github.com/Meow-011/Syphra/blob/main/docs/TROUBLESHOOTING.md).
+        - A **security problem** goes [privately](https://github.com/Meow-011/Syphra/security/advisories/new), never here.
+
+        Leave out cookies, passwords, private links and anything else personal. They're never needed to show a problem.
+  - type: input
+    id: syphra-version
+    attributes:
+      label: Syphra version
+      description: In the status bar at the bottom of the window.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: ytdlp-version
+    attributes:
+      label: yt-dlp version
+      description: Also in the status bar.
+      placeholder: "2026.12.20"
+  - type: dropdown
+    id: installed-with
+    attributes:
+      label: How you installed Syphra
+      options:
+        - Windows, .exe installer
+        - Windows, .msi installer
+        - macOS, .dmg
+        - Linux, .deb
+        - Linux, .rpm
+        - Linux, AppImage
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and version
+      placeholder: Windows 11 24H2, macOS 15.2, Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Pasted a link to a YouTube video
+        2. Chose MP4 at 1080p and pressed Download
+        3. It failed after a few seconds
+    validations:
+      required: true
+  - type: input
+    id: site
+    attributes:
+      label: Site
+      description: Where the link was from. Add the link itself only if the video is public and you have the right to download it.
+      placeholder: YouTube, Vimeo, SoundCloud
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message
+      description: The text Syphra showed. Press **Details** on the failed download for yt-dlp's own message.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines (optional)
+      description: From today's file in the logs folder (Settings › Help › Open logs folder). The logs never contain cookies or passwords, but they do name your downloads and their folders, so read the lines first.
+      render: text
+  - type: checkboxes
+    id: before-sending
+    attributes:
+      label: Before sending
+      options:
+        - label: I updated yt-dlp and tried again.
+        - label: I left out cookies, passwords and anything else personal.
+          required: true
