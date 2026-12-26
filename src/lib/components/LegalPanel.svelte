@@ -73,8 +73,9 @@
         files are kept.
       </li>
       <li>
-        <strong>The settings file</strong> keeps the proxy address you enter, including any user name and password in
-        it, and the location of your cookies.txt file, as plain text on this computer.
+        <strong>The settings file</strong> keeps the proxy address you enter, with any user name in it, and the location
+        of your cookies.txt file, as plain text on this computer. A proxy password is kept in your system's keychain
+        instead; only where none can be used does it stay in the settings.
       </li>
     </ul>
   </section>

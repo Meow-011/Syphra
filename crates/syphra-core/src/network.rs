@@ -4,6 +4,10 @@
 //! its cookie store directly, or a cookies.txt file is copied into the job's private
 //! folder for one run (yt-dlp writes cookies back to the file it is given, and the
 //! user's own file must not change) and deleted with that folder.
+//!
+//! The proxy reaches yt-dlp through its environment, not its command line, which
+//! other programs on the computer can read: the address may hold a password (see
+//! [`crate::proxy_auth`] for where that's kept).
 
 use std::{
     ffi::OsString,
@@ -14,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use url::Url;
 
-use crate::error::{ErrorCode, SyphraError};
+use crate::{
+    error::{ErrorCode, SyphraError},
+    process::ChildEnv,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -161,22 +168,37 @@ fn parse_proxy(text: &str) -> Result<Url, SyphraError> {
     Ok(url)
 }
 
-/// `--proxy URL` when the user set a proxy; nothing otherwise.
-pub fn proxy_args(net: &NetworkOptions) -> Vec<OsString> {
-    match net.proxy_url() {
-        Some(proxy) => vec!["--proxy".into(), proxy.into()],
-        None => Vec::new(),
+/// Environment variables that point yt-dlp, and the ffmpeg it starts, at the
+/// user's proxy; nothing when there's none. yt-dlp uses these when it isn't given
+/// `--proxy`, the lower-case names first, and `no_proxy` is removed so that, as
+/// with `--proxy`, every site goes through the proxy.
+pub fn proxy_env(net: &NetworkOptions) -> ChildEnv {
+    let Some(proxy) = net.proxy_url() else {
+        return ChildEnv::default();
+    };
+    let names = [
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+    ];
+    ChildEnv {
+        set: names.map(|name| (name, OsString::from(proxy))).into(),
+        remove: vec!["no_proxy", "NO_PROXY"],
     }
 }
 
-/// Arguments for one yt-dlp run. With `use_cookies`, a cookies.txt source is first
-/// copied into `scratch_dir` (the job's private folder), and the copy is used.
-pub async fn ytdlp_args(
+/// Cookie arguments for one yt-dlp run. With `use_cookies`, a cookies.txt source
+/// is first copied into `scratch_dir` (the job's private folder), and the copy is
+/// used.
+pub async fn cookie_args(
     net: &NetworkOptions,
     use_cookies: bool,
     scratch_dir: &Path,
 ) -> Result<Vec<OsString>, SyphraError> {
-    let mut args = proxy_args(net);
+    let mut args = Vec::new();
     if use_cookies && net.cookies_enabled() {
         match &net.cookie_source {
             CookieSource::Browser { browser, profile } => {
@@ -275,10 +297,14 @@ mod tests {
             },
             proxy: Some("socks5://127.0.0.1:9050".into()),
         };
-        let args = strings(&ytdlp_args(&net, false, tmp.path()).await.unwrap());
-        assert_eq!(args, ["--proxy", "socks5://127.0.0.1:9050"]);
-        let args = strings(&ytdlp_args(&net, true, tmp.path()).await.unwrap());
-        assert!(args.ends_with(&["--cookies-from-browser".into(), "firefox:work".into()]));
+        assert!(
+            cookie_args(&net, false, tmp.path())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let args = strings(&cookie_args(&net, true, tmp.path()).await.unwrap());
+        assert_eq!(args, ["--cookies-from-browser", "firefox:work"]);
 
         let source = tmp.path().join("my-cookies.txt");
         std::fs::write(&source, "# Netscape HTTP Cookie File\n").unwrap();
@@ -286,7 +312,7 @@ mod tests {
             path: source.display().to_string(),
         };
         let scratch = tmp.path().join("job");
-        let args = strings(&ytdlp_args(&net, true, &scratch).await.unwrap());
+        let args = strings(&cookie_args(&net, true, &scratch).await.unwrap());
         let copy = scratch.join("cookies.txt");
         assert_eq!(args[args.len() - 1], copy.display().to_string());
         assert!(copy.is_file());
@@ -294,7 +320,24 @@ mod tests {
         net.cookie_source = CookieSource::File {
             path: tmp.path().join("missing.txt").display().to_string(),
         };
-        let err = ytdlp_args(&net, true, &scratch).await.unwrap_err();
+        let err = cookie_args(&net, true, &scratch).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::CookiesUnavailable);
+    }
+
+    #[test]
+    fn hands_the_proxy_over_in_the_environment() {
+        let mut net = NetworkOptions::default();
+        assert_eq!(proxy_env(&net), ChildEnv::default());
+        net.proxy = Some(" http://ann:s3cret@10.0.0.1:3128 ".into());
+        let env = proxy_env(&net);
+        for name in ["http_proxy", "https_proxy", "all_proxy", "HTTPS_PROXY"] {
+            let value = env.set.iter().find(|(n, _)| *n == name).map(|(_, v)| v);
+            assert_eq!(
+                value,
+                Some(&OsString::from("http://ann:s3cret@10.0.0.1:3128")),
+                "{name}"
+            );
+        }
+        assert_eq!(env.remove, ["no_proxy", "NO_PROXY"]);
     }
 }

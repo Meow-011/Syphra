@@ -139,7 +139,8 @@ crates/syphra-core/       The engine, not tied to the window
   src/updater.rs            Installs and updates tools from GitHub, checking SHA-256
   src/app_update.rs         Whether GitHub has a newer Syphra (only read, never installed)
   src/deps.rs               Finds yt-dlp, FFmpeg and Deno, checks versions, and keeps updates away from running jobs
-  src/network.rs            Cookies and proxy, as yt-dlp arguments
+  src/network.rs            Cookies as yt-dlp arguments, the proxy as its environment
+  src/proxy_auth.rs         The proxy's password: out of the settings, into the keychain
   src/options.rs            Download options: resolution, time range, subtitles, embedding
   src/preset.rs             The four formats
   src/settings.rs           The app's settings and their defaults
@@ -159,6 +160,7 @@ crates/syphra-core/       The engine, not tied to the window
 src-tauri/                The Tauri shell
   src/commands/             The commands the window calls: settings, tools, looking up links, jobs, system windows
   src/state.rs              State shared by all commands
+  src/secrets.rs            The system's keychain, for the proxy's password
   src/logging.rs            Daily log files, seven kept, with secrets redacted
   src/desktop.rs            Window size, position and zoom, taskbar progress, the queue-done notification, asking before closing
   src/tray.rs               The tray icon while finishing in the background, and quitting when the queue is done

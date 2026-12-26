@@ -1,10 +1,11 @@
 <script lang="ts">
   // Settings › Network & cookies: browser cookies, only for the videos that need
-  // them, and a proxy.
+  // them, and a proxy, whose password the system's credential store keeps.
   import { api } from "../api";
   import { app } from "../app.svelte";
   import type { Browser } from "../bindings/Browser";
   import type { CookieMode } from "../bindings/CookieMode";
+  import type { PasswordPlace } from "../bindings/PasswordPlace";
   import { browserText, cookieModeText } from "../messages";
   import { settings } from "../settings.svelte";
   import { ui } from "../ui.svelte";
@@ -25,6 +26,14 @@
     (Object.keys(browserText) as Browser[]).filter((b) => b !== "safari" || app.os === "macos"),
   );
 
+  // Where the system keeps passwords, by name.
+  const KEYCHAIN: Record<string, string> = {
+    windows: "Windows Credential Manager",
+    macos: "your Keychain",
+    linux: "your system's keyring",
+  };
+  const keychain = $derived(KEYCHAIN[app.os] ?? "your system's password store");
+
   // Text fields save when they lose focus (or on Enter), not on every keystroke.
   let proxyText = $state("");
   let profileText = $state("");
@@ -33,6 +42,14 @@
     proxyText = settings.value?.network.proxy ?? "";
     const src = settings.value?.network.cookieSource;
     profileText = src?.kind === "browser" ? (src.profile ?? "") : "";
+  });
+
+  let passwordPlace = $state<PasswordPlace>("none");
+  async function refreshPasswordPlace() {
+    passwordPlace = await api.proxyPasswordPlace().catch(() => "none" as const);
+  }
+  $effect(() => {
+    if (ui.settingsOpen) void refreshPasswordPlace();
   });
 
   function useBrowser(browser: Browser) {
@@ -57,8 +74,16 @@
     });
   }
 
-  function saveProxy() {
-    void settings.update((d) => (d.network.proxy = proxyText.trim() || null));
+  async function saveProxy() {
+    await settings.update((d) => (d.network.proxy = proxyText.trim() || null));
+    await refreshPasswordPlace();
+  }
+
+  function forgetPassword() {
+    void attempt(async () => {
+      settings.value = await api.forgetProxyPassword();
+      passwordPlace = "none";
+    });
   }
 </script>
 
@@ -165,7 +190,22 @@
         onchange={saveProxy}
         onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       />
-      <p class="hint">Used for yt-dlp and for tool downloads. Supports http, https, socks4 and socks5.</p>
+      {#if passwordPlace !== "none"}
+        <p class="password">
+          <Icon name="lock" size={13} />
+          <span>
+            {passwordPlace === "keychain"
+              ? `Its password is kept in ${keychain}, not in Syphra's settings.`
+              : "No password store could be used here, so its password is saved in Syphra's settings."}
+          </span>
+          <button type="button" class="text-link" onclick={forgetPassword}>Forget the password</button>
+        </p>
+      {/if}
+      <p class="hint">
+        Used for yt-dlp and for tool downloads. Supports http, https, socks4 and socks5. If the proxy needs a password,
+        write it in once, as in http://name:password@host:port.
+        {#if passwordPlace !== "settings"}Syphra then keeps it in {keychain} and shows the address without it.{/if}
+      </p>
     </section>
   </div>
 {/if}
@@ -235,5 +275,21 @@
 
   .wide {
     width: 100%;
+  }
+
+  /* Where the password is: a line of its own between the address and the hint. */
+  .password {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-top: 8px;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+
+  .password :global(svg) {
+    flex: none;
+    color: var(--accent);
   }
 </style>

@@ -8,6 +8,7 @@ mod awake;
 mod commands;
 mod desktop;
 mod logging;
+mod secrets;
 mod state;
 mod tray;
 
@@ -70,7 +71,12 @@ pub fn run() {
             }
             let manager = state.manager.clone();
             app.manage(state);
-            tauri::async_runtime::spawn(manager.run_scheduler());
+            // Downloads start once the proxy's password has been read.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                handle.state::<AppState>().proxy_ready().await;
+                manager.run_scheduler().await;
+            });
             desktop::start(app.handle(), finished);
             awake::start(app.handle());
 
@@ -91,6 +97,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::settings::get_settings,
             commands::settings::save_settings,
+            commands::settings::proxy_password_place,
+            commands::settings::forget_proxy_password,
             commands::settings::app_info,
             commands::settings::default_download_dir,
             commands::tools::check_dependencies,

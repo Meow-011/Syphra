@@ -100,11 +100,12 @@ pub async fn fetch_channel(
             "not a YouTube channel page",
         ));
     }
-    let args = args::channel_args(tools, url, &network::proxy_args(net));
+    let args = args::channel_args(tools, url);
     tracing::debug!(args = ?args::redact_for_log(&args), "fetching channel details");
     let out = json::run_json(
         tools,
         &args,
+        &network::proxy_env(net),
         CHANNEL_TIMEOUT,
         "fetching channel details timed out",
     )

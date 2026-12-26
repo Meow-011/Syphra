@@ -16,6 +16,7 @@ pub mod network;
 pub mod options;
 pub mod preset;
 pub mod process;
+pub mod proxy_auth;
 pub mod queue;
 pub mod settings;
 pub mod store;
@@ -37,6 +38,7 @@ pub use options::{
     DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, SponsorBlock, TrimRange,
 };
 pub use preset::Preset;
+pub use proxy_auth::{PasswordPlace, PasswordStore, ProxyAuth};
 pub use queue::{
     Activity, DownloadRequest, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob,
     YtDlpRunner,

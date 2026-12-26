@@ -14,6 +14,7 @@ import type { JobPage } from "./bindings/JobPage";
 import type { JobQuery } from "./bindings/JobQuery";
 import type { JobUpdate } from "./bindings/JobUpdate";
 import type { JobView } from "./bindings/JobView";
+import type { PasswordPlace } from "./bindings/PasswordPlace";
 import type { Settings } from "./bindings/Settings";
 import type { SyphraError } from "./bindings/SyphraError";
 import type { Tool } from "./bindings/Tool";
@@ -23,6 +24,10 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
   appInfo: () => invoke<AppInfo>("app_info"),
+  /** Where the proxy's password is kept, if it has one. */
+  proxyPasswordPlace: () => invoke<PasswordPlace>("proxy_password_place"),
+  /** Removes the proxy's password; returns the settings. */
+  forgetProxyPassword: () => invoke<Settings>("forget_proxy_password"),
   defaultDownloadDir: () => invoke<string>("default_download_dir"),
 
   checkDependencies: () => invoke<DependencyReport>("check_dependencies"),

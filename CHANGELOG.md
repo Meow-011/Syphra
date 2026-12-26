@@ -37,7 +37,8 @@ The first public version.
   before it's used.
 - **Bot checks.** When a site asks for proof that you're not a bot, Syphra tries
   again by itself after 5, 10 and 20 seconds, then explains what helps.
-- **Cookies and a proxy**, used only where they're needed.
+- **Cookies and a proxy**, used only where they're needed. A proxy password is
+  kept in the system's keychain, not in Syphra's settings.
 - **Desktop.** Progress on the taskbar, one notification when the queue is done,
   the computer kept awake while downloading, the window's size and place
   remembered, right-click menus and keyboard shortcuts.

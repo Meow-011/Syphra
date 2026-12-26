@@ -14,7 +14,7 @@ use crate::state::AppState;
 pub async fn fetch_info(state: State<'_, AppState>, url: String) -> CmdResult<FetchResponse> {
     let url = normalize_url(&url)?;
     let (tools, _in_use) = state.tools.acquire().await?;
-    let network = state.network();
+    let network = state.network().await;
     let probe = {
         let scratch = state.probe_scratch(ytdlp::probe_dir_name());
         ytdlp::probe(&tools, &url, &network, &state.jobs_dir.join(scratch.name())).await
@@ -45,7 +45,7 @@ pub async fn fetch_info(state: State<'_, AppState>, url: String) -> CmdResult<Fe
 pub async fn fetch_channel(state: State<'_, AppState>, url: String) -> CmdResult<ChannelDetails> {
     let url = normalize_url(&url)?;
     let (tools, _in_use) = state.tools.acquire().await?;
-    ytdlp::channel::fetch_channel(&tools, &url, &state.network()).await
+    ytdlp::channel::fetch_channel(&tools, &url, &state.network().await).await
 }
 
 /// The links in pasted or dropped text.

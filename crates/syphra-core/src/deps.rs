@@ -266,7 +266,7 @@ async fn version_of(
         return Ok(None);
     };
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    match process::run_capture(path, &args, VERSION_TIMEOUT).await {
+    match process::run_capture(path, &args, &process::ChildEnv::default(), VERSION_TIMEOUT).await {
         Ok(out) if out.status.success() => Ok(parse(&out.stdout)),
         Ok(out) => Err(format!(
             "exited with {:?}: {}",

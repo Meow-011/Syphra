@@ -168,18 +168,17 @@ fn base_args(tools: &Toolchain) -> Vec<OsString> {
 }
 
 /// `yt-dlp -J`: full metadata for a video, or a flat listing for a playlist.
-/// `network`: proxy / cookie arguments from [`crate::network::ytdlp_args`].
-pub fn probe_args(tools: &Toolchain, url: &Url, network: &[OsString]) -> Vec<OsString> {
+/// `cookies`: arguments from [`crate::network::cookie_args`].
+pub fn probe_args(tools: &Toolchain, url: &Url, cookies: &[OsString]) -> Vec<OsString> {
     let mut args = base_args(tools);
-    args.extend_from_slice(network);
+    args.extend_from_slice(cookies);
     args.extend(["--flat-playlist", "-J", "--", url.as_str()].map(OsString::from));
     args
 }
 
 /// `yt-dlp -J` for a channel page: the channel's own details, none of its videos.
-pub fn channel_args(tools: &Toolchain, url: &Url, network: &[OsString]) -> Vec<OsString> {
+pub fn channel_args(tools: &Toolchain, url: &Url) -> Vec<OsString> {
     let mut args = base_args(tools);
-    args.extend_from_slice(network);
     args.extend(
         [
             "--flat-playlist",
@@ -489,7 +488,7 @@ mod tests {
     #[test]
     fn url_comes_last_after_double_dash() {
         let url = Url::parse("https://www.youtube.com/watch?v=jNQXAC9IVRw").unwrap();
-        let network: Vec<OsString> = ["--proxy", "http://10.0.0.1:3128"]
+        let network: Vec<OsString> = ["--cookies-from-browser", "firefox"]
             .map(OsString::from)
             .into();
         for args in [
@@ -509,7 +508,7 @@ mod tests {
             assert_eq!(args[args.len() - 2], "--");
             assert_eq!(args[args.len() - 1], url.as_str());
             assert!(args.contains(&"deno:/opt/deno".to_owned()));
-            assert!(has_pair(&args, "--proxy", "http://10.0.0.1:3128"));
+            assert!(has_pair(&args, "--cookies-from-browser", "firefox"));
             assert!(!args.contains(&"--yes-playlist".to_owned()));
         }
         let args = strings(&download_args(

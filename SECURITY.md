@@ -55,6 +55,12 @@ technical protection, and it never will.
 - **Logs without secrets.** Command lines pass through a redaction step before
   they're logged, so cookies, passwords and proxy credentials never reach the log
   files.
+- **The proxy's password in the system's keychain.** A password written into the
+  proxy address moves to Windows Credential Manager, the macOS Keychain or the
+  Secret Service on Linux, and the settings keep the address without it. yt-dlp
+  gets the proxy through its environment, not its command line, which other
+  programs on the computer can read. Changing the proxy address forgets the
+  password, so it's never sent to a different proxy.
 - **Links can't become commands.** yt-dlp is started with an argument list, never
   through a shell, always with `--ignore-config`, and with the link after `--`.
   Links that start with `-` are refused.
@@ -94,7 +100,8 @@ address. There is no Syphra server: nothing is ever sent to the developers.
 |---|---|
 | Your settings, download history (titles, links and file locations) and the queue | `syphra.db` in the app data folder |
 | Logs: what Syphra did, including the names and folders of downloaded files, and errors | Daily files in the logs folder, the last seven kept |
-| The proxy address you entered, including any user name and password in it, and where your `cookies.txt` is | In the settings, as plain text |
+| The proxy address you entered, with any user name in it, and where your `cookies.txt` is | In the settings, as plain text |
+| The proxy's password | In the system's keychain. Only where none can be used, such as a Linux desktop without a Secret Service, does it stay in the proxy address in the settings, as plain text |
 | The tools Syphra installed | `bin/` in the app data folder |
 | Downloads in progress | `jobs/` in the app data folder, removed when each download finishes or is cancelled |
 

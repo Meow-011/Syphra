@@ -21,6 +21,14 @@ use tokio::{
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Changes to the environment a child inherits: variables to set, then ones to
+/// remove.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChildEnv {
+    pub set: Vec<(&'static str, OsString)>,
+    pub remove: Vec<&'static str>,
+}
+
 /// One line of child output, decoded as UTF-8 (lossily, so odd bytes never abort reading).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamLine {
@@ -46,7 +54,7 @@ impl Child {
     }
 }
 
-fn command(program: &Path, args: &[OsString]) -> CommandWrap {
+fn command(program: &Path, args: &[OsString], env: &ChildEnv) -> CommandWrap {
     let mut cmd = CommandWrap::with_new(program, |c| {
         c.args(args)
             .stdin(Stdio::null())
@@ -54,6 +62,12 @@ fn command(program: &Path, args: &[OsString]) -> CommandWrap {
             .stderr(Stdio::piped())
             .env("PYTHONUTF8", "1")
             .env("PYTHONIOENCODING", "utf-8");
+        for (name, value) in &env.set {
+            c.env(name, value);
+        }
+        for name in &env.remove {
+            c.env_remove(name);
+        }
     });
     #[cfg(windows)]
     {
@@ -71,8 +85,8 @@ fn command(program: &Path, args: &[OsString]) -> CommandWrap {
 }
 
 /// Spawn `program` and stream its stdout/stderr lines through [`Child::lines`].
-pub fn spawn(program: &Path, args: &[OsString]) -> io::Result<Child> {
-    let mut inner = command(program, args).spawn()?;
+pub fn spawn(program: &Path, args: &[OsString], env: &ChildEnv) -> io::Result<Child> {
+    let mut inner = command(program, args, env).spawn()?;
     let (tx, rx) = mpsc::channel(512);
     if let Some(out) = inner.stdout().take() {
         tokio::spawn(pump(out, tx.clone(), StreamLine::Stdout));
@@ -128,9 +142,10 @@ pub enum CaptureError {
 pub async fn run_capture(
     program: &Path,
     args: &[OsString],
+    env: &ChildEnv,
     timeout: Duration,
 ) -> Result<Captured, CaptureError> {
-    let mut child = spawn(program, args).map_err(CaptureError::Spawn)?;
+    let mut child = spawn(program, args, env).map_err(CaptureError::Spawn)?;
     let mut stdout = String::new();
     let mut stderr = Vec::new();
 

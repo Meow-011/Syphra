@@ -9,18 +9,20 @@ use super::errors;
 use crate::{
     deps::Toolchain,
     error::{ErrorCode, SyphraError},
-    process::{self, Captured},
+    process::{self, Captured, ChildEnv},
 };
 
-/// Run yt-dlp for a JSON answer. Timing out (`timeout_message` says what timed
-/// out) or failing to start is an error; [`answer`] reads what it printed.
+/// Run yt-dlp for a JSON answer (`env`: the proxy). Timing out (`timeout_message`
+/// says what timed out) or failing to start is an error; [`answer`] reads what it
+/// printed.
 pub(super) async fn run_json(
     tools: &Toolchain,
     args: &[OsString],
+    env: &ChildEnv,
     timeout: Duration,
     timeout_message: &str,
 ) -> Result<Captured, SyphraError> {
-    process::run_capture(&tools.yt_dlp, args, timeout)
+    process::run_capture(&tools.yt_dlp, args, env, timeout)
         .await
         .map_err(|e| match e {
             process::CaptureError::Timeout(_) => {

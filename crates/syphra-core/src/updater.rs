@@ -579,7 +579,8 @@ async fn unpack(archive: &Path, dest: &Path) -> Result<(), SyphraError> {
     } else if name.ends_with(".tar.xz") {
         // FFmpeg for Linux and macOS: both systems' tar unpack xz.
         let args = ["-xJf".into(), archive.into(), "-C".into(), dest.into()];
-        let out = process::run_capture(Path::new(TAR), &args, Duration::from_secs(600))
+        let none = process::ChildEnv::default();
+        let out = process::run_capture(Path::new(TAR), &args, &none, Duration::from_secs(600))
             .await
             .map_err(|e| {
                 SyphraError::new(ErrorCode::DependencyMissing, format!("cannot run tar: {e}"))

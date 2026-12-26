@@ -79,12 +79,13 @@ async fn probe_once(
     use_cookies: bool,
     scratch_dir: &Path,
 ) -> Result<(ProbeResult, String), SyphraError> {
-    let network = network::ytdlp_args(net, use_cookies, scratch_dir).await?;
-    let args = args::probe_args(tools, url, &network);
+    let cookies = network::cookie_args(net, use_cookies, scratch_dir).await?;
+    let args = args::probe_args(tools, url, &cookies);
     tracing::debug!(args = ?args::redact_for_log(&args), "probing");
     let out = json::run_json(
         tools,
         &args,
+        &network::proxy_env(net),
         PROBE_TIMEOUT,
         "fetching video information timed out",
     )

@@ -305,19 +305,20 @@ impl Attempt<'_> {
                 return Err(SyphraError::io("cannot create the job directory", e));
             }
         }
-        let network: Vec<OsString> =
-            network::ytdlp_args(self.spec.network, use_cookies, self.job_dir).await?;
+        let cookies: Vec<OsString> =
+            network::cookie_args(self.spec.network, use_cookies, self.job_dir).await?;
         let args = ytdlp::args::download_args(
             self.tools,
             source,
             self.spec.playlist_item,
             self.spec.options,
             self.spec.prefs,
-            &network,
+            &cookies,
             self.paths,
         );
         tracing::debug!(job = self.spec.job_id, args = ?ytdlp::args::redact_for_log(&args), "starting yt-dlp");
-        process::spawn(&self.tools.yt_dlp, &args).map_err(|e| {
+        let env = network::proxy_env(self.spec.network);
+        process::spawn(&self.tools.yt_dlp, &args, &env).map_err(|e| {
             SyphraError::new(
                 ErrorCode::DependencyMissing,
                 format!("cannot start yt-dlp: {e}"),

@@ -25,7 +25,7 @@ pub async fn check_tool_updates(
         return Ok(cached);
     }
     let report = state.tools.report().await;
-    let client = state.http_client()?;
+    let client = state.http_client().await?;
     let updates = updater::check_updates(&client, &report).await;
     state.remember_updates(&updates);
     Ok(updates)
@@ -41,7 +41,7 @@ pub async fn check_app_update(
     if !force && let Some(cached) = state.cached_app_update() {
         return Ok(cached);
     }
-    let client = state.http_client()?;
+    let client = state.http_client().await?;
     let update = app_update::check(&client, env!("CARGO_PKG_VERSION")).await?;
     if let Some(found) = &update {
         tracing::info!(version = %found.version, "a newer Syphra is available");
@@ -71,7 +71,7 @@ pub async fn install_tool(
                 "the tools are in use by a download or a lookup",
             ));
         };
-        let client = state.http_client()?;
+        let client = state.http_client().await?;
         let send = move |p: InstallProgress| {
             let _ = on_progress.send(p);
         };

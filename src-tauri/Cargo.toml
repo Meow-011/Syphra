@@ -23,6 +23,9 @@ syphra-core = { path = "../crates/syphra-core" }
 arboard = { version = "3.7.0", default-features = false }
 # Dragging a finished download out of the window as a file (the system's own drag).
 drag = "2.2.0"
+# The proxy's password, kept in Windows Credential Manager, the macOS Keychain or
+# the Secret Service (pure Rust on Linux: no D-Bus library to install).
+keyring = "4.2.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # tray-icon: the icon that stands in for the window while downloads finish in the background.

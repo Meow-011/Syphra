@@ -258,7 +258,11 @@ Syphra runs three free tools:
 - **Never kept, never logged.** Syphra doesn't store a copy of your cookies or
   write them to its logs.
 - **Proxy.** http, https, socks4 or socks5, used for yt-dlp and for tool
-  downloads.
+  downloads. A password written into the address
+  (`http://name:password@host:port`) is kept in the system's keychain (Windows
+  Credential Manager, the macOS Keychain or the Secret Service on Linux), not in
+  Syphra's settings, and Settings shows where it is, with **Forget the
+  password**. Changing the address forgets it.
 - **Bot checks.** When YouTube, or another site, asks you to confirm you're not a
   bot, or says it's had too many requests from your connection, Syphra waits and
   tries again by itself up to three times, after 5, 10 and 20 seconds. A

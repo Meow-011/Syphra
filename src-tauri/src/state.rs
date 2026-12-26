@@ -8,17 +8,23 @@ use std::{
 };
 
 use syphra_core::{
-    AppUpdate, DownloadPrefs, JobManager, JobRecord, JobStatus, JobUpdate, NetworkOptions,
-    Settings, Store, SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
+    AppUpdate, DownloadPrefs, ErrorCode, JobManager, JobRecord, JobStatus, JobUpdate,
+    NetworkOptions, PasswordPlace, PasswordStore, ProxyAuth, Settings, Store, SyphraError, ToolBox,
+    ToolUpdate, YtDlpRunner,
     fsutil::random_id,
-    job,
+    job, proxy_auth,
     queue::{FinishSink, UpdateSink},
     sync::{lock, read, write},
     updater,
 };
 use tauri::ipc::Channel;
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::{
+    OnceCell,
+    mpsc::{UnboundedReceiver, unbounded_channel},
+};
 use tokio_util::sync::CancellationToken;
+
+use crate::secrets::SystemKeychain;
 
 /// A download that just completed or failed, for the "finished" notification.
 pub struct Finished {
@@ -40,7 +46,16 @@ pub struct AppState {
     pub log_dir: PathBuf,
     store: Arc<Store>,
     pub tools: Arc<ToolBox>,
+    /// The network settings runs use: the proxy's address with its password.
     network: Arc<RwLock<NetworkOptions>>,
+    /// Where the proxy's password is kept: the system's credential store.
+    passwords: Arc<dyn PasswordStore>,
+    /// The proxy as the settings hold it and as runs use it, complete once
+    /// `proxy_loaded` is set.
+    proxy: Mutex<ProxyAuth>,
+    proxy_loaded: OnceCell<()>,
+    /// One settings change at a time: saving can wait on the credential store.
+    saving: tokio::sync::Mutex<()>,
     /// File names and speed limit, read by each download as it starts.
     prefs: Arc<RwLock<DownloadPrefs>>,
     pub manager: JobManager,
@@ -96,6 +111,21 @@ impl Drop for Install<'_> {
         lock(&self.state.install).take();
         lock(&self.state.updates).take();
     }
+}
+
+/// Run `work` off the async threads: the credential store may block, or (on
+/// macOS) wait for the user to allow access.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, SyphraError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| {
+            SyphraError::new(
+                ErrorCode::Unknown,
+                format!("the credential store failed: {e}"),
+            )
+        })
 }
 
 /// Open the history database. A damaged one (or one from a newer Syphra) is moved
@@ -167,6 +197,7 @@ impl AppState {
             on_finish,
             settings.parallel_downloads,
         );
+        let proxy = ProxyAuth::plain(settings.network.proxy.as_deref());
         let state = Self {
             data_dir,
             jobs_dir,
@@ -174,6 +205,10 @@ impl AppState {
             store,
             tools,
             network,
+            passwords: Arc::new(SystemKeychain),
+            proxy: Mutex::new(proxy),
+            proxy_loaded: OnceCell::new(),
+            saving: tokio::sync::Mutex::new(()),
             prefs,
             manager,
             settings: Mutex::new(settings),
@@ -192,12 +227,32 @@ impl AppState {
     }
 
     /// Validate, store and apply new settings. Returns them with the previous ones
-    /// (the window's zoom is applied by the caller).
-    pub fn save_settings(&self, settings: Settings) -> Result<(Settings, Settings), SyphraError> {
+    /// (the window's zoom is applied by the caller). A password in the proxy's
+    /// address moves to the credential store; the settings keep the address
+    /// without it.
+    pub async fn save_settings(
+        &self,
+        mut settings: Settings,
+    ) -> Result<(Settings, Settings), SyphraError> {
         settings.validate()?;
+        let _saving = self.saving.lock().await;
+        self.proxy_ready().await;
+        let proxy = lock(&self.proxy).clone();
+        let proxy = if settings.network.proxy_url() == proxy.stored.as_deref() {
+            proxy
+        } else {
+            let new = settings.network.proxy.clone();
+            let store = self.passwords.clone();
+            blocking(move || proxy_auth::save(&proxy, new.as_deref(), &*store)).await?
+        };
+        settings.network.proxy = proxy.stored.clone();
+
         let mut current = lock(&self.settings);
         self.store.save_settings(&settings)?;
-        *write(&self.network) = settings.network.clone();
+        let mut network = settings.network.clone();
+        network.proxy = proxy.effective.clone();
+        *write(&self.network) = network;
+        *lock(&self.proxy) = proxy;
         *write(&self.prefs) = settings.download_prefs();
         if current.parallel_downloads != settings.parallel_downloads {
             self.manager.set_limit(settings.parallel_downloads);
@@ -206,13 +261,75 @@ impl AppState {
         Ok((settings, previous))
     }
 
-    pub fn network(&self) -> NetworkOptions {
+    /// Read the proxy's password from the credential store, once, and move one
+    /// found in the settings there. Downloads, lookups and GitHub requests wait
+    /// for this, so none of them goes out without the password.
+    pub async fn proxy_ready(&self) {
+        self.proxy_loaded
+            .get_or_init(|| async {
+                let stored = lock(&self.settings).network.proxy.clone();
+                let read_from = stored.clone();
+                let store = self.passwords.clone();
+                let proxy = blocking(move || proxy_auth::load(read_from.as_deref(), &*store))
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, "could not read the proxy's password");
+                        ProxyAuth::plain(stored.as_deref())
+                    });
+                if proxy.stored != stored
+                    && let Err(e) = self.store_proxy(proxy.stored.clone())
+                {
+                    tracing::warn!(error = %e, "could not take the proxy's password out of the settings");
+                }
+                write(&self.network).proxy = proxy.effective.clone();
+                *lock(&self.proxy) = proxy;
+            })
+            .await;
+    }
+
+    /// Put `proxy` in the settings in place of the address there (its password
+    /// has moved, or is gone).
+    fn store_proxy(&self, proxy: Option<String>) -> Result<Settings, SyphraError> {
+        let mut settings = lock(&self.settings);
+        let mut updated = settings.clone();
+        updated.network.proxy = proxy;
+        self.store.save_settings(&updated)?;
+        *settings = updated.clone();
+        Ok(updated)
+    }
+
+    /// Where the proxy's password is, for Settings.
+    pub async fn proxy_password_place(&self) -> PasswordPlace {
+        self.proxy_ready().await;
+        lock(&self.proxy).place
+    }
+
+    /// Remove the proxy's password, wherever it's kept. Returns the settings.
+    pub async fn forget_proxy_password(&self) -> Result<Settings, SyphraError> {
+        let _saving = self.saving.lock().await;
+        self.proxy_ready().await;
+        let current = lock(&self.proxy).clone();
+        let store = self.passwords.clone();
+        let proxy = blocking(move || proxy_auth::forget(&current, &*store)).await?;
+        let settings = if self.settings().network.proxy == proxy.stored {
+            self.settings()
+        } else {
+            self.store_proxy(proxy.stored.clone())?
+        };
+        write(&self.network).proxy = proxy.effective.clone();
+        *lock(&self.proxy) = proxy;
+        Ok(settings)
+    }
+
+    /// The network settings for a lookup, with the proxy's password.
+    pub async fn network(&self) -> NetworkOptions {
+        self.proxy_ready().await;
         read(&self.network).clone()
     }
 
     /// An HTTPS client for GitHub, through the proxy in the settings.
-    pub fn http_client(&self) -> Result<updater::HttpClient, SyphraError> {
-        updater::http_client(self.network().proxy_url())
+    pub async fn http_client(&self) -> Result<updater::HttpClient, SyphraError> {
+        updater::http_client(self.network().await.proxy_url())
     }
 
     pub fn subscribe(&self, channel: Channel<JobUpdate>) {
