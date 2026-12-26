@@ -1,6 +1,10 @@
 <script lang="ts">
+  import licenseText from "../../../LICENSE?raw";
   import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
+
+  /** Whether the GPL's full text is shown. */
+  let showLicense = $state(false);
 </script>
 
 <div class="prose">
@@ -47,8 +51,8 @@
       </li>
       <li>
         <strong>Network connections</strong> go only to the sites you download from (including the thumbnails shown in
-        the app), to GitHub when checking for or installing yt-dlp, FFmpeg and Deno, to SponsorBlock as below, and
-        through your proxy if you set one.
+        the app), to GitHub to look for newer versions of Syphra and its tools and to install yt-dlp, FFmpeg and
+        Deno, to SponsorBlock as below, and through your proxy if you set one.
       </li>
       <li>
         <strong>SponsorBlock</strong> is asked only when you choose to mark or remove sponsored segments, and only for
@@ -75,9 +79,38 @@
       <li>
         <strong>The settings file</strong> keeps the proxy address you enter, with any user name in it, and the location
         of your cookies.txt file, as plain text on this computer. A proxy password is kept in your system's keychain
-        instead; only where none can be used does it stay in the settings.
+        instead; only where none can be used does it stay in the settings. Deleting the data folder doesn't remove it
+        from the keychain: use Forget the password in
+        <button type="button" class="text-link" onclick={() => ui.openSettings("network")}>Network &amp; cookies</button>.
       </li>
     </ul>
+  </section>
+
+  <section>
+    <h3><Icon name="book" size={15} /> Syphra's license</h3>
+    <p>
+      Copyright © 2026 Meow-011. Syphra is free software: you can share it and change it under the terms of the GNU
+      General Public License, version 3 or (at your option) any later version, as published by the Free Software
+      Foundation. A changed version you share must use the same license and come with its source code. Syphra's own
+      source code is on GitHub, linked in
+      <button type="button" class="text-link" onclick={() => ui.openSettings("about")}>About</button>.
+    </p>
+    <p>
+      The license doesn't cover the Syphra name and logo. A changed version you share needs a name and logo of its own
+      (section 7 of the license, points c and e).
+    </p>
+    <p>
+      <button
+        type="button"
+        class="text-link"
+        aria-expanded={showLicense}
+        aria-controls="license-text"
+        onclick={() => (showLicense = !showLicense)}
+      >
+        {showLicense ? "Hide the license" : "Read the license"}
+      </button>
+    </p>
+    <pre id="license-text" class="license-text" hidden={!showLicense}>{licenseText}</pre>
   </section>
 
   <section>
@@ -126,9 +159,9 @@
   <section>
     <h3><Icon name="alert" size={15} /> No warranty</h3>
     <p>
-      Syphra is provided “as is”, without warranty of any kind. Sites change often, so downloads can stop working or
-      give unexpected results. To the extent the law allows, the developers aren't liable for any damage or loss from
-      using it.
+      Syphra is provided “as is”, without warranty of any kind, as sections 15 and 16 of its license set out. Sites
+      change often, so downloads can stop working or give unexpected results. To the extent the law allows, the
+      developers aren't liable for any damage or loss from using it.
     </p>
   </section>
 
@@ -139,5 +172,16 @@
   .note {
     color: var(--muted);
     font-size: 12.5px;
+  }
+
+  /* The GPL as published: plain text, laid out for a fixed-width font. */
+  .license-text {
+    margin: 0;
+    color: var(--text-2);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 </style>

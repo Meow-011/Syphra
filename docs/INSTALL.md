@@ -144,6 +144,9 @@ the window open at its default size again.
 2. Uninstalling leaves your data behind, in case you reinstall. To remove
    everything, delete the app data, logs and window folders from the table above.
    That removes your history, settings, the tools Syphra installed and its logs.
+   A saved proxy password is kept in your system's keychain instead: press
+   **Forget the password** in **Settings › Network & cookies** before you
+   uninstall, or delete Syphra's entry from the keychain afterwards.
 
 Downloaded videos and audio are never touched, whether you remove downloads from
 the list, clear the history or uninstall Syphra.

@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Settings › About: the version and whether a newer one is out, where the name
-  // comes from, who made it, and where Syphra keeps its files.
+  // Settings › About: the version and whether a newer one is out, the copyright
+  // and license, where the name comes from, who made it, and where Syphra keeps
+  // its files.
   import appLogo from "../../assets/brand/Syphra-logo.svg";
   import { api } from "../api";
   import { app } from "../app.svelte";
@@ -54,8 +55,11 @@
       </div>
     </div>
     <p class="text-2">
-      A desktop app for saving videos and audio you have the right to download, built on yt-dlp and FFmpeg. Terms of
-      use, privacy and licenses are in
+      A desktop app for saving videos and audio you have the right to download, built on yt-dlp and FFmpeg.
+    </p>
+    <p class="text-2">
+      Copyright © 2026 Meow-011. Syphra is free software: you can share it and change it under the GNU General Public
+      License, version 3 or later. It comes with no warranty. The license, terms of use and privacy are in
       <button type="button" class="text-link" onclick={() => ui.openSettings("legal")}>Legal &amp; privacy</button>.
     </p>
   </section>

@@ -3,6 +3,7 @@ name = "syphra"
 description = "Syphra: desktop video downloader built on yt-dlp"
 version.workspace = true
 authors.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

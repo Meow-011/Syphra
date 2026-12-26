@@ -3,6 +3,7 @@ name = "syphra-core"
 description = "Syphra core: yt-dlp orchestration, progress parsing and file handling (no UI dependency)"
 version.workspace = true
 authors.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

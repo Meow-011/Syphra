@@ -218,9 +218,11 @@ to.
 - **Help** has the short version of this guide, the formats, every shortcut, and
   troubleshooting, with a button that opens the logs folder.
 - **Legal & privacy** has the terms of use, a note on copyright, the privacy
-  policy and the licenses of the software Syphra uses.
-- **About** shows the version, where the name comes from, a link to the
-  developer's GitHub, and the folders where Syphra keeps its data and logs.
+  policy, Syphra's own license (the GNU GPL, in full), and the licenses of the
+  software Syphra uses.
+- **About** shows the version and whether a newer one is out, the copyright and
+  license, where the name comes from, links to the developer's GitHub and the
+  source code, and the folders where Syphra keeps its data and logs.
 
 ## Keyboard and mouse
 

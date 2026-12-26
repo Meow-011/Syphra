@@ -16,6 +16,7 @@ code is organized is in [Architecture](ARCHITECTURE.md).
 - [CI](#ci)
 - [Releases](#releases)
 - [Writing and design rules](#writing-and-design-rules)
+- [Contributing](#contributing)
 - [What's next](#whats-next)
 
 ## Requirements
@@ -180,6 +181,12 @@ Rules the interface keeps, so new parts fit in:
   and the logo, still play.
 - **Selection.** Buttons, labels and headings can't be selected like page text.
   Anything worth copying (paths, errors, descriptions, the help pages) can.
+
+## Contributing
+
+Pull requests are welcome. Contributions are accepted under the same license as
+Syphra, the GNU General Public License, version 3 or later. Before you send one,
+run the checks in [Commands](#commands), and keep to the rules above.
 
 ## What's next
 

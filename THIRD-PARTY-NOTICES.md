@@ -2,7 +2,8 @@
 
 > **[← Back to the README](README.md)** · [Security and privacy](SECURITY.md)
 
-Syphra itself doesn't have an open-source license yet (see the
+Syphra itself is free software under the
+[GNU General Public License, version 3 or later](LICENSE) (see the
 [README](README.md#license-and-use)). This file lists the software it runs and
 the software it's built with, and the license of each. The same list is in the
 app, under **Settings › Legal & privacy**.
@@ -30,9 +31,12 @@ You can also use copies already installed on your system.
 | [Lucide](https://lucide.dev/) | Icon shapes | ISC License |
 
 Syphra's other Rust and JavaScript libraries are used under the MIT License, the
-Apache License 2.0 and similar permissive licenses. The full list, with exact
-versions, is in [`Cargo.lock`](Cargo.lock) and [`package-lock.json`](package-lock.json),
-and each library's license comes with its source.
+Apache License 2.0 and similar permissive licenses. A few that come with Tauri
+(cssparser, selectors, dtoa-short and option-ext) are under the Mozilla Public
+License 2.0, and their source is on [crates.io](https://crates.io/). All of them
+can be combined with Syphra's GPL. The full list, with exact versions, is in
+[`Cargo.lock`](Cargo.lock) and [`package-lock.json`](package-lock.json), and each
+library's license comes with its source.
 
 ## Names
 

@@ -7,6 +7,7 @@
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-dc2626.svg" alt="Windows | macOS | Linux" />
     <img src="https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Svelte%205-dc2626.svg" alt="Built with Tauri 2 and Svelte 5" />
     <img src="https://img.shields.io/badge/powered%20by-yt--dlp%20%2B%20FFmpeg-dc2626.svg" alt="Powered by yt-dlp and FFmpeg" />
+    <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-dc2626.svg" alt="License: GPL-3.0-or-later" />
   </p>
 
   <p>
@@ -104,9 +105,16 @@ drawing it down for you to keep.
 
 ## License and use
 
-Syphra doesn't have an open-source license yet, so all rights are reserved for
-now. The tools it runs and the libraries it's built with keep their own
-licenses: see [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+Syphra is free software under the
+[GNU General Public License, version 3 or later](LICENSE): you can use it, study
+it, share it and change it. A changed version you share has to be under the same
+license, with its source code. Syphra comes with no warranty. The tools it runs
+and the libraries it's built with keep their own licenses: see
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+
+The license covers the code, not the Syphra name and logo. If you share a changed
+version, give it a name and logo of its own, so nobody mistakes it for Syphra.
+These are additional terms under section 7 of the license, points (c) and (e).
 
 Use Syphra only for content you have the right to download: your own uploads,
 content whose owner has given permission, or content published under a license

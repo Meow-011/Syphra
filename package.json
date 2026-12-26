@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Desktop video downloader built on yt-dlp",
   "author": "Meow-011",
+  "license": "GPL-3.0-or-later",
   "homepage": "https://github.com/Meow-011/Syphra",
   "repository": {
     "type": "git",

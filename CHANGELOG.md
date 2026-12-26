@@ -6,7 +6,8 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
-The first public version.
+The first public version. Syphra is free software under the GNU General Public
+License, version 3 or later.
 
 ### Added
 
