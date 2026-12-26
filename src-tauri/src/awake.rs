@@ -16,6 +16,9 @@ use crate::state::AppState;
 
 /// How often to look whether downloads are running. Sleep timers count minutes.
 const TICK: Duration = Duration::from_secs(15);
+/// Why the computer is kept awake, where the system shows it: Windows' power
+/// requests and systemd-inhibit. caffeinate on macOS takes no reason.
+#[cfg(not(target_os = "macos"))]
 const REASON: &str = "Downloading videos";
 
 pub fn start(app: &AppHandle) {
