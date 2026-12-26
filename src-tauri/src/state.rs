@@ -8,11 +8,18 @@ use std::{
 };
 
 use syphra_core::{
-    JobManager, JobUpdate, NetworkOptions, Settings, Store, SyphraError, ToolBox, ToolUpdate,
-    YtDlpRunner, queue::UpdateSink,
+    JobManager, JobStatus, JobUpdate, NetworkOptions, Settings, Store, SyphraError, ToolBox,
+    ToolUpdate, YtDlpRunner, queue::UpdateSink,
 };
 use tauri::ipc::Channel;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_util::sync::CancellationToken;
+
+/// A download that just completed or failed, for the "finished" notification.
+pub struct Finished {
+    pub title: String,
+    pub ok: bool,
+}
 
 /// How long a probe's metadata may be reused (YouTube stream links last about 6 h).
 const PROBE_TTL: Duration = Duration::from_secs(60 * 60);
@@ -75,7 +82,11 @@ fn open_store(path: &Path) -> Result<Store, SyphraError> {
 }
 
 impl AppState {
-    pub fn new(data_dir: PathBuf, log_dir: PathBuf) -> Result<Self, SyphraError> {
+    /// The state, and the downloads that finish from now on (for notifications).
+    pub fn new(
+        data_dir: PathBuf,
+        log_dir: PathBuf,
+    ) -> Result<(Self, UnboundedReceiver<Finished>), SyphraError> {
         let store = Arc::new(open_store(&data_dir.join("syphra.db"))?);
         let settings = store.load_settings()?;
         let tools = Arc::new(ToolBox::new(data_dir.join("bin")));
@@ -83,9 +94,19 @@ impl AppState {
         let jobs_dir = data_dir.join("jobs");
 
         let subscriber: Arc<Mutex<Option<Channel<JobUpdate>>>> = Arc::default();
+        let (finished_tx, finished_rx) = unbounded_channel();
         let sink: UpdateSink = {
             let subscriber = subscriber.clone();
             Arc::new(move |update| {
+                // Completed and failed are only ever announced when a job ends.
+                if let JobUpdate::Upsert(view) = &update
+                    && matches!(view.job.status, JobStatus::Completed | JobStatus::Failed)
+                {
+                    let _ = finished_tx.send(Finished {
+                        title: view.job.title.clone(),
+                        ok: view.job.status == JobStatus::Completed,
+                    });
+                }
                 if let Some(channel) = lock(&subscriber).as_ref() {
                     // Fails only while the page is reloading; it lists jobs again after.
                     let _ = channel.send(update);
@@ -103,7 +124,7 @@ impl AppState {
             sink,
             settings.parallel_downloads,
         );
-        Ok(Self {
+        let state = Self {
             data_dir,
             jobs_dir,
             log_dir,
@@ -117,7 +138,8 @@ impl AppState {
             active_probes: Mutex::new(HashSet::new()),
             install: Mutex::new(None),
             updates: Mutex::new(None),
-        })
+        };
+        Ok((state, finished_rx))
     }
 
     pub fn settings(&self) -> Settings {

@@ -119,6 +119,20 @@ pub async fn sweep_job_dirs(root: &Path, keep: impl Fn(&str) -> bool) -> usize {
     removed
 }
 
+/// Extensions of the video and audio files Syphra saves.
+const MEDIA_EXTENSIONS: [&str; 26] = [
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "3gp", "ts", "ogv", "mpg", "mpeg", "wmv",
+    "m4a", "mp3", "opus", "ogg", "oga", "flac", "wav", "aac", "weba", "mka", "wma", "aiff", "alac",
+];
+
+/// Whether `path` is a video or audio file, safe to hand to the default player.
+/// Anything else (a program, a shortcut, a script, a web page) is not opened.
+pub fn is_media_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MEDIA_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// Largest regular file directly inside `dir` (fallback when yt-dlp didn't report a path).
 pub fn find_largest_file(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir)
@@ -147,6 +161,24 @@ mod tests {
             candidate_name("เพลงไทย [abc].m4a", 1),
             "เพลงไทย [abc] (1).m4a"
         );
+    }
+
+    #[test]
+    fn only_media_files_are_opened() {
+        for ok in ["a.mp4", "b.MKV", "เพลง [x].m4a", "c.opus", "d.webm"] {
+            assert!(is_media_file(Path::new(ok)), "{ok}");
+        }
+        for bad in [
+            "a.exe",
+            "b.lnk",
+            "c.bat",
+            "d.html",
+            "e",
+            "f.mp4.exe",
+            ".mp4",
+        ] {
+            assert!(!is_media_file(Path::new(bad)), "{bad}");
+        }
     }
 
     #[tokio::test]

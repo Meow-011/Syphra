@@ -28,6 +28,12 @@ pub struct Settings {
     pub network: NetworkOptions,
     /// The user confirmed they only download content they have the rights to.
     pub consent_accepted: bool,
+    /// Show a system notification when the queue finishes while Syphra isn't the
+    /// active window.
+    pub notify_on_finish: bool,
+    /// Offer links found in the clipboard when the window comes to the front. They
+    /// are only offered, never fetched on their own.
+    pub suggest_clipboard_links: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +46,8 @@ impl Default for Settings {
             check_updates_on_start: true,
             network: NetworkOptions::default(),
             consent_accepted: false,
+            notify_on_finish: true,
+            suggest_clipboard_links: true,
         }
     }
 }
@@ -92,6 +100,8 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"parallelDownloads":3}"#).unwrap();
         assert_eq!(s.parallel_downloads, 3);
         assert!(s.check_updates_on_start && !s.consent_accepted);
+        // Settings saved before these existed turn them on.
+        assert!(s.notify_on_finish && s.suggest_clipboard_links);
         assert!(s.validate().is_ok());
     }
 

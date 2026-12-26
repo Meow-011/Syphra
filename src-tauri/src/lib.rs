@@ -1,10 +1,11 @@
 //! Syphra desktop app: a Tauri shell over `syphra-core`.
 //!
 //! Work runs in async commands and background tasks, never on the UI thread.
-//! Native actions (folder picker, reveal in file manager) are done here in Rust,
-//! so the webview needs no permissions beyond `core:default`.
+//! Native actions (folder picker, reveal in file manager, clipboard, notifications)
+//! are done here in Rust, so the webview needs no permissions beyond `core:default`.
 
 mod commands;
+mod desktop;
 mod logging;
 mod state;
 
@@ -38,18 +39,15 @@ pub fn run() {
         // Registered first. A second launch focuses the running window instead:
         // two instances would share one queue and sweep each other's job folders.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            desktop::show_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let (data_dir, log_dir) = data_dirs(app)?;
             app.manage(logging::init(&log_dir));
             tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %data_dir.display(), "Syphra starting");
-            let state = AppState::new(data_dir, log_dir)?;
+            let (state, finished) = AppState::new(data_dir, log_dir)?;
 
             // Downloads left unfinished last time: queued again or paused, per settings.
             match state.manager.restore(state.settings().resume_on_startup) {
@@ -60,6 +58,7 @@ pub fn run() {
             let manager = state.manager.clone();
             app.manage(state);
             tauri::async_runtime::spawn(manager.run_scheduler());
+            desktop::start(app.handle(), finished);
 
             // Remove job folders nothing needs any more (a crash, a forced quit, or
             // jobs deleted from the history). Paused jobs keep theirs.
@@ -74,6 +73,7 @@ pub fn run() {
             });
             Ok(())
         })
+        .on_window_event(desktop::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
@@ -84,6 +84,8 @@ pub fn run() {
             commands::install_tool,
             commands::cancel_install,
             commands::fetch_info,
+            commands::extract_links,
+            commands::clipboard_links,
             commands::subscribe_jobs,
             commands::list_jobs,
             commands::enqueue_downloads,
@@ -98,6 +100,7 @@ pub fn run() {
             commands::pick_folder,
             commands::pick_cookie_file,
             commands::reveal_path,
+            commands::open_job_file,
             commands::open_folder,
         ])
         .build(tauri::generate_context!())

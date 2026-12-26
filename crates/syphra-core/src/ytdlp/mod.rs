@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod errors;
+pub mod estimate;
 pub mod metadata;
 pub mod progress;
 

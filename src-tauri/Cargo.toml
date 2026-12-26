@@ -16,11 +16,14 @@ tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 syphra-core = { path = "../crates/syphra-core" }
+# Reading links from the clipboard. Text only: no image codecs to compile.
+arboard = { version = "3.7.0", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2.13.1", features = [] }
 # Rust-side only: the webview gets no permissions for these plugins.
 tauri-plugin-dialog = "2.8.4"
+tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
 tokio = { version = "1.55.0", features = ["macros", "sync", "time"] }
@@ -29,3 +32,7 @@ tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 uuid = { version = "1.30.0", features = ["v4"] }
+
+# Wayland sessions: read the clipboard natively, not only through XWayland.
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }

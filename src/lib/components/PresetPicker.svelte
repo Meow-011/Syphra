@@ -3,85 +3,67 @@
   import { presetOptions } from "../messages";
   import Icon from "./Icon.svelte";
 
-  let { value = $bindable() }: { value: Preset } = $props();
+  let { value = $bindable(), describedby }: { value: Preset; describedby?: string } = $props();
+
+  const id = $props.id();
 </script>
 
-<div class="presets" role="radiogroup" aria-label="รูปแบบไฟล์">
+<!-- Native radios: arrow keys move between formats, as in any radio group. -->
+<div class="segments" role="radiogroup" aria-label="รูปแบบไฟล์" aria-describedby={describedby}>
   {#each presetOptions as option (option.id)}
-    <label class={["preset", { selected: value === option.id }]}>
-      <input type="radio" name="preset" class="sr-only" value={option.id} bind:group={value} />
-      <span class="icon"><Icon name={option.audio ? "music" : "video"} size={18} /></span>
-      <span class="text">
-        <span class="title">{option.title}</span>
-        <span class="detail">{option.detail}</span>
-      </span>
+    <label class={["segment", { selected: value === option.id }]}>
+      <input type="radio" name="{id}-preset" class="sr-only" value={option.id} bind:group={value} />
+      <Icon name={option.audio ? "music" : "video"} size={15} class="icon" />
+      <span>{option.short}</span>
     </label>
   {/each}
 </div>
 
 <style>
-  .presets {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+  .segments {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--well);
   }
 
-  .preset {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
+  .segment {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--muted);
+    font-size: 13px;
+    white-space: nowrap;
     cursor: pointer;
     transition:
-      border-color 0.15s,
-      background-color 0.15s;
+      color 0.12s,
+      background-color 0.12s;
   }
 
-  .preset:hover {
-    border-color: var(--border-strong);
+  .segment:hover {
+    color: var(--text);
   }
 
-  .preset.selected {
+  .segment.selected {
     border-color: var(--accent);
     background: var(--accent-soft);
-  }
-
-  .preset:has(:focus-visible) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .icon {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-
-  .selected .icon {
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-
-  .text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .title {
+    color: var(--text);
     font-weight: 600;
   }
 
-  .detail {
-    color: var(--muted);
-    font-size: 12px;
+  .segment.selected :global(.icon) {
+    color: var(--accent-text);
+  }
+
+  .segment:has(:focus-visible) {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 </style>

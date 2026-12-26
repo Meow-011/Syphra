@@ -1,71 +1,87 @@
 <script lang="ts">
   import type { VideoInfo } from "../bindings/VideoInfo";
   import { formatClock } from "../format";
+  import { heightShort, siteName } from "../messages";
   import Icon from "./Icon.svelte";
 
   let {
     video,
     usedCookies = false,
     onOpenPlaylist,
+    onClose,
   }: {
     video: VideoInfo;
     usedCookies?: boolean;
     /** Set when the link was a video inside a playlist: offers to open the playlist. */
     onOpenPlaylist?: () => void;
+    onClose?: () => void;
   } = $props();
 
   const live = $derived(["is_live", "is_upcoming", "post_live"].includes(video.liveStatus ?? ""));
+  const meta = $derived(
+    [video.channel, siteName(video.extractor, video.webpageUrl), video.duration ? formatClock(video.duration) : null]
+      .filter(Boolean)
+      .join(" · "),
+  );
   let thumbFailed = $state(false);
 </script>
 
 <div class="video">
   <div class="thumb">
     {#if video.thumbnail && !thumbFailed}
-      <img
-        src={video.thumbnail}
-        alt=""
-        referrerpolicy="no-referrer"
-        onerror={() => (thumbFailed = true)}
-      />
+      <img src={video.thumbnail} alt="" referrerpolicy="no-referrer" onerror={() => (thumbFailed = true)} />
     {:else}
-      <Icon name={video.hasVideo ? "video" : "music"} size={32} />
+      <Icon name={video.hasVideo ? "video" : "music"} size={28} />
     {/if}
     {#if video.duration}
-      <span class="duration">{formatClock(video.duration)}</span>
+      <span class="duration num">{formatClock(video.duration)}</span>
     {/if}
   </div>
+
   <div class="meta">
     <h2 class="title" title={video.title}>{video.title}</h2>
-    <p class="muted">{video.channel ?? "ไม่ทราบชื่อช่อง"} · {video.extractor}</p>
-    <div class="tags">
-      {#if video.maxHeight}
-        <span class="tag">สูงสุด {video.maxHeight}p</span>
+    <p class="muted line">{meta}</p>
+    <div class="chips">
+      {#if live}
+        <span class="chip chip-warn"><Icon name="alert" size={13} /> ไลฟ์ · ยังไม่รองรับ</span>
+      {/if}
+      {#if video.maxHeight && video.hasVideo}
+        <span class="chip">สูงสุด {heightShort(video.maxHeight)}</span>
       {/if}
       {#if !video.hasVideo}
-        <span class="tag">มีเฉพาะเสียง</span>
+        <span class="chip">มีเฉพาะเสียง</span>
       {/if}
       {#if video.subtitleLangs.length}
-        <span class="tag" title={video.subtitleLangs.join(", ")}>
-          คำบรรยาย {video.subtitleLangs.length} ภาษา
+        <span class="chip" title={video.subtitleLangs.join(", ")}>ซับ {video.subtitleLangs.length} ภาษา</span>
+      {/if}
+      {#if video.license?.reusable}
+        <span class="chip chip-ok" title={video.license.raw}>
+          <Icon name="check" size={13} />
+          {video.license.label} · นำไปใช้ซ้ำได้
         </span>
+      {:else if video.license}
+        <span class="chip" title={video.license.raw}>สัญญาอนุญาต: {video.license.label}</span>
       {/if}
       {#if usedCookies}
-        <span class="tag neutral" title="เว็บไซต์ตอบกลับเมื่อส่งคุกกี้เท่านั้น การดาวน์โหลดจะใช้คุกกี้ด้วย">
-          ใช้คุกกี้
+        <span class="chip" title="เว็บไซต์ตอบกลับเมื่อส่งคุกกี้เท่านั้น การดาวน์โหลดจะใช้คุกกี้ด้วย">
+          <Icon name="cookie" size={13} /> ใช้คุกกี้
         </span>
-      {/if}
-      {#if live}
-        <span class="tag warn">ไลฟ์ · ยังไม่รองรับ</span>
       {/if}
     </div>
     {#if onOpenPlaylist}
       <p class="playlist-hint">
         <Icon name="list" size={14} />
         ลิงก์นี้อยู่ในเพลย์ลิสต์
-        <button type="button" class="btn btn-sm" onclick={onOpenPlaylist}>เลือกคลิปจากทั้งเพลย์ลิสต์</button>
+        <button type="button" class="btn btn-xs" onclick={onOpenPlaylist}>เลือกคลิปจากทั้งเพลย์ลิสต์</button>
       </p>
     {/if}
   </div>
+
+  {#if onClose}
+    <button type="button" class="btn btn-ghost btn-icon btn-sm close" onclick={onClose} title="ปิด" aria-label="ปิดรายละเอียดคลิป">
+      <Icon name="close" size={16} />
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -78,12 +94,12 @@
   .thumb {
     position: relative;
     flex: none;
-    width: 160px;
-    aspect-ratio: 16 / 9;
+    width: 176px;
+    height: 99px;
     border-radius: var(--radius-sm);
     overflow: hidden;
-    background: var(--surface-2);
-    color: var(--muted);
+    background: var(--field);
+    color: var(--subtle);
     display: grid;
     place-items: center;
   }
@@ -100,13 +116,14 @@
     bottom: 6px;
     padding: 0 6px;
     border-radius: 4px;
-    background: rgb(0 0 0 / 75%);
+    background: #000;
     color: #fff;
     font-size: 12px;
-    font-variant-numeric: tabular-nums;
+    line-height: 20px;
   }
 
   .meta {
+    flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -114,9 +131,9 @@
   }
 
   .title {
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 600;
-    line-height: 1.5;
+    line-height: 1.45;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -125,39 +142,32 @@
     overflow-wrap: anywhere;
   }
 
-  .tags {
+  .line {
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chips {
     display: flex;
-    gap: 6px;
     flex-wrap: wrap;
-    margin-top: 2px;
-  }
-
-  .tag {
-    padding: 0 8px;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent);
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .tag.neutral {
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-
-  .tag.warn {
-    background: var(--warn-soft);
-    color: var(--warn);
+    gap: 6px;
+    margin-top: 6px;
   }
 
   .playlist-hint {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-top: 4px;
+    margin-top: 6px;
     color: var(--muted);
     font-size: 13px;
     flex-wrap: wrap;
+  }
+
+  .close {
+    flex: none;
+    margin: -6px -6px 0 0;
   }
 </style>

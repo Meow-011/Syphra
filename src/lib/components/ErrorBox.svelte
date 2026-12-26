@@ -3,10 +3,21 @@
   import { errorText } from "../messages";
   import Icon from "./Icon.svelte";
 
-  let { error, compact = false }: { error: SyphraError; compact?: boolean } = $props();
+  let {
+    error,
+    label = "ไม่สำเร็จ",
+    variant = "block",
+  }: {
+    error: SyphraError;
+    /** What failed, in words: red alone can't say it, since red also marks what is selected. */
+    label?: string;
+    /** block: a tinted box. compact: a smaller box. inline: one line, for list rows. */
+    variant?: "block" | "compact" | "inline";
+  } = $props();
 
   const text = $derived(errorText[error.code] ?? errorText.unknown);
   let copied = $state(false);
+  let expanded = $state(false);
 
   async function copyDetails() {
     const report = [`${error.code}: ${error.message}`, error.detail ?? ""].join("\n\n").trim();
@@ -15,94 +26,195 @@
       copied = true;
       setTimeout(() => (copied = false), 1500);
     } catch {
-      // Clipboard unavailable: the text is still selectable below.
+      // Clipboard unavailable: the text is still selectable.
     }
   }
 </script>
 
-<div class={["error", { compact }]} role="alert">
-  <Icon name="alert" size={compact ? 16 : 18} class="icon" />
-  <div class="body">
-    <p class="title">{text.title}</p>
-    {#if text.hint}
-      <p class="hint">{text.hint}</p>
-    {/if}
-    <details>
-      <summary>รายละเอียดทางเทคนิค</summary>
-      <p class="message">{error.message}</p>
-      {#if error.detail}
-        <pre>{error.detail}</pre>
-      {/if}
-      <button type="button" class="btn btn-sm" onclick={copyDetails}>
-        <Icon name={copied ? "check" : "copy"} size={14} />
-        {copied ? "คัดลอกแล้ว" : "คัดลอกรายละเอียด"}
+{#snippet technical()}
+  <p class="message">{error.message}</p>
+  {#if error.detail}
+    <pre>{error.detail}</pre>
+  {/if}
+  <button type="button" class="btn btn-xs" onclick={copyDetails}>
+    <Icon name={copied ? "check" : "copy"} size={14} />
+    {copied ? "คัดลอกแล้ว" : "คัดลอกรายละเอียด"}
+  </button>
+{/snippet}
+
+{#if variant === "inline"}
+  <div class="error inline">
+    <p class="line">
+      <Icon name="alert" size={14} class="icon" />
+      <span class="label">{label}</span>
+      <span class="what" title={text.title}>{text.title}</span>
+      <button type="button" class="toggle" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+        รายละเอียด
+        <Icon name="chevronDown" size={12} class={expanded ? "chev open" : "chev"} />
       </button>
-    </details>
+    </p>
+    {#if expanded}
+      <div class="more">
+        {#if text.hint}
+          <p class="hint">{text.hint}</p>
+        {/if}
+        {@render technical()}
+      </div>
+    {/if}
   </div>
-</div>
+{:else}
+  <div class={["error", "box", variant]} role="alert">
+    <Icon name="alert" size={variant === "block" ? 18 : 16} class="icon" />
+    <div class="body">
+      <p class="title">
+        <span class="label">{label}</span>
+        <span>{text.title}</span>
+      </p>
+      {#if text.hint}
+        <p class="hint">{text.hint}</p>
+      {/if}
+      <details>
+        <summary>รายละเอียดทางเทคนิค</summary>
+        <div class="more">
+          {@render technical()}
+        </div>
+      </details>
+    </div>
+  </div>
+{/if}
 
 <style>
-  .error {
+  .box {
     display: flex;
     gap: 10px;
     padding: 12px 14px;
-    border-radius: var(--radius-sm);
+    border: 1px solid #3a1d21;
+    border-radius: var(--radius);
     background: var(--danger-soft);
-    color: var(--text);
   }
 
-  .error.compact {
-    padding: 8px 10px;
+  .box.compact {
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
     font-size: 13px;
   }
 
-  .error :global(.icon) {
+  .box :global(.icon) {
     flex: none;
     margin-top: 3px;
     color: var(--danger);
   }
 
   .body {
-    min-width: 0;
     flex: 1;
+    min-width: 0;
   }
 
   .title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    font-weight: 600;
+  }
+
+  .label {
+    color: var(--danger);
     font-weight: 600;
   }
 
   .hint {
-    color: var(--muted);
-  }
-
-  details {
-    margin-top: 4px;
+    color: var(--text-2);
   }
 
   summary {
-    cursor: pointer;
+    width: fit-content;
+    margin-top: 4px;
     color: var(--muted);
     font-size: 12px;
-    width: fit-content;
+    cursor: pointer;
+  }
+
+  .more {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 6px;
   }
 
   .message {
-    margin: 6px 0;
     overflow-wrap: anywhere;
+    font-size: 13px;
   }
 
   pre {
-    margin: 0 0 8px;
-    padding: 8px;
+    align-self: stretch;
+    margin: 0;
+    padding: 8px 10px;
     max-height: 180px;
     overflow: auto;
-    border-radius: 6px;
-    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-xs);
+    background: var(--well);
+    color: var(--text-2);
     font-family: var(--mono);
     font-size: 11px;
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
+  }
+
+  /* ---- inline, in a queue row ---- */
+
+  .inline {
+    min-width: 0;
+    font-size: 12.5px;
+  }
+
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .line :global(.icon) {
+    flex: none;
+    color: var(--danger);
+  }
+
+  .what {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+
+  .toggle {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .toggle:hover {
+    color: var(--text);
+  }
+
+  .toggle :global(.chev) {
+    transition: transform 0.15s;
+  }
+
+  .toggle :global(.chev.open) {
+    transform: rotate(180deg);
   }
 </style>

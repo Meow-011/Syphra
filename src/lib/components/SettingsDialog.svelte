@@ -7,6 +7,7 @@
   import type { AppInfo } from "../bindings/AppInfo";
   import type { Browser } from "../bindings/Browser";
   import type { CookieMode } from "../bindings/CookieMode";
+  import type { Settings } from "../bindings/Settings";
   import type { SyphraError } from "../bindings/SyphraError";
   import { browserText, cookieModeText } from "../messages";
   import { settings } from "../settings.svelte";
@@ -66,6 +67,15 @@
     }
   }
 
+  function toggle(key: "resumeOnStartup" | "checkUpdatesOnStart" | "notifyOnFinish" | "suggestClipboardLinks") {
+    return (event: Event & { currentTarget: HTMLInputElement }) => {
+      const on = event.currentTarget.checked;
+      void settings.update((d: Settings) => {
+        d[key] = on;
+      });
+    };
+  }
+
   function chooseFolder() {
     void attempt(async () => {
       const picked = await api.pickFolder(settings.destDir || null);
@@ -109,7 +119,7 @@
 >
   <header>
     <h2 id="settings-title">การตั้งค่า</h2>
-    <button type="button" class="btn btn-ghost btn-icon" onclick={() => (open = false)} aria-label="ปิด">
+    <button type="button" class="btn btn-ghost btn-icon btn-sm" onclick={() => (open = false)} aria-label="ปิด">
       <Icon name="close" />
     </button>
   </header>
@@ -123,7 +133,7 @@
           aria-current={tab === t.id ? "page" : undefined}
           onclick={() => (tab = t.id)}
         >
-          <Icon name={t.icon} size={15} />
+          <Icon name={t.icon} size={15} class="tab-icon" />
           {t.label}
         </button>
       {/each}
@@ -131,10 +141,10 @@
 
     <div class="content">
       {#if settings.error}
-        <ErrorBox error={settings.error} compact />
+        <ErrorBox error={settings.error} label="บันทึกไม่สำเร็จ" variant="compact" />
       {/if}
       {#if localError}
-        <ErrorBox error={localError} compact />
+        <ErrorBox error={localError} variant="compact" />
       {/if}
 
       {#if !s || !net || !source}
@@ -142,22 +152,22 @@
       {:else if tab === "general"}
         <section>
           <h3>โฟลเดอร์ดาวน์โหลด</h3>
-          <div class="folder-row">
-            <Icon name="folder" class="muted-icon" />
+          <div class="path-row">
+            <Icon name="folder" class="row-icon" />
             <span class="path" title={settings.destDir}><span dir="ltr">{settings.destDir || "ยังไม่ได้เลือก"}</span></span>
-            <button type="button" class="btn btn-sm" onclick={chooseFolder}>เปลี่ยน…</button>
+            <button type="button" class="btn btn-xs" onclick={chooseFolder}>เปลี่ยน…</button>
           </div>
         </section>
 
         <section>
-          <h3>ดาวน์โหลดพร้อมกัน</h3>
-          <div class="segmented" role="radiogroup" aria-label="จำนวนที่ดาวน์โหลดพร้อมกัน">
+          <h3 id="parallel-label">ดาวน์โหลดพร้อมกัน</h3>
+          <div class="segments" role="radiogroup" aria-labelledby="parallel-label">
             {#each [1, 2, 3] as n (n)}
               <button
                 type="button"
                 role="radio"
                 aria-checked={s.parallelDownloads === n}
-                class={{ selected: s.parallelDownloads === n }}
+                class={["segment", { selected: s.parallelDownloads === n }]}
                 onclick={() => settings.update((d) => (d.parallelDownloads = n))}
               >
                 {n}
@@ -168,21 +178,38 @@
         </section>
 
         <section>
+          <h3>เมื่อดาวน์โหลดเสร็จ</h3>
+          <label class="check">
+            <input type="checkbox" checked={s.notifyOnFinish} onchange={toggle("notifyOnFinish")} />
+            <span>
+              แจ้งเตือนเมื่อคิวดาวน์โหลดเสร็จ
+              <span class="hint block">เฉพาะตอนที่ไม่ได้เปิดหน้าต่าง Syphra อยู่ด้านหน้า ถ้าโหลดหลายคลิปจะแจ้งครั้งเดียวตอนจบ</span>
+            </span>
+          </label>
+        </section>
+
+        <section>
+          <h3>คลิปบอร์ด</h3>
+          <label class="check">
+            <input type="checkbox" checked={s.suggestClipboardLinks} onchange={toggle("suggestClipboardLinks")} />
+            <span>
+              เสนอลิงก์ที่คัดลอกไว้เมื่อกลับมาที่ Syphra
+              <span class="hint block">อ่านเฉพาะลิงก์ในคลิปบอร์ด ไม่เก็บและไม่บันทึกลง log จะดึงข้อมูลเมื่อคุณกดใช้ลิงก์เท่านั้น</span>
+            </span>
+          </label>
+        </section>
+
+        <section>
           <h3>เมื่อเปิดแอป</h3>
           <label class="check">
-            <input
-              type="checkbox"
-              checked={s.resumeOnStartup}
-              onchange={(e) => settings.update((d) => (d.resumeOnStartup = e.currentTarget.checked))}
-            />
-            <span>ดาวน์โหลดที่ค้างไว้ต่อโดยอัตโนมัติ (ถ้าไม่เลือก จะหยุดชั่วคราวไว้ให้กดต่อเอง)</span>
+            <input type="checkbox" checked={s.resumeOnStartup} onchange={toggle("resumeOnStartup")} />
+            <span>
+              ดาวน์โหลดที่ค้างไว้ต่อโดยอัตโนมัติ
+              <span class="hint block">ถ้าไม่เลือก จะหยุดชั่วคราวไว้ให้กดดาวน์โหลดต่อเอง</span>
+            </span>
           </label>
           <label class="check">
-            <input
-              type="checkbox"
-              checked={s.checkUpdatesOnStart}
-              onchange={(e) => settings.update((d) => (d.checkUpdatesOnStart = e.currentTarget.checked))}
-            />
+            <input type="checkbox" checked={s.checkUpdatesOnStart} onchange={toggle("checkUpdatesOnStart")} />
             <span>ตรวจหาเวอร์ชันใหม่ของ yt-dlp, FFmpeg และ Deno</span>
           </label>
         </section>
@@ -206,7 +233,7 @@
                 />
                 <span>
                   <span class="option-title">{cookieModeText[mode].title}</span>
-                  <span class="hint">{cookieModeText[mode].detail}</span>
+                  <span class="hint block">{cookieModeText[mode].detail}</span>
                 </span>
               </label>
             {/each}
@@ -214,12 +241,12 @@
 
           {#if net.cookieMode !== "off"}
             <div class="source">
-              <div class="segmented" role="radiogroup" aria-label="แหล่งคุกกี้">
+              <div class="segments" role="radiogroup" aria-label="แหล่งคุกกี้">
                 <button
                   type="button"
                   role="radio"
                   aria-checked={source.kind === "browser"}
-                  class={{ selected: source.kind === "browser" }}
+                  class={["segment", { selected: source.kind === "browser" }]}
                   onclick={() => source.kind !== "browser" && useBrowser("firefox")}
                 >
                   จากเบราว์เซอร์
@@ -228,7 +255,7 @@
                   type="button"
                   role="radio"
                   aria-checked={source.kind === "file"}
-                  class={{ selected: source.kind === "file" }}
+                  class={["segment", { selected: source.kind === "file" }]}
                   onclick={() => source.kind !== "file" && chooseCookieFile()}
                 >
                   จากไฟล์ cookies.txt
@@ -268,10 +295,10 @@
                   </p>
                 {/if}
               {:else}
-                <div class="folder-row">
-                  <Icon name="fileText" class="muted-icon" />
+                <div class="path-row">
+                  <Icon name="fileText" class="row-icon" />
                   <span class="path" title={source.path}><span dir="ltr">{source.path || "ยังไม่ได้เลือกไฟล์"}</span></span>
-                  <button type="button" class="btn btn-sm" onclick={chooseCookieFile}>เลือกไฟล์…</button>
+                  <button type="button" class="btn btn-xs" onclick={chooseCookieFile}>เลือกไฟล์…</button>
                 </div>
                 <p class="hint">
                   ไฟล์แบบ Netscape ที่ส่งออกจากส่วนขยายของเบราว์เซอร์ Syphra คัดลอกไฟล์ไปใช้ชั่วคราวเฉพาะตอนดาวน์โหลด
@@ -299,10 +326,8 @@
       {:else if tab === "about"}
         <section>
           <h3>Syphra {info?.version ?? ""}</h3>
-          <p class="hint">
-            {info ? `${info.os} · ${info.arch}` : ""}
-          </p>
-          <p class="hint">
+          <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
+          <p class="text-2">
             ใช้กับเนื้อหาที่คุณมีสิทธิ์ดาวน์โหลดเท่านั้น เช่น ผลงานของคุณเอง หรือเนื้อหาที่เจ้าของอนุญาต
             โปรดเคารพลิขสิทธิ์และข้อกำหนดของแต่ละเว็บไซต์
           </p>
@@ -310,17 +335,17 @@
         {#if info}
           <section>
             <h3>ไฟล์ของแอป</h3>
-            <div class="folder-row">
+            <div class="path-row">
               <span class="label-col">ข้อมูลแอปและเครื่องมือ</span>
               <span class="path" title={info.dataDir}><span dir="ltr">{info.dataDir}</span></span>
-              <button type="button" class="btn btn-sm" onclick={() => attempt(() => api.openFolder(info!.dataDir))}>
+              <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openFolder(info!.dataDir))}>
                 <Icon name="folderOpen" size={14} /> เปิด
               </button>
             </div>
-            <div class="folder-row">
+            <div class="path-row">
               <span class="label-col">ไฟล์ log</span>
               <span class="path" title={info.logDir}><span dir="ltr">{info.logDir}</span></span>
-              <button type="button" class="btn btn-sm" onclick={() => attempt(() => api.openFolder(info!.logDir))}>
+              <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openFolder(info!.logDir))}>
                 <Icon name="folderOpen" size={14} /> เปิด
               </button>
             </div>
@@ -330,7 +355,8 @@
         <section>
           <h3>ซอฟต์แวร์ที่ใช้</h3>
           <p class="hint">
-            yt-dlp (Unlicense) · FFmpeg (GPL/LGPL, ชุดสร้างของ yt-dlp) · Deno (MIT) · Tauri · Svelte
+            yt-dlp (Unlicense) · FFmpeg (GPL/LGPL, ชุดสร้างของ yt-dlp) · Deno (MIT) · Tauri · Svelte ·
+            IBM Plex Sans Thai (SIL Open Font License)
           </p>
         </section>
       {/if}
@@ -340,14 +366,8 @@
 
 <style>
   .settings {
-    width: min(760px, calc(100vw - 32px));
-    height: min(620px, calc(100vh - 32px));
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 20px 50px rgb(0 0 0 / 25%);
+    width: min(780px, calc(100vw - 32px));
+    height: min(640px, calc(100vh - 32px));
   }
 
   .settings[open] {
@@ -355,16 +375,12 @@
     flex-direction: column;
   }
 
-  .settings::backdrop {
-    background: rgb(10 14 20 / 45%);
-  }
-
   header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--border);
+    padding: 10px 12px 10px 18px;
+    border-bottom: 1px solid var(--hairline);
   }
 
   header h2 {
@@ -380,9 +396,9 @@
 
   nav {
     flex: none;
-    width: 190px;
+    width: 196px;
     padding: 10px;
-    border-right: 1px solid var(--border);
+    border-right: 1px solid var(--hairline);
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -391,34 +407,40 @@
   .tab {
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 34px;
+    gap: 9px;
+    height: 36px;
     padding: 0 10px;
-    border: none;
+    border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
+    color: var(--muted);
     text-align: left;
     cursor: pointer;
   }
 
   .tab:hover {
-    background: var(--surface-2);
+    background: var(--field);
+    color: var(--text);
   }
 
   .tab.selected {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--field);
+    color: var(--text);
     font-weight: 600;
+  }
+
+  .tab.selected :global(.tab-icon) {
+    color: var(--accent-text);
   }
 
   .content {
     flex: 1;
     min-width: 0;
     overflow-y: auto;
-    padding: 16px 18px;
+    padding: 18px 20px;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 20px;
   }
 
   section {
@@ -437,33 +459,42 @@
 
   .hint {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 12.5px;
+  }
+
+  .block {
+    display: block;
+  }
+
+  .text-2 {
+    color: var(--text-2);
   }
 
   .warn-text {
     color: var(--warn);
   }
 
-  .folder-row {
+  .path-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    min-height: 44px;
     padding: 6px 6px 6px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    background: var(--well);
   }
 
-  .folder-row :global(.muted-icon) {
+  .path-row :global(.row-icon) {
     flex: none;
-    color: var(--muted);
+    color: var(--subtle);
   }
 
   .label-col {
     flex: none;
     width: 140px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 12.5px;
   }
 
   .path {
@@ -474,48 +505,56 @@
     white-space: nowrap;
     direction: rtl;
     text-align: left;
+    color: var(--text-2);
     font-size: 13px;
   }
 
-  .segmented {
+  .segments {
     display: inline-flex;
     width: fit-content;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    overflow: hidden;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--well);
   }
 
-  .segmented button {
+  .segment {
     min-width: 44px;
     height: 32px;
     padding: 0 14px;
-    border: none;
-    border-right: 1px solid var(--border);
-    background: var(--surface);
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
     cursor: pointer;
   }
 
-  .segmented button:last-child {
-    border-right: none;
+  .segment:hover {
+    color: var(--text);
   }
 
-  .segmented button.selected {
-    background: var(--accent);
-    color: var(--on-accent);
+  .segment.selected {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text);
     font-weight: 600;
   }
 
   .check {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
+    gap: 10px;
     cursor: pointer;
   }
 
   .check input,
   .option input {
-    margin-top: 5px;
-    accent-color: var(--accent);
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 3px 0 0;
   }
 
   .options {
@@ -527,20 +566,19 @@
   .option {
     display: flex;
     gap: 10px;
-    padding: 8px 12px;
+    padding: 10px 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     cursor: pointer;
   }
 
+  .option:hover {
+    border-color: var(--border-hover);
+  }
+
   .option.selected {
     border-color: var(--accent);
     background: var(--accent-soft);
-  }
-
-  .option > span {
-    display: flex;
-    flex-direction: column;
   }
 
   .option-title {
@@ -564,12 +602,14 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+    color: var(--muted);
     font-size: 13px;
   }
 
   .fields .input {
-    height: 34px;
+    height: 36px;
     min-width: 200px;
+    color: var(--text);
   }
 
   .wide {

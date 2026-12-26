@@ -28,11 +28,16 @@ pub use job::{CompletedInfo, DownloadRequest, JobOutcome, JobSpec, StopReason, S
 pub use network::{Browser, CookieMode, CookieSource, NetworkOptions};
 pub use options::{DownloadOptions, TrimRange};
 pub use preset::Preset;
-pub use queue::{JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob, YtDlpRunner};
+pub use queue::{
+    Activity, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob, YtDlpRunner,
+};
 pub use settings::{AppInfo, Settings};
 pub use store::{JobQuery, JobRecord, JobStatus, StatusCounts, StatusFilter, Store};
 pub use updater::{InstallProgress, InstalledTool, Tool, ToolUpdate};
-pub use ytdlp::metadata::{FetchResponse, PlaylistEntry, PlaylistSummary, ProbeResult, VideoInfo};
+pub use ytdlp::estimate::SizeEstimate;
+pub use ytdlp::metadata::{
+    FetchResponse, License, PlaylistEntry, PlaylistSummary, ProbeResult, VideoInfo,
+};
 pub use ytdlp::progress::{ProgressSnapshot, Stage};
 
 /// Folder name for app data; matches the Tauri bundle identifier so the CLI

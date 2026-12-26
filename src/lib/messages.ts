@@ -99,18 +99,62 @@ export const statusText: Record<JobStatus, string> = {
   queued: "รอคิว",
   running: "กำลังดาวน์โหลด",
   paused: "หยุดชั่วคราว",
-  completed: "สำเร็จ",
+  completed: "เสร็จแล้ว",
   failed: "ไม่สำเร็จ",
   cancelled: "ยกเลิกแล้ว",
 };
 
 export const filterText: Record<StatusFilter, string> = {
   all: "ทั้งหมด",
-  active: "กำลังทำ",
-  completed: "สำเร็จ",
+  active: "กำลังโหลด",
+  completed: "เสร็จแล้ว",
   failed: "ไม่สำเร็จ",
-  cancelled: "ยกเลิก",
+  cancelled: "ยกเลิกแล้ว",
 };
+
+/** yt-dlp extractor keys whose display name differs from the key. */
+const SITE_NAMES: Record<string, string> = {
+  Youtube: "YouTube",
+  YoutubeTab: "YouTube",
+  YoutubeClip: "YouTube",
+  ArchiveOrg: "Internet Archive",
+  BiliBili: "Bilibili",
+  Soundcloud: "SoundCloud",
+  SoundcloudSet: "SoundCloud",
+  TikTok: "TikTok",
+  Twitter: "X (Twitter)",
+  TwitchVod: "Twitch",
+  TwitchClips: "Twitch",
+  Vimeo: "Vimeo",
+  Dailymotion: "Dailymotion",
+  PeerTube: "PeerTube",
+  Niconico: "Niconico",
+  Reddit: "Reddit",
+  Facebook: "Facebook",
+  Instagram: "Instagram",
+};
+
+/** "Youtube" → "YouTube"; a direct file link → its host name. */
+export function siteName(extractor: string, pageUrl: string): string {
+  if (extractor === "Generic" || extractor === "") {
+    try {
+      return new URL(pageUrl).hostname.replace(/^www\./, "");
+    } catch {
+      return "ลิงก์โดยตรง";
+    }
+  }
+  return SITE_NAMES[extractor] ?? extractor;
+}
+
+/** A link as a short line: host and path, no scheme. */
+export function shortLink(link: string): string {
+  try {
+    const u = new URL(link);
+    return `${u.hostname.replace(/^www\./, "")}${u.pathname === "/" ? "" : u.pathname}${u.search}`;
+  } catch {
+    return link;
+  }
+}
 
 /** yt-dlp postprocessor names → what they do. */
 export function postprocessorText(name: string | null): string | null {
@@ -129,7 +173,10 @@ export function postprocessorText(name: string | null): string | null {
 
 export interface PresetOption {
   id: Preset;
+  /** Full name, used in the queue. */
   title: string;
+  /** Segment label in the format picker. */
+  short: string;
   detail: string;
   audio: boolean;
 }
@@ -138,27 +185,44 @@ export const presetOptions: PresetOption[] = [
   {
     id: "compatible",
     title: "วิดีโอ MP4",
-    detail: "เล่นได้ทุกเครื่อง · H.264 สูงสุด 1080p",
+    short: "วิดีโอ MP4",
+    detail: "เล่นได้ทุกเครื่อง ทุกโปรแกรม · H.264 + AAC สูงสุด 1080p",
     audio: false,
   },
   {
     id: "best",
     title: "วิดีโอคุณภาพสูงสุด",
-    detail: "MKV · ความละเอียดสูงสุดที่มี (4K ขึ้นไป)",
+    short: "คุณภาพสูงสุด",
+    detail: "ไฟล์ MKV · ความละเอียดสูงสุดที่มี ถึง 4K หรือ 8K (AV1 หรือ VP9)",
     audio: false,
   },
   {
     id: "audioOriginal",
     title: "เสียงต้นฉบับ",
-    detail: "M4A หรือ Opus · ไม่แปลง ไม่เสียคุณภาพ",
+    short: "เสียงต้นฉบับ",
+    detail: "M4A หรือ Opus · เก็บเสียงตามต้นฉบับ ไม่แปลง ไม่เสียคุณภาพ",
     audio: true,
   },
-  { id: "mp3", title: "เสียง MP3", detail: "แปลงเป็น MP3 คุณภาพสูง", audio: true },
+  {
+    id: "mp3",
+    title: "เสียง MP3",
+    short: "MP3",
+    detail: "แปลงเป็น MP3 คุณภาพสูง (VBR) เปิดได้กับทุกเครื่องเล่น",
+    audio: true,
+  },
 ];
 
 export function presetTitle(id: Preset): string {
   return presetOptions.find((p) => p.id === id)?.title ?? id;
 }
+
+/** The format in a queue row: "MP4 · 1080p". */
+export const presetTag: Record<Preset, string> = {
+  compatible: "MP4",
+  best: "คุณภาพสูงสุด",
+  audioOriginal: "เสียงต้นฉบับ",
+  mp3: "MP3",
+};
 
 export function isAudioPreset(id: Preset): boolean {
   return presetOptions.find((p) => p.id === id)?.audio ?? false;
@@ -172,7 +236,15 @@ export function heightText(height: number): string {
   if (height >= 4320) return `${height}p (8K)`;
   if (height >= 2160) return `${height}p (4K)`;
   if (height >= 1440) return `${height}p (2K)`;
+  if (height >= 1080) return `${height}p (Full HD)`;
   if (height >= 720) return `${height}p (HD)`;
+  return `${height}p`;
+}
+
+/** 2160 → "4K", 1080 → "1080p". */
+export function heightShort(height: number): string {
+  if (height >= 4320) return "8K";
+  if (height >= 2160) return "4K";
   return `${height}p`;
 }
 

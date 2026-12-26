@@ -2,23 +2,30 @@
   import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { api, toSyphraError } from "./lib/api";
+  import { batch } from "./lib/batch.svelte";
   import type { DownloadOptions } from "./lib/bindings/DownloadOptions";
   import type { DownloadRequest } from "./lib/bindings/DownloadRequest";
+  import type { ErrorCode } from "./lib/bindings/ErrorCode";
   import type { FetchResponse } from "./lib/bindings/FetchResponse";
   import type { SyphraError } from "./lib/bindings/SyphraError";
-  import DependencyChips from "./lib/components/DependencyChips.svelte";
+  import BatchPanel from "./lib/components/BatchPanel.svelte";
+  import ConsentDialog from "./lib/components/ConsentDialog.svelte";
   import DependencyNotice from "./lib/components/DependencyNotice.svelte";
   import ErrorBox from "./lib/components/ErrorBox.svelte";
   import Icon from "./lib/components/Icon.svelte";
   import JobList from "./lib/components/JobList.svelte";
   import OptionsPanel from "./lib/components/OptionsPanel.svelte";
   import PlaylistPicker from "./lib/components/PlaylistPicker.svelte";
-  import PresetPicker from "./lib/components/PresetPicker.svelte";
   import SettingsDialog, { type SettingsTab } from "./lib/components/SettingsDialog.svelte";
+  import StatusButton from "./lib/components/StatusButton.svelte";
   import VideoCard from "./lib/components/VideoCard.svelte";
   import { jobs } from "./lib/jobs.svelte";
+  import { shortLink } from "./lib/messages";
   import { settings } from "./lib/settings.svelte";
   import { tools } from "./lib/tools.svelte";
+
+  /** Errors where signing in (cookies) is what helps. */
+  const COOKIE_ERRORS: ErrorCode[] = ["loginRequired", "ageRestricted", "membersOnly", "botCheck"];
 
   let url = $state("");
   let fetchedUrl = $state("");
@@ -31,13 +38,26 @@
   let trimError = $state<string | null>(null);
   const selected = new SvelteSet<number>();
   let enqueuing = $state(false);
+  /** Briefly true after a download was queued, to confirm it on the button. */
+  let added = $state(false);
+  let addedTimer: ReturnType<typeof setTimeout> | undefined;
   let folderError = $state<SyphraError | null>(null);
   let urlInput = $state<HTMLInputElement>();
 
   let settingsOpen = $state(false);
   let settingsTab = $state<SettingsTab>("general");
+  let consentOpen = $state(false);
+  let afterConsent: (() => void) | null = null;
 
-  const consent = $derived(settings.value?.consentAccepted ?? false);
+  /** A short note under the link box: no link in the clipboard, a file was dropped… */
+  let note = $state<string | null>(null);
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Links found in the clipboard when the window came to the front: offered, never fetched. */
+  let suggestion = $state<string[] | null>(null);
+  let lastSuggested = "";
+  let dragging = $state(false);
+  let dragDepth = 0;
+
   const video = $derived(info?.result.kind === "video" ? info.result.data : null);
   const playlist = $derived(info?.result.kind === "playlist" ? info.result.data : null);
   const isLive = $derived(["is_live", "is_upcoming", "post_live"].includes(video?.liveStatus ?? ""));
@@ -45,18 +65,29 @@
   const selectedCount = $derived(
     playlist ? playlist.entries.filter((e) => e.available && selected.has(e.index)).length : 0,
   );
+  const showCard = $derived(batch.active || fetching || info != null || fetchError != null);
 
   const blockReason = $derived.by(() => {
-    if (!consent) return "กด “รับทราบ” ที่แถบด้านบนก่อนเริ่มดาวน์โหลด";
     if (!tools.report) return tools.loading ? "กำลังตรวจสอบเครื่องมือ…" : "ตรวจสอบเครื่องมือไม่สำเร็จ";
     if (!tools.report.ready) return "ติดตั้งเครื่องมือที่ขาดก่อน";
     if (tools.installing) return "รอติดตั้งเครื่องมือให้เสร็จก่อน";
-    if (!info) return fetchError ? "ดึงข้อมูลไม่สำเร็จ" : "วางลิงก์แล้วกด “ดึงข้อมูล” ก่อน";
-    if (isLive) return "ยังไม่รองรับไลฟ์";
-    if (playlist && selectedCount === 0) return "เลือกอย่างน้อย 1 รายการ";
-    if (trimError) return "ช่วงเวลาไม่ถูกต้อง";
+    if (batch.active) {
+      if (!batch.running && batch.remaining === 0) {
+        return batch.queued === batch.items.length ? "เพิ่มเข้าคิวครบแล้ว" : "ไม่มีลิงก์ที่รอเพิ่มเข้าคิว";
+      }
+    } else {
+      if (!info) return fetching ? "กำลังดึงข้อมูล…" : "ดึงข้อมูลไม่สำเร็จ";
+      if (isLive) return "ยังไม่รองรับไลฟ์";
+      if (playlist && selectedCount === 0) return "เลือกอย่างน้อย 1 รายการ";
+      if (trimError) return "ช่วงเวลาไม่ถูกต้อง";
+    }
     if (!settings.destDir) return "เลือกโฟลเดอร์ปลายทางก่อน";
     return null;
+  });
+
+  const downloadLabel = $derived.by(() => {
+    if (batch.active) return batch.remaining ? `ดาวน์โหลด ${batch.remaining} รายการ` : "ดาวน์โหลด";
+    return playlist ? `ดาวน์โหลด ${selectedCount} รายการ` : "ดาวน์โหลด";
   });
 
   /** A YouTube video opened from a playlist → that playlist's own page. */
@@ -104,6 +135,7 @@
         lastSavedDefaults = defaultsKey(options);
         await tick();
         urlInput?.focus();
+        void suggestFromClipboard();
       }
       await tools.refresh();
       if (settings.value?.checkUpdatesOnStart) void tools.checkUpdates(false);
@@ -115,8 +147,12 @@
       .catch(() => {});
   });
 
+  // ---- fetching details ----
+
   async function fetchInfo(target = url.trim()) {
-    if (!target) return;
+    if (!target || batch.running) return;
+    batch.clear();
+    suggestion = null;
     const seq = ++fetchSeq;
     fetching = true;
     fetchError = null;
@@ -132,22 +168,34 @@
         for (const e of response.result.data.entries) if (e.available) selected.add(e.index);
       }
     } catch (error) {
-      if (seq === fetchSeq) fetchError = toSyphraError(error);
+      if (seq === fetchSeq) {
+        fetchError = toSyphraError(error);
+        fetchedUrl = target;
+      }
     } finally {
       if (seq === fetchSeq) fetching = false;
     }
   }
 
-  function onSubmit(event: SubmitEvent) {
-    event.preventDefault();
-    void fetchInfo();
+  /** Back to the empty state: no details, no list of links. */
+  function closeCard() {
+    if (batch.running) return;
+    batch.clear();
+    fetchSeq++;
+    fetching = false;
+    info = null;
+    fetchError = null;
+    selected.clear();
+    url = "";
+    urlInput?.focus();
   }
 
-  function onPaste() {
-    // Let the pasted text land in the input, then fetch if it looks like one link.
-    setTimeout(() => {
-      if (/^\S+\.\S+$/.test(url.trim())) void fetchInfo();
-    }, 0);
+  function onSubmit(event: SubmitEvent) {
+    event.preventDefault();
+    const text = url.trim();
+    // Several links typed or pasted into the box: treat them as a list.
+    if (/\s/.test(text)) void takeText(text);
+    else void fetchInfo(text);
   }
 
   function openPlaylist() {
@@ -156,9 +204,175 @@
     void fetchInfo(playlistUrl);
   }
 
+  function openFromBatch(link: string) {
+    url = link;
+    void fetchInfo(link);
+  }
+
+  // ---- links from paste, drop and the clipboard ----
+
+  function showNote(text: string) {
+    note = text;
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => (note = null), 6000);
+  }
+
+  /** One link opens its details; several (or more for an open list) go to a list. */
+  function useLinks(links: string[]) {
+    suggestion = null;
+    if (!links.length) return;
+    if (links.length === 1 && !batch.active) {
+      url = links[0];
+      void fetchInfo(links[0]);
+      return;
+    }
+    if (batch.running) {
+      showNote("รอให้ลิงก์ชุดนี้เพิ่มเข้าคิวเสร็จก่อน แล้วค่อยเพิ่มลิงก์ใหม่");
+      return;
+    }
+    fetchSeq++;
+    fetching = false;
+    info = null;
+    fetchError = null;
+    batch.add(links);
+    url = "";
+  }
+
+  async function takeText(text: string) {
+    let links: string[] = [];
+    try {
+      links = await api.extractLinks(text);
+    } catch {
+      // Treated as no links.
+    }
+    if (links.length) useLinks(links);
+    else showNote("ไม่พบลิงก์ในข้อความ ลองคัดลอกลิงก์จากแถบที่อยู่ของเบราว์เซอร์");
+  }
+
+  function onInputPaste(event: ClipboardEvent) {
+    const text = (event.clipboardData?.getData("text") ?? "").trim();
+    if (batch.active || /\s/.test(text)) {
+      // Several words or links: find the links instead of pasting the text.
+      event.preventDefault();
+      void takeText(text);
+      return;
+    }
+    // One word: let it land in the box, then fetch if it looks like a link.
+    setTimeout(() => {
+      if (/^\S+\.\S+$/.test(url.trim())) void fetchInfo();
+    }, 0);
+  }
+
+  function isEditable(target: EventTarget | null): boolean {
+    return (
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest("input, textarea, select") != null)
+    );
+  }
+
+  /** Ctrl+V with nothing editable focused pastes links too. */
+  function onWindowPaste(event: ClipboardEvent) {
+    if (event.defaultPrevented || isEditable(event.target) || settingsOpen || consentOpen) return;
+    const text = event.clipboardData?.getData("text") ?? "";
+    if (!text.trim() || !settings.value) return;
+    event.preventDefault();
+    void takeText(text);
+  }
+
+  async function pasteFromClipboard() {
+    let links: string[];
+    try {
+      links = await api.clipboardLinks();
+    } catch {
+      showNote("อ่านคลิปบอร์ดไม่ได้ ลองกด Ctrl+V ในช่องลิงก์แทน");
+      return;
+    }
+    if (links.length) useLinks(links);
+    else showNote("คลิปบอร์ดไม่มีลิงก์ คัดลอกลิงก์ของหน้าวิดีโอมาก่อน");
+  }
+
+  async function suggestFromClipboard() {
+    if (!settings.value?.suggestClipboardLinks || fetching || batch.running || settingsOpen) return;
+    let links: string[];
+    try {
+      links = await api.clipboardLinks();
+    } catch {
+      return;
+    }
+    if (!links.length) return;
+    // Each clipboard content is offered once.
+    const key = links.join("\n");
+    if (key === lastSuggested) return;
+    lastSuggested = key;
+    if (links.length === 1 && [fetchedUrl, url.trim()].includes(links[0])) return;
+    suggestion = links;
+  }
+
+  function carriesLink(event: DragEvent): boolean {
+    const types = event.dataTransfer?.types ?? [];
+    return types.includes("text/uri-list") || types.includes("text/plain");
+  }
+
+  function onDragEnter(event: DragEvent) {
+    event.preventDefault();
+    dragDepth++;
+    if (carriesLink(event) && settings.value && !batch.running) dragging = true;
+  }
+
+  // Always handled, so the webview never navigates to a dropped link or file.
+  function onDragOver(event: DragEvent) {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = carriesLink(event) ? "copy" : "none";
+  }
+
+  function onDragLeave() {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dragging = false;
+  }
+
+  function onDrop(event: DragEvent) {
+    event.preventDefault();
+    dragDepth = 0;
+    dragging = false;
+    const data = event.dataTransfer;
+    if (!data || !settings.value) return;
+    // text/uri-list has one link per line; lines starting with "#" are comments.
+    const uris = data
+      .getData("text/uri-list")
+      .split(/\r?\n/)
+      .filter((line) => line && !line.startsWith("#"))
+      .join("\n");
+    const text = uris || data.getData("text/plain");
+    if (text.trim()) void takeText(text);
+    else if (data.files.length) showNote("ใช้ไฟล์ไม่ได้ ลากลิงก์ของหน้าวิดีโอจากเบราว์เซอร์มาแทน");
+  }
+
+  // ---- downloading ----
+
+  function requestDownload() {
+    if (blockReason || !options) return;
+    if (!settings.value?.consentAccepted) {
+      afterConsent = () => void startDownload();
+      consentOpen = true;
+      return;
+    }
+    void startDownload();
+  }
+
+  async function acceptConsent() {
+    const next = afterConsent;
+    afterConsent = null;
+    if (await settings.update((d) => (d.consentAccepted = true))) next?.();
+  }
+
   async function startDownload() {
-    if (blockReason || !info || !options) return;
+    if (blockReason || !options) return;
     const opts = $state.snapshot(options) as DownloadOptions;
+    if (batch.active) {
+      void batch.start(opts, settings.destDir);
+      return;
+    }
+    if (!info) return;
     const common = { destDir: settings.destDir, useCookies: info.usedCookies };
     let requests: DownloadRequest[] = [];
     if (video) {
@@ -191,9 +405,12 @@
     const ok = await jobs.enqueue(requests);
     enqueuing = false;
     if (!ok) return;
+    added = true;
+    clearTimeout(addedTimer);
+    addedTimer = setTimeout(() => (added = false), 1800);
     // Keep the details so another format can be queued; a paste replaces the link.
     urlInput?.select();
-    // The list sits below the form: bring the new job into view, scrolling as little as possible.
+    // Bring the new row into view, scrolling as little as possible.
     await tick();
     document.querySelector(".jobs .job")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
@@ -208,187 +425,221 @@
     }
   }
 
-  async function openDestination() {
-    folderError = null;
-    try {
-      await api.openFolder(settings.destDir);
-    } catch (error) {
-      folderError = toSyphraError(error);
-    }
-  }
-
   function openSettings(tab: SettingsTab) {
     settingsTab = tab;
     settingsOpen = true;
   }
 </script>
 
+<svelte:window
+  onfocus={() => void suggestFromClipboard()}
+  onpaste={onWindowPaste}
+  ondragenter={onDragEnter}
+  ondragover={onDragOver}
+  ondragleave={onDragLeave}
+  ondrop={onDrop}
+/>
+
 <div class="app">
   <header class="topbar">
     <div class="brand">
-      <span class="logo" aria-hidden="true"><Icon name="download" size={17} /></span>
-      <span class="name">Syphra</span>
+      <span class="logo" aria-hidden="true"><Icon name="download" size={16} /></span>
+      <h1>Syphra</h1>
     </div>
     <div class="top-actions">
-      <DependencyChips onOpen={() => openSettings("tools")} />
+      <StatusButton onOpen={() => openSettings("tools")} />
       <button
         type="button"
-        class="btn btn-ghost btn-icon"
+        class="btn btn-ghost btn-icon settings-button"
         onclick={() => openSettings("general")}
         title="การตั้งค่า"
         aria-label="การตั้งค่า"
       >
-        <Icon name="settings" size={17} />
+        <Icon name="sliders" size={18} />
       </button>
     </div>
   </header>
 
   <main>
-    {#if settings.value && !consent}
-      <section class="consent" aria-label="เงื่อนไขการใช้งาน">
-        <Icon name="shield" size={22} class="consent-icon" />
-        <div class="consent-text">
-          <p class="strong">ใช้ Syphra กับเนื้อหาที่คุณมีสิทธิ์ดาวน์โหลดเท่านั้น</p>
-          <p>
-            เช่น ผลงานของคุณเอง เนื้อหาที่เจ้าของอนุญาต หรือเผยแพร่ด้วยสัญญาอนุญาตที่เปิดให้ดาวน์โหลดได้
-            โปรดเคารพลิขสิทธิ์และข้อกำหนดการใช้งานของแต่ละเว็บไซต์
-          </p>
-        </div>
-        <button
-          type="button"
-          class="btn btn-primary"
-          onclick={() => settings.update((d) => (d.consentAccepted = true))}
-        >
-          รับทราบ
-        </button>
-      </section>
-    {/if}
-
     {#if tools.error}
-      <ErrorBox error={tools.error} />
+      <ErrorBox error={tools.error} label="ตรวจสอบเครื่องมือไม่สำเร็จ" />
     {:else if tools.report}
       <DependencyNotice report={tools.report} onOpenTools={() => openSettings("tools")} />
     {/if}
 
     {#if !settings.value}
       {#if settings.error}
-        <ErrorBox error={settings.error} />
+        <ErrorBox error={settings.error} label="เปิดการตั้งค่าไม่สำเร็จ" />
       {/if}
     {:else if options}
-      <section class="card panel">
-        <form class="url-row" onsubmit={onSubmit}>
+      <form class="url-row" onsubmit={onSubmit}>
+        <div class="url-box">
+          <Icon name="link" size={17} class="url-icon" />
           <label for="url" class="sr-only">ลิงก์วิดีโอหรือเพลย์ลิสต์</label>
-          <div class="url-field">
-            <Icon name="link" class="url-icon" />
-            <input
-              id="url"
-              class="input"
-              type="text"
-              inputmode="url"
-              placeholder="วางลิงก์วิดีโอหรือเพลย์ลิสต์ เช่น https://www.youtube.com/watch?v=…"
-              autocomplete="off"
-              spellcheck="false"
-              bind:value={url}
-              bind:this={urlInput}
-              onpaste={onPaste}
-            />
-          </div>
-          <button type="submit" class="btn btn-primary" disabled={!url.trim() || fetching}>
-            {#if fetching}
-              <Icon name="refresh" class="spin" /> กำลังดึงข้อมูล
-            {:else}
-              ดึงข้อมูล
-            {/if}
-          </button>
-        </form>
-
-        {#if fetchError}
-          <ErrorBox error={fetchError} />
-          {#if ["loginRequired", "ageRestricted", "membersOnly", "botCheck"].includes(fetchError.code) && settings.value.network.cookieMode === "off"}
-            <p class="cookie-tip">
-              <button type="button" class="btn btn-sm" onclick={() => openSettings("network")}>
-                <Icon name="cookie" size={14} /> ตั้งค่าคุกกี้
-              </button>
-            </p>
-          {/if}
-        {:else if fetching}
-          <div class="skeleton" aria-hidden="true">
-            <div class="sk-thumb"></div>
-            <div class="sk-lines">
-              <div class="sk-line wide"></div>
-              <div class="sk-line"></div>
-            </div>
-          </div>
-        {:else if video}
-          {#key video.id}
-            <VideoCard
-              {video}
-              usedCookies={info?.usedCookies}
-              onOpenPlaylist={playlistUrl ? openPlaylist : undefined}
-            />
-          {/key}
-        {:else if playlist}
-          {#key playlist.id ?? fetchedUrl}
-            <PlaylistPicker {playlist} {selected} />
-          {/key}
-        {/if}
-
-        <div class="field">
-          <h2 class="label">รูปแบบไฟล์</h2>
-          <PresetPicker bind:value={options.preset} />
-        </div>
-
-        <OptionsPanel bind:options bind:trimError {video} allowTrim={!playlist} />
-
-        <div class="field">
-          <h2 class="label">บันทึกที่</h2>
-          <div class="folder-row">
-            <Icon name="folder" class="folder-icon" />
-            <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
-            <span class="path" title={settings.destDir}>
-              <span dir="ltr">{settings.destDir || "ยังไม่ได้เลือกโฟลเดอร์"}</span>
-            </span>
-            <button type="button" class="btn btn-sm" onclick={chooseFolder}>เปลี่ยน…</button>
-            <button
-              type="button"
-              class="btn btn-sm btn-ghost"
-              onclick={openDestination}
-              disabled={!settings.destDir}
-            >
-              <Icon name="folderOpen" size={14} /> เปิด
-            </button>
-          </div>
-          {#if folderError}
-            <ErrorBox error={folderError} compact />
-          {/if}
-        </div>
-
-        <div class="download-row">
-          {#if blockReason}
-            <p class="muted">{blockReason}</p>
-          {/if}
+          <input
+            id="url"
+            type="text"
+            inputmode="url"
+            placeholder={batch.running ? "กำลังเพิ่มลิงก์เข้าคิว…" : "วางลิงก์วิดีโอหรือเพลย์ลิสต์ (หลายลิงก์พร้อมกันก็ได้)"}
+            autocomplete="off"
+            spellcheck="false"
+            bind:value={url}
+            bind:this={urlInput}
+            onpaste={onInputPaste}
+            disabled={batch.running}
+          />
           <button
             type="button"
-            class="btn btn-primary download"
-            onclick={startDownload}
-            disabled={blockReason != null || enqueuing}
+            class="paste"
+            onclick={pasteFromClipboard}
+            disabled={batch.running}
+            title="วางลิงก์จากคลิปบอร์ด"
           >
-            <Icon name="download" />
-            {playlist ? `ดาวน์โหลด ${selectedCount} รายการ` : "ดาวน์โหลด"}
+            <Icon name="clipboard" size={15} /> วาง
           </button>
         </div>
-      </section>
+        <button type="submit" class="btn fetch" disabled={!url.trim() || fetching || batch.running}>
+          {#if fetching}
+            <Icon name="refresh" class="spin" /> กำลังดึงข้อมูล
+          {:else}
+            ดึงข้อมูล
+          {/if}
+        </button>
+      </form>
+
+      {#if suggestion}
+        <div class="suggest" role="status">
+          <Icon name="clipboard" size={15} class="suggest-icon" />
+          <span class="suggest-text">
+            {#if suggestion.length === 1}
+              พบลิงก์ในคลิปบอร์ด <span class="link-text">{shortLink(suggestion[0])}</span>
+            {:else}
+              พบ <span class="num">{suggestion.length}</span> ลิงก์ในคลิปบอร์ด
+            {/if}
+          </span>
+          <button type="button" class="btn btn-xs" onclick={() => suggestion && useLinks(suggestion)}>
+            {suggestion.length === 1 ? "ใช้ลิงก์นี้" : "ใช้ทั้งหมด"}
+          </button>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon btn-xs"
+            onclick={() => (suggestion = null)}
+            title="ไม่ใช้"
+            aria-label="ไม่ใช้ลิงก์จากคลิปบอร์ด"
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      {:else if note}
+        <p class="note" role="status"><Icon name="info" size={14} /> {note}</p>
+      {/if}
+
+      {#if showCard}
+        <section
+          class="card preview"
+          aria-label={batch.active ? "ลิงก์หลายรายการ" : playlist ? "เพลย์ลิสต์ที่ดึงข้อมูลแล้ว" : "คลิปที่ดึงข้อมูลแล้ว"}
+        >
+          <div class="part">
+            {#if batch.active}
+              <BatchPanel onOpen={openFromBatch} onClose={closeCard} />
+            {:else if fetchError}
+              <div class="fetch-error">
+                <ErrorBox error={fetchError} label="ดึงข้อมูลไม่สำเร็จ" />
+                <div class="error-actions">
+                  <button type="button" class="btn btn-xs" onclick={() => fetchInfo(fetchedUrl || url.trim())}>
+                    <Icon name="retry" size={13} /> ลองใหม่
+                  </button>
+                  {#if COOKIE_ERRORS.includes(fetchError.code) && settings.value.network.cookieMode === "off"}
+                    <button type="button" class="btn btn-xs" onclick={() => openSettings("network")}>
+                      <Icon name="cookie" size={14} /> ตั้งค่าคุกกี้
+                    </button>
+                  {/if}
+                  <button type="button" class="btn btn-xs btn-ghost" onclick={closeCard}>ปิด</button>
+                </div>
+              </div>
+            {:else if fetching}
+              <div class="skeleton" role="status" aria-label="กำลังดึงข้อมูล">
+                <div class="sk-thumb"></div>
+                <div class="sk-lines">
+                  <div class="sk-line wide"></div>
+                  <div class="sk-line"></div>
+                  <div class="sk-line short"></div>
+                </div>
+              </div>
+            {:else if video}
+              {#key video.id}
+                <VideoCard
+                  {video}
+                  usedCookies={info?.usedCookies}
+                  onOpenPlaylist={playlistUrl ? openPlaylist : undefined}
+                  onClose={closeCard}
+                />
+              {/key}
+            {:else if playlist}
+              {#key playlist.id ?? fetchedUrl}
+                <PlaylistPicker {playlist} {selected} onClose={closeCard} />
+              {/key}
+            {/if}
+          </div>
+
+          {#if !fetchError}
+            <div class="part format-part">
+              <OptionsPanel bind:options bind:trimError {video} allowTrim={!playlist && !batch.active} />
+            </div>
+
+            <div class="part actions-row">
+              <Icon name="folder" size={16} class="folder-icon" />
+              <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
+              <span class="path" title={settings.destDir}>
+                <span dir="ltr">{settings.destDir || "ยังไม่ได้เลือกโฟลเดอร์"}</span>
+              </span>
+              <button type="button" class="btn btn-xs" onclick={chooseFolder}>เปลี่ยน…</button>
+              <span class="spacer"></span>
+              {#if batch.running}
+                <button type="button" class="btn btn-lg" onclick={() => batch.stop()}>
+                  <Icon name="pause" size={15} /> หยุดเพิ่มเข้าคิว
+                </button>
+              {:else}
+                {#if blockReason}
+                  <span class="reason">{blockReason}</span>
+                {/if}
+                <button
+                  type="button"
+                  class="btn btn-primary btn-lg"
+                  onclick={requestDownload}
+                  disabled={blockReason != null || enqueuing}
+                >
+                  <Icon name={added ? "check" : "download"} />
+                  {added ? "เพิ่มเข้าคิวแล้ว" : downloadLabel}
+                </button>
+              {/if}
+            </div>
+            {#if folderError}
+              <div class="part">
+                <ErrorBox error={folderError} variant="compact" />
+              </div>
+            {/if}
+          {/if}
+        </section>
+      {/if}
     {/if}
 
     <JobList />
   </main>
-
-  <footer class="muted">
-    ใช้กับเนื้อหาที่คุณได้รับอนุญาตเท่านั้น · ทำงานด้วย yt-dlp และ FFmpeg
-  </footer>
 </div>
 
+{#if dragging}
+  <div class="drop" aria-hidden="true">
+    <div class="drop-inner">
+      <Icon name="link" size={24} />
+      <p>วางลิงก์เพื่อดึงข้อมูล</p>
+      <p class="muted">วางหลายลิงก์พร้อมกันได้</p>
+    </div>
+  </div>
+{/if}
+
 <SettingsDialog bind:open={settingsOpen} bind:tab={settingsTab} />
+<ConsentDialog bind:open={consentOpen} onAccept={acceptConsent} />
 
 <style>
   .app {
@@ -398,17 +649,14 @@
   }
 
   .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 10;
+    flex: none;
+    height: 52px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 10px 24px;
-    border-bottom: 1px solid var(--border);
-    background: color-mix(in srgb, var(--bg) 85%, transparent);
-    backdrop-filter: blur(8px);
+    padding: 0 20px;
+    border-bottom: 1px solid var(--hairline);
   }
 
   .brand {
@@ -417,103 +665,231 @@
     gap: 10px;
   }
 
+  .logo {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  h1 {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+
   .top-actions {
     display: flex;
     align-items: center;
     gap: 6px;
   }
 
-  .logo {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
-    background: var(--accent);
-    color: var(--on-accent);
-  }
-
-  .name {
-    font-size: 17px;
-    font-weight: 700;
-    letter-spacing: 0.2px;
+  .settings-button {
+    color: var(--muted);
   }
 
   main {
     flex: 1;
     width: 100%;
-    max-width: 880px;
+    max-width: 920px;
     margin: 0 auto;
-    padding: 20px 24px 8px;
+    padding: 18px 20px 24px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-  }
-
-  .consent {
-    display: flex;
-    align-items: center;
     gap: 14px;
-    padding: 14px 16px;
-    border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-    border-radius: var(--radius);
-    background: var(--accent-soft);
   }
 
-  .consent :global(.consent-icon) {
-    flex: none;
-    color: var(--accent);
-  }
-
-  .consent-text {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .strong {
-    font-weight: 600;
-  }
-
-  .panel {
-    padding: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
+  /* ---- link box ---- */
 
   .url-row {
     display: flex;
     gap: 8px;
   }
 
-  .url-field {
-    position: relative;
+  .url-box {
     flex: 1;
-    display: flex;
     min-width: 0;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 6px 0 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    transition: border-color 0.12s;
   }
 
-  .url-field :global(.url-icon) {
-    position: absolute;
-    left: 12px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--muted);
-    pointer-events: none;
+  .url-box:hover,
+  .url-box:focus-within {
+    border-color: var(--border-hover);
   }
 
-  .url-field .input {
+  /* The link box is focused most of the time: a red border marks it, not a full ring. */
+  .url-box:has(input:focus-visible) {
+    border-color: var(--accent-text);
+  }
+
+  .url-box :global(.url-icon) {
+    flex: none;
+    color: var(--subtle);
+  }
+
+  .url-box input {
     flex: 1;
-    padding-left: 36px;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    font-size: 14px;
   }
 
-  .url-row .btn {
-    height: 40px;
+  .url-box input:focus-visible {
+    outline: none;
+  }
+
+  .url-box input::placeholder {
+    color: var(--subtle);
+  }
+
+  .paste {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--field);
+    color: var(--text-2);
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .paste:hover:not(:disabled) {
+    background: var(--field-hover);
+    color: var(--text);
+  }
+
+  .paste:disabled {
+    color: var(--disabled-text);
+    cursor: not-allowed;
+  }
+
+  .fetch {
+    height: 44px;
     min-width: 112px;
+    padding: 0 18px;
+    border-radius: var(--radius);
+    font-weight: 600;
   }
 
-  .cookie-tip {
-    margin-top: -8px;
+  .suggest {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 6px 5px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 13px;
+  }
+
+  .suggest :global(.suggest-icon) {
+    flex: none;
+    color: var(--accent-text);
+  }
+
+  .suggest-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .link-text {
+    color: var(--text);
+  }
+
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  /* ---- the card under the link box ---- */
+
+  .preview {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .part {
+    padding: 16px;
+  }
+
+  .part + .part {
+    border-top: 1px solid var(--hairline);
+  }
+
+  .format-part {
+    padding: 14px 16px;
+  }
+
+  .actions-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+
+  .actions-row :global(.folder-icon) {
+    flex: none;
+    color: var(--subtle);
+  }
+
+  .path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .reason {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .fetch-error {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .error-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
   }
 
   .skeleton {
@@ -524,14 +900,14 @@
   .sk-thumb,
   .sk-line {
     border-radius: var(--radius-sm);
-    background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
-    background-size: 200% 100%;
-    animation: shimmer 1.2s linear infinite;
+    background: var(--field);
+    animation: pulse 1.4s ease-in-out infinite;
   }
 
   .sk-thumb {
-    width: 160px;
-    aspect-ratio: 16 / 9;
+    flex: none;
+    width: 176px;
+    height: 99px;
   }
 
   .sk-lines {
@@ -543,8 +919,8 @@
   }
 
   .sk-line {
+    width: 45%;
     height: 14px;
-    width: 40%;
   }
 
   .sk-line.wide {
@@ -552,70 +928,54 @@
     height: 18px;
   }
 
-  @keyframes shimmer {
-    to {
-      background-position: -200% 0;
+  .sk-line.short {
+    width: 25%;
+  }
+
+  @keyframes pulse {
+    50% {
+      opacity: 0.45;
     }
   }
 
-  .field {
+  /* ---- dragging a link over the window ---- */
+
+  .drop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    padding: 12px;
+    background: rgb(11 11 13 / 88%);
+    pointer-events: none;
+  }
+
+  .drop-inner {
+    height: 100%;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-  }
-
-  .label {
-    font-size: 13px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 2px dashed var(--accent-text);
+    border-radius: var(--radius-lg);
+    font-size: 16px;
     font-weight: 600;
-    color: var(--muted);
   }
 
-  .folder-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 6px 6px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
+  .drop-inner :global(svg) {
+    color: var(--accent-text);
   }
 
-  .folder-row :global(.folder-icon) {
-    flex: none;
-    color: var(--muted);
-  }
-
-  .path {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    direction: rtl;
-    text-align: left;
-  }
-
-  .download-row {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 12px;
-  }
-
-  .download {
-    height: 42px;
-    padding: 0 22px;
-    font-size: 15px;
-  }
-
-  footer {
-    padding: 14px 24px 18px;
-    text-align: center;
-    font-size: 12px;
+  .drop-inner .muted {
+    font-size: 13px;
+    font-weight: 400;
   }
 
   @media (max-width: 820px) {
-    .topbar,
+    .topbar {
+      padding: 0 16px;
+    }
+
     main {
       padding-left: 16px;
       padding-right: 16px;

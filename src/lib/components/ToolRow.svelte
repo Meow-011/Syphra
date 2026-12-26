@@ -14,9 +14,7 @@
   const installing = $derived(tools.installing?.tool === tool);
   const missing = $derived(tools.missing.includes(tool));
   const busyJobs = $derived(jobs.counts.running > 0);
-  const source = $derived(
-    !status?.found ? "ไม่พบ" : status.source === "app" ? "ติดตั้งโดย Syphra" : "จากระบบ",
-  );
+  const source = $derived(!status?.found ? "ไม่พบ" : status.source === "app" ? "ติดตั้งโดย Syphra" : "จากระบบ");
 
   const stage = $derived.by(() => {
     const p = tools.installing?.progress;
@@ -48,15 +46,15 @@
     <p class="name">
       {toolText[tool].name}
       {#if missing}
-        <span class="badge danger">ไม่พบ</span>
+        <span class="badge danger"><Icon name="alert" size={12} /> ไม่พบ</span>
       {:else if update?.updateAvailable}
         <span class="badge warn">มีเวอร์ชันใหม่</span>
       {:else if update && !update.error}
-        <span class="badge ok">ล่าสุดแล้ว</span>
+        <span class="badge ok"><Icon name="check" size={12} /> ล่าสุดแล้ว</span>
       {/if}
     </p>
     <p class="muted small">{toolText[tool].role}</p>
-    <p class="small">
+    <p class="small num">
       <span class="muted">ที่ใช้อยู่:</span>
       {status?.found ? (status.version ?? "?") : "–"}
       <span class="muted">({source})</span>
@@ -80,16 +78,16 @@
         <div class={["bar", { indeterminate: percent == null }]}>
           <div class="fill" style:width={percent != null ? `${percent}%` : null}></div>
         </div>
-        <span class="small">{stage}</span>
+        <span class="small num">{stage}</span>
       </div>
     {/if}
     {#if tools.installError?.tool === tool}
-      <ErrorBox error={tools.installError.error} compact />
+      <ErrorBox error={tools.installError.error} label="ติดตั้งไม่สำเร็จ" variant="compact" />
     {/if}
   </div>
   <div class="action">
     {#if installing}
-      <button type="button" class="btn btn-sm" onclick={() => tools.cancelInstall()}>ยกเลิก</button>
+      <button type="button" class="btn btn-xs" onclick={() => tools.cancelInstall()}>ยกเลิก</button>
     {:else if !tools.installable(tool)}
       {#if tool === "ffmpeg" && tools.os === "macos"}
         <span class="small muted manual">ติดตั้งด้วย Homebrew:<br /><code>brew install ffmpeg</code></span>
@@ -99,7 +97,7 @@
     {:else}
       <button
         type="button"
-        class={["btn btn-sm", { "btn-primary": missing || update?.updateAvailable }]}
+        class={["btn btn-xs", { "btn-primary": missing || update?.updateAvailable }]}
         onclick={() => tools.install(tool)}
         disabled={tools.installing != null || busyJobs}
         title={busyJobs ? "หยุดการดาวน์โหลดที่กำลังทำงานก่อน" : ""}
@@ -115,9 +113,12 @@
   .tool {
     display: flex;
     gap: 12px;
-    padding: 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+    border-top: 1px solid var(--divider);
+  }
+
+  .tool:first-child {
+    border-top: 0;
   }
 
   .info {
@@ -136,7 +137,7 @@
   }
 
   .small {
-    font-size: 12px;
+    font-size: 12.5px;
   }
 
   .path {
@@ -148,15 +149,19 @@
   }
 
   .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
     padding: 0 7px;
-    border-radius: 999px;
-    font-size: 11px;
+    border-radius: 5px;
+    font-size: 11.5px;
     font-weight: 600;
   }
 
   .badge.ok {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--ok-soft);
+    color: var(--ok);
   }
 
   .badge.warn {
@@ -198,16 +203,15 @@
 
   .bar {
     position: relative;
-    height: 6px;
-    border-radius: 999px;
-    background: var(--surface-2);
+    height: 4px;
+    border-radius: 2px;
+    background: var(--bar-track);
     overflow: hidden;
   }
 
   .fill {
     height: 100%;
     width: 0;
-    border-radius: inherit;
     background: var(--accent);
     transition: width 0.2s linear;
   }
@@ -215,7 +219,7 @@
   .indeterminate .fill {
     position: absolute;
     width: 30%;
-    animation: slide 1.3s ease-in-out infinite;
+    animation: slide 1.4s ease-in-out infinite;
   }
 
   @keyframes slide {

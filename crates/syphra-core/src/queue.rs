@@ -65,6 +65,14 @@ pub enum JobUpdate {
     Removed(Vec<String>),
 }
 
+/// What the running downloads are doing, for the taskbar button.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Activity {
+    pub running: usize,
+    /// Average progress (0–100) of the running downloads that report one.
+    pub percent: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = crate::BINDINGS_DIR)]
@@ -292,6 +300,27 @@ impl JobManager {
 
     pub fn running_count(&self) -> usize {
         self.lock().live.len()
+    }
+
+    pub fn activity(&self) -> Activity {
+        let state = self.lock();
+        let percents: Vec<f64> = state
+            .live
+            .values()
+            .filter_map(|live| live.progress.as_ref()?.percent)
+            .collect();
+        Activity {
+            running: state.live.len(),
+            percent: (!percents.is_empty())
+                .then(|| percents.iter().sum::<f64>() / percents.len() as f64),
+        }
+    }
+
+    /// Nothing is downloading and nothing waits in the queue.
+    pub fn is_idle(&self) -> bool {
+        // Under the state lock: the scheduler moves jobs from queued to running under it.
+        let state = self.lock();
+        state.live.is_empty() && matches!(self.inner.store.next_queued(), Ok(None))
     }
 
     /// Start queued jobs whenever a slot is free. Runs until the app exits.
@@ -885,6 +914,33 @@ mod tests {
             page.jobs[0].progress.is_some(),
             "running jobs carry progress"
         );
+    }
+
+    #[tokio::test]
+    async fn reports_activity_until_the_queue_is_idle() {
+        let (m, _updates, _max_running, _tmp) = setup(1);
+        assert!(m.is_idle());
+        let ids: Vec<String> = m
+            .enqueue(vec![new_job("long"), new_job("ok")])
+            .unwrap()
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        wait_for(|| m.running_count() == 1).await;
+        // The fake reports progress without a percentage.
+        assert_eq!(
+            m.activity(),
+            Activity {
+                running: 1,
+                percent: None
+            }
+        );
+        assert!(!m.is_idle());
+        // Cancelling the first lets the second run and finish.
+        m.cancel(&ids[0]).await.unwrap();
+        wait_for(|| status(&m, &ids[1]) == JobStatus::Completed).await;
+        wait_for(|| m.is_idle()).await;
+        assert_eq!(m.activity().running, 0);
     }
 
     #[tokio::test]

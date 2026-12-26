@@ -7,10 +7,12 @@
   let {
     playlist,
     selected,
+    onClose,
   }: {
     playlist: PlaylistSummary;
     /** Indices (PlaylistEntry.index) of the chosen entries; owned by the parent. */
     selected: SvelteSet<number>;
+    onClose?: () => void;
   } = $props();
 
   const STEP = 200;
@@ -21,6 +23,15 @@
   const unavailableCount = $derived(playlist.entries.length - available.length);
   const visible = $derived(playlist.entries.slice(0, shown));
   const allSelected = $derived(available.length > 0 && selected.size === available.length);
+  const meta = $derived(
+    [
+      playlist.channel,
+      `${(playlist.count ?? playlist.entries.length).toLocaleString()} รายการ`,
+      unavailableCount ? `ไม่พร้อมใช้งาน ${unavailableCount}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
 
   function selectAll() {
     for (const e of available) selected.add(e.index);
@@ -50,46 +61,46 @@
   }
 
   const totalDuration = $derived(
-    available
-      .filter((e) => selected.has(e.index))
-      .reduce((sum, e) => sum + (e.duration ?? 0), 0),
+    available.filter((e) => selected.has(e.index)).reduce((sum, e) => sum + (e.duration ?? 0), 0),
   );
 </script>
 
 <div class="playlist">
   <div class="head">
-    <div class="icon"><Icon name="list" size={22} /></div>
+    <span class="icon"><Icon name="list" size={20} /></span>
     <div class="meta">
       <h2 class="title" title={playlist.title ?? ""}>{playlist.title ?? "เพลย์ลิสต์"}</h2>
-      <p class="muted">
-        {playlist.channel ? `${playlist.channel} · ` : ""}{playlist.count ?? playlist.entries.length} รายการ
-        {#if unavailableCount}· ไม่พร้อมใช้งาน {unavailableCount}{/if}
-      </p>
+      <p class="muted line">{meta}</p>
     </div>
+    {#if onClose}
+      <button type="button" class="btn btn-ghost btn-icon btn-sm close" onclick={onClose} title="ปิด" aria-label="ปิดเพลย์ลิสต์">
+        <Icon name="close" size={16} />
+      </button>
+    {/if}
   </div>
 
   {#if playlist.truncated}
-    <p class="note">เพลย์ลิสต์นี้ยาวมาก แสดงเฉพาะ {playlist.entries.length.toLocaleString()} รายการแรก</p>
+    <p class="note">
+      <Icon name="info" size={14} />
+      เพลย์ลิสต์นี้ยาวมาก แสดงเฉพาะ {playlist.entries.length.toLocaleString()} รายการแรก
+    </p>
   {/if}
 
   <div class="toolbar">
-    <span class="count">
-      เลือกแล้ว <strong>{selected.size}</strong> / {available.length}
-      {#if totalDuration > 0}<span class="muted">· รวม {formatClock(totalDuration)}</span>{/if}
-    </span>
+    <span>เลือกแล้ว <strong class="num">{selected.size}</strong> / <span class="num">{available.length}</span></span>
+    {#if totalDuration > 0}<span class="muted num">· รวม {formatClock(totalDuration)}</span>{/if}
     <span class="spacer"></span>
-    <button type="button" class="btn btn-sm btn-ghost" onclick={selectAll} disabled={allSelected}>
-      เลือกทั้งหมด
-    </button>
-    <button type="button" class="btn btn-sm btn-ghost" onclick={selectNone} disabled={selected.size === 0}>
-      ไม่เลือกเลย
-    </button>
+    <button type="button" class="btn btn-xs btn-ghost" onclick={selectAll} disabled={allSelected}>เลือกทั้งหมด</button>
+    <button type="button" class="btn btn-xs btn-ghost" onclick={selectNone} disabled={selected.size === 0}>ไม่เลือกเลย</button>
   </div>
 
   <ul class="entries" aria-label="รายการในเพลย์ลิสต์">
     {#each visible as entry (entry.index)}
-      <li class={["entry", { off: !entry.available, on: selected.has(entry.index) }]}>
-        <label title={entry.available ? entry.title : "วิดีโอนี้เป็นส่วนตัว ถูกลบ หรือไม่ใช่วิดีโอ"}>
+      <li>
+        <label
+          class={["entry", { off: !entry.available, on: selected.has(entry.index) }]}
+          title={entry.available ? entry.title : "วิดีโอนี้เป็นส่วนตัว ถูกลบ หรือไม่ใช่วิดีโอ"}
+        >
           <input
             type="checkbox"
             checked={selected.has(entry.index)}
@@ -99,31 +110,31 @@
               toggle(entry.index, e);
             }}
           />
-          <span class="index">{entry.index}</span>
+          <span class="index num">{entry.index}</span>
           <span class="mini-thumb">
             {#if entry.thumbnail}
               <img src={entry.thumbnail} alt="" loading="lazy" referrerpolicy="no-referrer" />
             {/if}
           </span>
           <span class="name">{entry.title}</span>
-          <span class="dur">{entry.available ? formatClock(entry.duration) : "ไม่พร้อมใช้งาน"}</span>
+          <span class="dur num">{entry.available ? formatClock(entry.duration) : "ไม่พร้อมใช้งาน"}</span>
         </label>
       </li>
     {/each}
   </ul>
   {#if shown < playlist.entries.length}
-    <button type="button" class="btn btn-sm more" onclick={() => (shown += STEP)}>
+    <button type="button" class="btn btn-xs more" onclick={() => (shown += STEP)}>
       แสดงเพิ่มอีก {Math.min(STEP, playlist.entries.length - shown)} รายการ
     </button>
   {/if}
-  <p class="tip muted">กด Shift ค้างแล้วคลิก เพื่อเลือกหลายรายการติดกัน</p>
+  <p class="tip muted">Shift + คลิก เพื่อเลือกหลายรายการติดกัน</p>
 </div>
 
 <style>
   .playlist {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
   }
 
   .head {
@@ -138,34 +149,53 @@
     place-items: center;
     width: 44px;
     height: 44px;
-    border-radius: 10px;
-    background: var(--accent-soft);
-    color: var(--accent);
+    border-radius: var(--radius);
+    background: var(--field);
+    color: var(--accent-text);
   }
 
   .meta {
+    flex: 1;
     min-width: 0;
   }
 
   .title {
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .line {
+    font-size: 13px;
+  }
+
+  .close {
+    flex: none;
+    align-self: flex-start;
+    margin: -6px -6px 0 0;
+  }
+
   .note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 6px 10px;
     border-radius: var(--radius-sm);
     background: var(--warn-soft);
+    color: var(--text-2);
     font-size: 13px;
+  }
+
+  .note :global(svg) {
+    color: var(--warn);
   }
 
   .toolbar {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     font-size: 13px;
   }
 
@@ -177,57 +207,62 @@
     list-style: none;
     margin: 0;
     padding: 4px;
-    max-height: 320px;
+    max-height: 340px;
     overflow-y: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius);
+    background: var(--well);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
 
-  .entry label {
+  .entry {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 4px 8px;
-    border-radius: 6px;
+    gap: 12px;
+    height: 40px;
+    padding: 0 10px;
+    border-radius: 7px;
     cursor: pointer;
     user-select: none;
   }
 
-  .entry label:hover {
+  .entry:hover {
     background: var(--surface);
   }
 
-  .entry.on label {
-    background: var(--accent-soft);
+  .entry.on {
+    background: var(--row-on);
   }
 
-  .entry.off label {
+  .entry.off {
     cursor: default;
-    opacity: 0.55;
+    opacity: 0.6;
   }
 
   .entry input {
     flex: none;
-    accent-color: var(--accent);
+    width: 16px;
+    height: 16px;
+    margin: 0;
   }
 
   .index {
     flex: none;
-    width: 3.2em;
+    min-width: 2.2em;
     text-align: right;
-    color: var(--muted);
+    color: var(--subtle);
     font-size: 12px;
-    font-variant-numeric: tabular-nums;
   }
 
   .mini-thumb {
     flex: none;
     width: 48px;
-    aspect-ratio: 16 / 9;
+    height: 27px;
     border-radius: 4px;
     overflow: hidden;
-    background: var(--border);
+    background: var(--field);
   }
 
   .mini-thumb img {
@@ -242,14 +277,22 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 13px;
+    color: var(--text-2);
+    font-size: 13.5px;
+  }
+
+  .entry.on .name {
+    color: var(--text);
+  }
+
+  .entry.off .name {
+    color: var(--muted);
   }
 
   .dur {
     flex: none;
     color: var(--muted);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
+    font-size: 12.5px;
   }
 
   .more {
@@ -257,6 +300,6 @@
   }
 
   .tip {
-    font-size: 12px;
+    font-size: 12.5px;
   }
 </style>

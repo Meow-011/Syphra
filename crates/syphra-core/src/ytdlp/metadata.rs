@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use ts_rs::TS;
 
+use super::estimate::{self, SizeEstimate};
 use crate::error::{ErrorCode, SyphraError};
 
 /// Playlists longer than this are cut (the UI lists every entry).
@@ -26,9 +27,10 @@ pub struct VideoInfo {
     pub extractor: String,
     /// yt-dlp `live_status`: not_live, is_live, is_upcoming, was_live, post_live.
     pub live_status: Option<String>,
-    /// Tallest video rendition available.
+    /// Highest resolution available (see `heights`).
     pub max_height: Option<u32>,
-    /// Distinct video heights on offer, tallest first.
+    /// Distinct resolutions on offer, highest first. Measured on the shorter side, as
+    /// yt-dlp's `res:N` cap does: a 1080×1920 portrait video counts as 1080.
     pub heights: Vec<u32>,
     /// False for audio-only sources.
     pub has_video: bool,
@@ -36,6 +38,23 @@ pub struct VideoInfo {
     pub subtitle_langs: Vec<String>,
     /// Languages of auto-generated captions in the spoken language (not translations).
     pub auto_caption_langs: Vec<String>,
+    /// The licence the uploader chose, when the site states one.
+    pub license: Option<License>,
+    /// Approximate file size per preset and height cap (missing when unknown).
+    pub size_estimates: Vec<SizeEstimate>,
+}
+
+/// A video's licence as the site reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct License {
+    /// Short name: "CC BY 4.0", "CC0", "Public Domain", or the site's own words.
+    pub label: String,
+    /// The licence in the site's words.
+    pub raw: String,
+    /// A Creative Commons licence or public domain: reuse is allowed on its terms.
+    pub reusable: bool,
 }
 
 impl VideoInfo {
@@ -87,7 +106,8 @@ pub struct PlaylistSummary {
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 #[ts(export, export_to = crate::BINDINGS_DIR)]
 pub enum ProbeResult {
-    Video(VideoInfo),
+    /// Boxed: a video carries its size estimates, much more than a playlist summary.
+    Video(Box<VideoInfo>),
     Playlist(PlaylistSummary),
 }
 
@@ -132,7 +152,7 @@ pub fn parse_probe(json: &str) -> Result<ProbeResult, SyphraError> {
     if matches!(kind.as_str(), "playlist" | "multi_video") {
         return Ok(ProbeResult::Playlist(parse_playlist(&v)));
     }
-    Ok(ProbeResult::Video(parse_video(&v)))
+    Ok(ProbeResult::Video(Box::new(parse_video(&v))))
 }
 
 fn parse_video(v: &Value) -> VideoInfo {
@@ -142,9 +162,7 @@ fn parse_video(v: &Value) -> VideoInfo {
         .into_iter()
         .flatten()
         .filter(|f| has_video_codec(f))
-        .filter_map(|f| f.get("height").and_then(Value::as_f64))
-        .filter(|h| *h > 0.0)
-        .map(|h| h as u32)
+        .filter_map(estimate::resolution)
         .collect();
     heights.sort_unstable_by(|a, b| b.cmp(a));
     heights.dedup();
@@ -152,6 +170,8 @@ fn parse_video(v: &Value) -> VideoInfo {
         Some(list) if !list.is_empty() => list.iter().any(has_video_codec),
         _ => has_video_codec(v),
     };
+    let duration = v.get("duration").and_then(Value::as_f64);
+    let size_estimates = estimate::size_estimates(v.get("formats"), duration, &heights);
 
     let id = text(v, "id").unwrap_or_default();
     let thumbnail = text(v, "thumbnail").or_else(|| {
@@ -172,7 +192,7 @@ fn parse_video(v: &Value) -> VideoInfo {
             .or_else(|| text(v, "fulltitle"))
             .unwrap_or_else(|| id.clone()),
         channel: text(v, "channel").or_else(|| text(v, "uploader")),
-        duration: v.get("duration").and_then(Value::as_f64),
+        duration,
         thumbnail,
         webpage_url: text(v, "webpage_url")
             .or_else(|| text(v, "original_url"))
@@ -186,8 +206,95 @@ fn parse_video(v: &Value) -> VideoInfo {
         has_video,
         subtitle_langs: subtitle_langs(v.get("subtitles")),
         auto_caption_langs: auto_caption_langs(v.get("automatic_captions")),
+        license: text(v, "license").and_then(|raw| parse_license(&raw)),
+        size_estimates,
         id,
     }
+}
+
+fn clip(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((cut, _)) => format!("{}…", s[..cut].trim_end()),
+        None => s.to_owned(),
+    }
+}
+
+/// "by-nc-sa" (and a version) → "CC BY-NC-SA 4.0".
+fn cc_label(code: &str, version: Option<&str>) -> String {
+    let code = code
+        .trim_start_matches("cc-")
+        .trim_start_matches("cc ")
+        .to_ascii_uppercase();
+    match version {
+        Some(v) => format!("CC {code} {v}"),
+        None => format!("CC {code}"),
+    }
+}
+
+/// A version such as "4.0" among the words of `text`.
+fn cc_version(text: &str) -> Option<&str> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .find(|w| w.len() >= 3 && w.contains('.') && w.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Terms spelled out ("Attribution-NonCommercial-ShareAlike") → "BY-NC-SA".
+fn cc_terms(lower: &str) -> Option<String> {
+    let squashed: String = lower.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+    if !squashed.contains("attribution") {
+        return None;
+    }
+    let mut code = String::from("by");
+    if squashed.contains("noncommercial") {
+        code.push_str("-nc");
+    }
+    if squashed.contains("noderiv") {
+        code.push_str("-nd");
+    }
+    if squashed.contains("sharealike") {
+        code.push_str("-sa");
+    }
+    Some(code)
+}
+
+const CC_CODES: [&str; 6] = ["by", "by-sa", "by-nd", "by-nc", "by-nc-sa", "by-nc-nd"];
+
+/// Normalize a site's `license` text: Creative Commons links, codes and spelled-out
+/// names become short labels; anything else is kept (shortened) as it is.
+fn parse_license(raw: &str) -> Option<License> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    let cc_code = lower.trim_start_matches("cc-").trim_start_matches("cc ");
+    let (label, reusable) = if let Some((_, rest)) =
+        lower.split_once("creativecommons.org/licenses/")
+    {
+        let mut parts = rest.split('/');
+        let code = parts.next().unwrap_or_default();
+        let version = parts
+            .next()
+            .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'));
+        (cc_label(code, version), true)
+    } else if lower.contains("publicdomain/zero") || lower == "cc0" || lower.starts_with("cc0 ") {
+        ("CC0".to_owned(), true)
+    } else if lower.contains("publicdomain/mark") || lower.contains("public domain") {
+        ("Public Domain".to_owned(), true)
+    } else if let Some(code) = cc_terms(&lower) {
+        (cc_label(&code, cc_version(&lower)), true)
+    } else if let Some(code) = CC_CODES
+        .iter()
+        .find(|c| cc_code.split_whitespace().next() == Some(**c))
+    {
+        (cc_label(code, cc_version(cc_code)), true)
+    } else {
+        (clip(raw, 40), false)
+    };
+    Some(License {
+        label,
+        raw: clip(raw, 200),
+        reusable,
+    })
 }
 
 /// Keys of yt-dlp's `subtitles` map, minus non-subtitle tracks (live chat replays).
@@ -431,6 +538,77 @@ mod tests {
             assert_eq!(entry.playlist_item, Some(item));
             assert_eq!(entry.url, "https://archive.org/details/Election_Ads");
         }
+    }
+
+    #[test]
+    fn portrait_videos_count_their_shorter_side() {
+        let json = r#"{"id":"s","title":"Short","formats":[
+              {"format_id":"a","vcodec":"avc1","acodec":"none","width":1080,"height":1920},
+              {"format_id":"b","vcodec":"avc1","acodec":"none","width":720,"height":1280}]}"#;
+        let ProbeResult::Video(info) = parse_probe(json).unwrap() else {
+            panic!()
+        };
+        assert_eq!(info.heights, [1080, 720]);
+        assert_eq!(info.max_height, Some(1080));
+    }
+
+    #[test]
+    fn normalizes_licences() {
+        for (raw, label, reusable) in [
+            (
+                "Creative Commons Attribution license (reuse allowed)",
+                "CC BY",
+                true,
+            ),
+            (
+                "http://creativecommons.org/licenses/by-nc-sa/3.0/",
+                "CC BY-NC-SA 3.0",
+                true,
+            ),
+            (
+                "https://creativecommons.org/licenses/by/4.0/deed.en",
+                "CC BY 4.0",
+                true,
+            ),
+            (
+                "https://creativecommons.org/publicdomain/zero/1.0/",
+                "CC0",
+                true,
+            ),
+            (
+                "http://creativecommons.org/publicdomain/mark/1.0/",
+                "Public Domain",
+                true,
+            ),
+            (
+                "Attribution - Non Commercial - No Derivatives",
+                "CC BY-NC-ND",
+                true,
+            ),
+            (
+                "Creative Commons Attribution-ShareAlike 4.0 International",
+                "CC BY-SA 4.0",
+                true,
+            ),
+            ("by-nc", "CC BY-NC", true),
+            ("CC BY-SA 2.0", "CC BY-SA 2.0", true),
+            ("Standard License", "Standard License", false),
+        ] {
+            let license = parse_license(raw).unwrap();
+            assert_eq!(
+                (license.label.as_str(), license.reusable),
+                (label, reusable),
+                "{raw}"
+            );
+            assert_eq!(license.raw, raw);
+        }
+        assert!(parse_license("   ").is_none());
+        let long = parse_license(&"x".repeat(80)).unwrap();
+        assert_eq!(
+            long.label.chars().count(),
+            41,
+            "40 characters and an ellipsis"
+        );
     }
 
     #[test]

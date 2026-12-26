@@ -32,8 +32,13 @@ pub fn classify(stderr: &[String], exit_code: Option<i32>) -> SyphraError {
         .unwrap_or("yt-dlp failed without an error message");
 
     let tail = &stderr[stderr.len().saturating_sub(DETAIL_LINES)..];
+    // No code means the process was ended by a signal, not by yt-dlp itself.
+    let exit = exit_code.map_or_else(
+        || "none (stopped by a signal)".to_owned(),
+        |c| c.to_string(),
+    );
     SyphraError::new(classify_text(&haystack), clean_message(headline))
-        .with_detail(format!("exit code: {exit_code:?}\n{}", tail.join("\n")))
+        .with_detail(format!("exit code: {exit}\n{}", tail.join("\n")))
 }
 
 /// Classify lower-cased error text. Order matters: the first match wins.
@@ -197,7 +202,7 @@ mod tests {
             err.message,
             "Sign in to confirm you’re not a bot. This helps protect our community."
         );
-        assert!(err.detail.unwrap().contains("exit code: Some(1)"));
+        assert!(err.detail.unwrap().starts_with("exit code: 1\n"));
     }
 
     #[test]

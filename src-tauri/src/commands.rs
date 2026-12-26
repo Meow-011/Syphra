@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 
 use syphra_core::{
     AppInfo, DependencyReport, DownloadRequest, ErrorCode, FetchResponse, InstallProgress,
-    InstalledTool, JobPage, JobQuery, JobUpdate, NewJob, ProbeResult, Settings, SyphraError, Tool,
-    ToolUpdate, job, updater, url::normalize_url, ytdlp, ytdlp::metadata::MAX_PLAYLIST_ENTRIES,
+    InstalledTool, JobPage, JobQuery, JobStatus, JobUpdate, NewJob, ProbeResult, Settings,
+    SyphraError, Tool, ToolUpdate, fsutil, job, updater,
+    url::{find_links, normalize_url},
+    ytdlp,
+    ytdlp::metadata::MAX_PLAYLIST_ENTRIES,
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow, ipc::Channel};
 use tauri_plugin_dialog::DialogExt;
@@ -138,6 +141,29 @@ pub async fn fetch_info(state: State<'_, AppState>, url: String) -> CmdResult<Fe
         probe_id,
         result: probe.result,
         used_cookies: probe.used_cookies,
+    })
+}
+
+/// The links in pasted or dropped text.
+#[tauri::command]
+pub async fn extract_links(text: String) -> CmdResult<Vec<String>> {
+    Ok(find_links(&text))
+}
+
+/// The links in the clipboard's text. Nothing else from the clipboard reaches the
+/// page, and none of it is logged.
+#[tauri::command]
+pub async fn clipboard_links() -> CmdResult<Vec<String>> {
+    let text = tauri::async_runtime::spawn_blocking(|| arboard::Clipboard::new()?.get_text())
+        .await
+        .map_err(|e| SyphraError::new(ErrorCode::Unknown, e.to_string()))?;
+    Ok(match text {
+        Ok(text) => find_links(&text),
+        Err(e) => {
+            // Empty, an image, or held by another program: no links, then.
+            tracing::debug!(error = %e, "no clipboard text");
+            Vec::new()
+        }
     })
 }
 
@@ -287,6 +313,38 @@ pub async fn reveal_path(path: String) -> CmdResult<()> {
         ));
     }
     run_blocking(move || tauri_plugin_opener::reveal_item_in_dir(&path)).await
+}
+
+/// Play a finished download with the system's default player. Only the file Syphra
+/// recorded for that job, and only a video or audio file: nothing else is launched.
+#[tauri::command]
+pub async fn open_job_file(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let job = state
+        .store
+        .get_job(&id)?
+        .ok_or_else(|| SyphraError::new(ErrorCode::InvalidState, "no such download"))?;
+    let path = match (job.status, job.file_path) {
+        (JobStatus::Completed, Some(path)) => PathBuf::from(path),
+        _ => {
+            return Err(SyphraError::new(
+                ErrorCode::InvalidState,
+                "the download has not finished",
+            ));
+        }
+    };
+    if !path.is_file() {
+        return Err(SyphraError::new(
+            ErrorCode::FileSystem,
+            "the file no longer exists",
+        ));
+    }
+    if !fsutil::is_media_file(&path) {
+        return Err(SyphraError::new(
+            ErrorCode::FileSystem,
+            "not a video or audio file",
+        ));
+    }
+    run_blocking(move || tauri_plugin_opener::open_path(&path, None::<&str>)).await
 }
 
 /// Open a folder in the file manager. Folders only: opening a file would launch it.

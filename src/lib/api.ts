@@ -32,6 +32,10 @@ export const api = {
   cancelInstall: () => invoke<boolean>("cancel_install"),
 
   fetchInfo: (url: string) => invoke<FetchResponse>("fetch_info", { url }),
+  /** The links in pasted or dropped text, normalized and without repeats. */
+  extractLinks: (text: string) => invoke<string[]>("extract_links", { text }),
+  /** The links in the clipboard; nothing else of it is returned. */
+  clipboardLinks: () => invoke<string[]>("clipboard_links"),
 
   /** Live job updates; calling again (after a reload) replaces the previous channel. */
   subscribeJobs: (onUpdate: (update: JobUpdate) => void) =>
@@ -53,6 +57,8 @@ export const api = {
   pickFolder: (current: string | null) => invoke<string | null>("pick_folder", { current }),
   pickCookieFile: () => invoke<string | null>("pick_cookie_file"),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+  /** Play a finished download in the default player (video and audio files only). */
+  openJobFile: (id: string) => invoke<void>("open_job_file", { id }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
 };
 

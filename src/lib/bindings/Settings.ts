@@ -23,4 +23,14 @@ checkUpdatesOnStart: boolean, network: NetworkOptions,
 /**
  * The user confirmed they only download content they have the rights to.
  */
-consentAccepted: boolean, };
+consentAccepted: boolean, 
+/**
+ * Show a system notification when the queue finishes while Syphra isn't the
+ * active window.
+ */
+notifyOnFinish: boolean, 
+/**
+ * Offer links found in the clipboard when the window comes to the front. They
+ * are only offered, never fetched on their own.
+ */
+suggestClipboardLinks: boolean, };
