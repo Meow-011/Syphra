@@ -1,7 +1,5 @@
 <div align="center">
-  <img src="src/assets/brand/Syphra-logo.svg" alt="Syphra logo" width="200" />
-
-  <h1>Syphra</h1>
+  <h1><img src="src/assets/brand/Syphra-logo-navbar.svg" alt="Syphra" width="480" /></h1>
 
   <p><b>Paste a link, see exactly what you'll get, and save the video or audio you have the right to keep.</b></p>
 
