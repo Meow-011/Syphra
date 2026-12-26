@@ -1,0 +1,233 @@
+//! Mapping yt-dlp's error output to [`ErrorCode`]s the UI can explain.
+
+use crate::error::{ErrorCode, SyphraError};
+
+/// How many trailing stderr lines to keep as diagnostics.
+const DETAIL_LINES: usize = 40;
+
+/// Build an error from a failed yt-dlp run.
+pub fn classify(stderr: &[String], exit_code: Option<i32>) -> SyphraError {
+    let errors: Vec<&str> = stderr
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.starts_with("ERROR:"))
+        .collect();
+    let haystack = if errors.is_empty() {
+        stderr.join("\n")
+    } else {
+        errors.join("\n")
+    }
+    .to_lowercase();
+
+    let headline = errors
+        .last()
+        .copied()
+        .or_else(|| {
+            stderr
+                .iter()
+                .rev()
+                .map(String::as_str)
+                .find(|l| !l.trim().is_empty())
+        })
+        .unwrap_or("yt-dlp failed without an error message");
+
+    let tail = &stderr[stderr.len().saturating_sub(DETAIL_LINES)..];
+    SyphraError::new(classify_text(&haystack), clean_message(headline))
+        .with_detail(format!("exit code: {exit_code:?}\n{}", tail.join("\n")))
+}
+
+/// Classify lower-cased error text. Order matters: the first match wins.
+pub fn classify_text(text: &str) -> ErrorCode {
+    let has = |needle: &str| text.contains(needle);
+    let any = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
+
+    if has("not a bot") || has("http error 429") || has("too many requests") {
+        ErrorCode::BotCheck
+    } else if any(&[
+        "confirm your age",
+        "age-restricted",
+        "inappropriate for some users",
+    ]) {
+        ErrorCode::AgeRestricted
+    } else if any(&[
+        "members-only",
+        "members only",
+        "join this channel",
+        "channel's members",
+    ]) {
+        ErrorCode::MembersOnly
+    } else if any(&[
+        "in your country",
+        "geo restrict",
+        "geo-restrict",
+        "from your location",
+    ]) {
+        ErrorCode::GeoBlocked
+    } else if any(&[
+        "live event will begin",
+        "premieres in",
+        "premiere will begin",
+    ]) {
+        ErrorCode::LiveNotSupported
+    } else if any(&[
+        "private video",
+        "video unavailable",
+        "is unavailable",
+        "has been removed",
+        "no longer available",
+        "has been terminated",
+        "does not exist",
+        "http error 404",
+    ]) {
+        ErrorCode::Unavailable
+    } else if has("unsupported url") {
+        ErrorCode::UnsupportedUrl
+    } else if any(&[
+        "ffmpeg is not installed",
+        "ffmpeg not found",
+        "ffprobe not found",
+    ]) {
+        ErrorCode::FfmpegMissing
+    } else if has("requested format is not available") {
+        ErrorCode::FormatUnavailable
+    } else if has("http error 403") || has("403: forbidden") {
+        ErrorCode::Forbidden
+    } else if any(&["no space left", "errno 28", "not enough space", "disk full"]) {
+        ErrorCode::DiskFull
+    } else if any(&["timed out", "timeout"]) {
+        ErrorCode::Timeout
+    } else if any(&[
+        "unable to download",
+        "getaddrinfo",
+        "name resolution",
+        "errno 11001",
+        "network is unreachable",
+        "connection",
+        "remote end closed",
+        "incompleteread",
+        "ssl",
+        "http error 5",
+    ]) {
+        ErrorCode::Network
+    } else {
+        ErrorCode::Unknown
+    }
+}
+
+/// `ERROR: [youtube] abc: Sign in to confirm... Use --cookies...` → `Sign in to confirm...`
+fn clean_message(line: &str) -> String {
+    let mut msg = line.trim().trim_start_matches("ERROR:").trim();
+    // Drop the "[extractor] video-id: " prefix.
+    if msg.starts_with('[')
+        && let Some(close) = msg.find("] ")
+    {
+        let after = &msg[close + 2..];
+        msg = after.split_once(": ").map_or(after, |(_, rest)| rest);
+    }
+    for cut in [
+        " Use --cookies",
+        "; please report this issue",
+        " See  http",
+        " See http",
+    ] {
+        if let Some(i) = msg.find(cut) {
+            msg = &msg[..i];
+        }
+    }
+    let msg = msg.trim();
+    if msg.chars().count() > 300 {
+        msg.chars().take(300).collect::<String>() + "…"
+    } else {
+        msg.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(text: &str) -> Vec<String> {
+        text.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn real_bot_check_message() {
+        // Captured from yt-dlp 2026.12.12.
+        let stderr = lines(
+            "WARNING: [youtube] No title found in player responses; falling back to title from initial data. Other metadata may also be missing\n\
+             ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies.",
+        );
+        let err = classify(&stderr, Some(1));
+        assert_eq!(err.code, ErrorCode::BotCheck);
+        assert!(err.retryable);
+        assert_eq!(
+            err.message,
+            "Sign in to confirm you’re not a bot. This helps protect our community."
+        );
+        assert!(err.detail.unwrap().contains("exit code: Some(1)"));
+    }
+
+    #[test]
+    fn real_unavailable_message() {
+        let err = classify(
+            &lines("ERROR: [youtube] BaW_jenozKc: This video is unavailable"),
+            Some(1),
+        );
+        assert_eq!(err.code, ErrorCode::Unavailable);
+        assert!(!err.retryable);
+        assert_eq!(err.message, "This video is unavailable");
+    }
+
+    #[test]
+    fn classifies_common_failures() {
+        for (text, code) in [
+            (
+                "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.",
+                ErrorCode::AgeRestricted,
+            ),
+            (
+                "ERROR: [youtube] x: Join this channel to get access to members-only content like this video",
+                ErrorCode::MembersOnly,
+            ),
+            (
+                "ERROR: [youtube] x: The uploader has not made this video available in your country",
+                ErrorCode::GeoBlocked,
+            ),
+            (
+                "ERROR: [youtube] x: This live event will begin in 3 hours.",
+                ErrorCode::LiveNotSupported,
+            ),
+            (
+                "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video",
+                ErrorCode::Unavailable,
+            ),
+            (
+                "ERROR: Unsupported URL: https://example.com/",
+                ErrorCode::UnsupportedUrl,
+            ),
+            (
+                "ERROR: You have requested merging of multiple formats but ffmpeg is not installed.",
+                ErrorCode::FfmpegMissing,
+            ),
+            (
+                "ERROR: [youtube] x: Requested format is not available. Use --list-formats",
+                ErrorCode::FormatUnavailable,
+            ),
+            (
+                "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+                ErrorCode::Forbidden,
+            ),
+            (
+                "ERROR: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
+                ErrorCode::Network,
+            ),
+            (
+                "ERROR: [Errno 28] No space left on device",
+                ErrorCode::DiskFull,
+            ),
+            ("ERROR: something new and strange", ErrorCode::Unknown),
+        ] {
+            assert_eq!(classify(&lines(text), Some(1)).code, code, "{text}");
+        }
+    }
+}

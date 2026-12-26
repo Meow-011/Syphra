@@ -1,0 +1,18 @@
+# dependencies & build output
+node_modules/
+dist/
+target/
+
+# machine-local cargo config (e.g. target-dir outside OneDrive)
+/.cargo/config.toml
+
+# logs & OS junk
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
