@@ -51,8 +51,9 @@ export function formatPercent(percent: number | null | undefined): string {
   return `${percent >= 99.95 ? 100 : percent.toFixed(1)}%`;
 }
 
-const relative = new Intl.RelativeTimeFormat("th", { numeric: "auto" });
-const dateTime = new Intl.DateTimeFormat("th-TH", {
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+// Day before month and a 24-hour clock: "26 Dec 2026, 15:04".
+const dateTime = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
   year: "numeric",
@@ -60,10 +61,10 @@ const dateTime = new Intl.DateTimeFormat("th-TH", {
   minute: "2-digit",
 });
 
-/** "เมื่อสักครู่", "5 นาทีที่ผ่านมา", then a date for anything older than a day. */
+/** "just now", "5 minutes ago", then a date for anything older than a day. */
 export function formatWhen(ms: number, now = Date.now()): string {
   const seconds = Math.round((ms - now) / 1000);
-  if (Math.abs(seconds) < 45) return "เมื่อสักครู่";
+  if (Math.abs(seconds) < 45) return "just now";
   const minutes = Math.round(seconds / 60);
   if (Math.abs(minutes) < 60) return relative.format(minutes, "minute");
   const hours = Math.round(minutes / 60);

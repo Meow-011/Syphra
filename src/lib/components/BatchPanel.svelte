@@ -1,6 +1,6 @@
 <script lang="ts">
   import { batch, type BatchItem } from "../batch.svelte";
-  import { errorText, shortLink } from "../messages";
+  import { errorText, plural, shortLink } from "../messages";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let {
@@ -13,12 +13,12 @@
   } = $props();
 
   const STATE: Record<BatchItem["state"], { text: string; icon: IconName; tone: string }> = {
-    pending: { text: "รอเพิ่มเข้าคิว", icon: "clock", tone: "muted" },
-    fetching: { text: "กำลังดึงข้อมูล", icon: "refresh", tone: "busy" },
-    queued: { text: "เข้าคิวแล้ว", icon: "check", tone: "ok" },
-    failed: { text: "ไม่สำเร็จ", icon: "alert", tone: "bad" },
-    playlist: { text: "เป็นเพลย์ลิสต์", icon: "list", tone: "muted" },
-    live: { text: "ไลฟ์ · ข้าม", icon: "info", tone: "muted" },
+    pending: { text: "Waiting", icon: "clock", tone: "muted" },
+    fetching: { text: "Fetching", icon: "refresh", tone: "busy" },
+    queued: { text: "Queued", icon: "check", tone: "ok" },
+    failed: { text: "Failed", icon: "alert", tone: "bad" },
+    playlist: { text: "Playlist", icon: "list", tone: "muted" },
+    live: { text: "Live · skipped", icon: "info", tone: "muted" },
   };
 </script>
 
@@ -26,11 +26,11 @@
   <div class="head">
     <span class="icon"><Icon name="layers" size={20} /></span>
     <div class="meta">
-      <h2>ลิงก์หลายรายการ</h2>
+      <h2>Multiple links</h2>
       <p class="muted">
-        <span class="num">{batch.items.length}</span> ลิงก์
-        {#if batch.queued}· เข้าคิวแล้ว <span class="num">{batch.queued}</span>{/if}
-        {#if batch.running}· กำลังตรวจ <span class="num">{batch.done + 1}</span>/<span class="num">{batch.items.length}</span>{/if}
+        <span class="num">{batch.items.length}</span> {plural(batch.items.length, "link")}
+        {#if batch.queued}· <span class="num">{batch.queued}</span> queued{/if}
+        {#if batch.running}· checking <span class="num">{batch.done + 1}</span> of <span class="num">{batch.items.length}</span>{/if}
       </p>
     </div>
     <button
@@ -38,14 +38,14 @@
       class="btn btn-ghost btn-icon btn-sm close"
       onclick={onClose}
       disabled={batch.running}
-      title="ปิด"
-      aria-label="ปิดรายการลิงก์"
+      title="Close"
+      aria-label="Close the list of links"
     >
       <Icon name="close" size={16} />
     </button>
   </div>
 
-  <ul class="links" aria-label="ลิงก์ที่จะดาวน์โหลด">
+  <ul class="links" aria-label="Links to download">
     {#each batch.items as item, i (item.url)}
       <li class={["link", item.state]}>
         <span class="index num">{i + 1}</span>
@@ -61,15 +61,15 @@
         </span>
         {#if item.state === "playlist"}
           <button type="button" class="btn btn-xs" onclick={() => onOpen(item.url)} disabled={batch.running}>
-            เลือกคลิป
+            Choose videos
           </button>
         {:else if !batch.running && (item.state === "pending" || item.state === "failed")}
           <button
             type="button"
             class="btn btn-ghost btn-icon btn-xs remove"
             onclick={() => batch.remove(item.url)}
-            title="เอาออก"
-            aria-label="เอาลิงก์นี้ออก"
+            title="Remove"
+            aria-label="Remove this link"
           >
             <Icon name="close" size={14} />
           </button>
@@ -77,7 +77,7 @@
       </li>
     {/each}
   </ul>
-  <p class="tip muted">ดึงข้อมูลทีละลิงก์แล้วเพิ่มเข้าคิวทันที เพลย์ลิสต์ต้องเลือกคลิปเองก่อน</p>
+  <p class="tip muted">Each link is fetched and queued in turn. For a playlist, choose its videos first.</p>
 </div>
 
 <style>

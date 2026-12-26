@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type SettingsTab = "general" | "tools" | "network" | "about";
+  export type SettingsTab = "general" | "tools" | "network" | "help" | "legal" | "about";
 </script>
 
 <script lang="ts">
@@ -12,21 +12,26 @@
   import { browserText, cookieModeText } from "../messages";
   import { settings } from "../settings.svelte";
   import ErrorBox from "./ErrorBox.svelte";
+  import HelpPanel from "./HelpPanel.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
+  import LegalPanel from "./LegalPanel.svelte";
   import ToolsPanel from "./ToolsPanel.svelte";
 
   let { open = $bindable(false), tab = $bindable<SettingsTab>("general") }: { open?: boolean; tab?: SettingsTab } =
     $props();
 
   const TABS: { id: SettingsTab; label: string; icon: IconName }[] = [
-    { id: "general", label: "ทั่วไป", icon: "sliders" },
-    { id: "tools", label: "เครื่องมือ", icon: "wrench" },
-    { id: "network", label: "เครือข่ายและคุกกี้", icon: "globe" },
-    { id: "about", label: "เกี่ยวกับ", icon: "info" },
+    { id: "general", label: "General", icon: "sliders" },
+    { id: "tools", label: "Tools", icon: "wrench" },
+    { id: "network", label: "Network & cookies", icon: "globe" },
+    { id: "help", label: "Help", icon: "help" },
+    { id: "legal", label: "Legal & privacy", icon: "scale" },
+    { id: "about", label: "About", icon: "info" },
   ];
   const MODES: CookieMode[] = ["off", "whenNeeded", "always"];
 
   let dialog = $state<HTMLDialogElement>();
+  let content = $state<HTMLDivElement>();
   let info = $state<AppInfo | null>(null);
   let localError = $state<SyphraError | null>(null);
 
@@ -56,6 +61,12 @@
     } else if (!open && dialog.open) {
       dialog.close();
     }
+  });
+
+  // Each tab starts at its top, not where the previous one was scrolled to.
+  $effect(() => {
+    void tab;
+    if (content) content.scrollTop = 0;
   });
 
   async function attempt(action: () => Promise<unknown>) {
@@ -108,6 +119,10 @@
   function saveProxy() {
     void settings.update((d) => (d.network.proxy = proxyText.trim() || null));
   }
+
+  function openFolder(path: string) {
+    void attempt(() => api.openFolder(path));
+  }
 </script>
 
 <dialog
@@ -118,14 +133,14 @@
   onclick={(e) => e.target === dialog && (open = false)}
 >
   <header>
-    <h2 id="settings-title">การตั้งค่า</h2>
-    <button type="button" class="btn btn-ghost btn-icon btn-sm" onclick={() => (open = false)} aria-label="ปิด">
+    <h2 id="settings-title">Settings</h2>
+    <button type="button" class="btn btn-ghost btn-icon btn-sm" onclick={() => (open = false)} aria-label="Close">
       <Icon name="close" />
     </button>
   </header>
 
   <div class="layout">
-    <nav aria-label="หมวดการตั้งค่า">
+    <nav aria-label="Settings sections">
       {#each TABS as t (t.id)}
         <button
           type="button"
@@ -139,28 +154,32 @@
       {/each}
     </nav>
 
-    <div class="content">
+    <div class="content" bind:this={content}>
       {#if settings.error}
-        <ErrorBox error={settings.error} label="บันทึกไม่สำเร็จ" variant="compact" />
+        <ErrorBox error={settings.error} label="Couldn't save" variant="compact" />
       {/if}
       {#if localError}
         <ErrorBox error={localError} variant="compact" />
       {/if}
 
-      {#if !s || !net || !source}
-        <p class="muted">กำลังโหลด…</p>
+      {#if tab === "help"}
+        <HelpPanel {info} onGo={(t) => (tab = t)} onOpenLogs={() => info && openFolder(info.logDir)} />
+      {:else if tab === "legal"}
+        <LegalPanel onGo={(t) => (tab = t)} />
+      {:else if !s || !net || !source}
+        <p class="muted">Loading…</p>
       {:else if tab === "general"}
         <section>
-          <h3>โฟลเดอร์ดาวน์โหลด</h3>
+          <h3>Download folder</h3>
           <div class="path-row">
             <Icon name="folder" class="row-icon" />
-            <span class="path" title={settings.destDir}><span dir="ltr">{settings.destDir || "ยังไม่ได้เลือก"}</span></span>
-            <button type="button" class="btn btn-xs" onclick={chooseFolder}>เปลี่ยน…</button>
+            <span class="path" title={settings.destDir}><span dir="ltr">{settings.destDir || "Not chosen yet"}</span></span>
+            <button type="button" class="btn btn-xs" onclick={chooseFolder}>Change…</button>
           </div>
         </section>
 
         <section>
-          <h3 id="parallel-label">ดาวน์โหลดพร้อมกัน</h3>
+          <h3 id="parallel-label">Simultaneous downloads</h3>
           <div class="segments" role="radiogroup" aria-labelledby="parallel-label">
             {#each [1, 2, 3] as n (n)}
               <button
@@ -174,53 +193,60 @@
               </button>
             {/each}
           </div>
-          <p class="hint">ที่เหลือจะรอคิว มากเกินไปอาจทำให้ YouTube ขอยืนยันว่าไม่ใช่บอท</p>
+          <p class="hint">
+            The rest wait in the queue. Too many at once can make YouTube ask you to prove you're not a bot.
+          </p>
         </section>
 
         <section>
-          <h3>เมื่อดาวน์โหลดเสร็จ</h3>
+          <h3>When downloads finish</h3>
           <label class="check">
             <input type="checkbox" checked={s.notifyOnFinish} onchange={toggle("notifyOnFinish")} />
             <span>
-              แจ้งเตือนเมื่อคิวดาวน์โหลดเสร็จ
-              <span class="hint block">เฉพาะตอนที่ไม่ได้เปิดหน้าต่าง Syphra อยู่ด้านหน้า ถ้าโหลดหลายคลิปจะแจ้งครั้งเดียวตอนจบ</span>
+              Notify me when the queue is done
+              <span class="hint block">
+                Only while Syphra isn't the active window. A batch of downloads gets a single notification at the end.
+              </span>
             </span>
           </label>
         </section>
 
         <section>
-          <h3>คลิปบอร์ด</h3>
+          <h3>Clipboard</h3>
           <label class="check">
             <input type="checkbox" checked={s.suggestClipboardLinks} onchange={toggle("suggestClipboardLinks")} />
             <span>
-              เสนอลิงก์ที่คัดลอกไว้เมื่อกลับมาที่ Syphra
-              <span class="hint block">อ่านเฉพาะลิงก์ในคลิปบอร์ด ไม่เก็บและไม่บันทึกลง log จะดึงข้อมูลเมื่อคุณกดใช้ลิงก์เท่านั้น</span>
+              Suggest copied links when I come back to Syphra
+              <span class="hint block">
+                Only links are read from the clipboard. Nothing is stored or logged, and details are fetched only when
+                you choose to use a link.
+              </span>
             </span>
           </label>
         </section>
 
         <section>
-          <h3>เมื่อเปิดแอป</h3>
+          <h3>On startup</h3>
           <label class="check">
             <input type="checkbox" checked={s.resumeOnStartup} onchange={toggle("resumeOnStartup")} />
             <span>
-              ดาวน์โหลดที่ค้างไว้ต่อโดยอัตโนมัติ
-              <span class="hint block">ถ้าไม่เลือก จะหยุดชั่วคราวไว้ให้กดดาวน์โหลดต่อเอง</span>
+              Resume unfinished downloads automatically
+              <span class="hint block">When this is off, they stay paused until you resume them.</span>
             </span>
           </label>
           <label class="check">
             <input type="checkbox" checked={s.checkUpdatesOnStart} onchange={toggle("checkUpdatesOnStart")} />
-            <span>ตรวจหาเวอร์ชันใหม่ของ yt-dlp, FFmpeg และ Deno</span>
+            <span>Check for new versions of yt-dlp, FFmpeg and Deno</span>
           </label>
         </section>
       {:else if tab === "tools"}
         <ToolsPanel />
       {:else if tab === "network"}
         <section>
-          <h3><Icon name="cookie" size={15} /> คุกกี้ของเบราว์เซอร์</h3>
+          <h3><Icon name="cookie" size={15} /> Browser cookies</h3>
           <p class="hint">
-            ใช้สำหรับคลิปที่ต้องลงชื่อเข้าใช้ เช่น จำกัดอายุหรือสำหรับสมาชิก Syphra ไม่เก็บคุกกี้ไว้เอง
-            และไม่บันทึกลงไฟล์ log ใช้กับบัญชีและเนื้อหาของคุณเองเท่านั้น
+            For videos that need you to be signed in, such as age-restricted or members-only videos. Syphra doesn't keep
+            the cookies or write them to its logs. Use them only with your own accounts and content.
           </p>
           <div class="options">
             {#each MODES as mode (mode)}
@@ -241,7 +267,7 @@
 
           {#if net.cookieMode !== "off"}
             <div class="source">
-              <div class="segments" role="radiogroup" aria-label="แหล่งคุกกี้">
+              <div class="segments" role="radiogroup" aria-label="Cookie source">
                 <button
                   type="button"
                   role="radio"
@@ -249,7 +275,7 @@
                   class={["segment", { selected: source.kind === "browser" }]}
                   onclick={() => source.kind !== "browser" && useBrowser("firefox")}
                 >
-                  จากเบราว์เซอร์
+                  From a browser
                 </button>
                 <button
                   type="button"
@@ -258,14 +284,14 @@
                   class={["segment", { selected: source.kind === "file" }]}
                   onclick={() => source.kind !== "file" && chooseCookieFile()}
                 >
-                  จากไฟล์ cookies.txt
+                  From a cookies.txt file
                 </button>
               </div>
 
               {#if source.kind === "browser"}
                 <div class="fields">
                   <label>
-                    เบราว์เซอร์
+                    Browser
                     <select
                       class="input"
                       value={source.browser}
@@ -277,11 +303,11 @@
                     </select>
                   </label>
                   <label>
-                    โปรไฟล์ (ไม่บังคับ)
+                    Profile (optional)
                     <input
                       class="input"
                       type="text"
-                      placeholder="โปรไฟล์หลัก"
+                      placeholder="Default profile"
                       spellcheck="false"
                       bind:value={profileText}
                       onchange={saveProfile}
@@ -290,19 +316,19 @@
                 </div>
                 {#if info?.os === "windows" && source.browser !== "firefox"}
                   <p class="hint warn-text">
-                    บน Windows Chrome, Edge และเบราว์เซอร์ตระกูลเดียวกันรุ่นใหม่เข้ารหัสคุกกี้แบบที่ yt-dlp อ่านไม่ได้
-                    และต้องปิดเบราว์เซอร์ก่อน แนะนำ Firefox หรือไฟล์ cookies.txt
+                    On Windows, recent versions of Chrome, Edge and other Chromium browsers encrypt cookies in a way yt-dlp
+                    can't read, and the browser has to be closed first. Firefox or a cookies.txt file is recommended.
                   </p>
                 {/if}
               {:else}
                 <div class="path-row">
                   <Icon name="fileText" class="row-icon" />
-                  <span class="path" title={source.path}><span dir="ltr">{source.path || "ยังไม่ได้เลือกไฟล์"}</span></span>
-                  <button type="button" class="btn btn-xs" onclick={chooseCookieFile}>เลือกไฟล์…</button>
+                  <span class="path" title={source.path}><span dir="ltr">{source.path || "No file chosen"}</span></span>
+                  <button type="button" class="btn btn-xs" onclick={chooseCookieFile}>Choose file…</button>
                 </div>
                 <p class="hint">
-                  ไฟล์แบบ Netscape ที่ส่งออกจากส่วนขยายของเบราว์เซอร์ Syphra คัดลอกไฟล์ไปใช้ชั่วคราวเฉพาะตอนดาวน์โหลด
-                  และลบทิ้งเมื่อเสร็จ ไฟล์ต้นฉบับไม่ถูกแก้ไข
+                  A Netscape-format file exported with a browser extension. Syphra copies it for each download and deletes
+                  the copy afterwards. Your original file isn't changed.
                 </p>
               {/if}
             </div>
@@ -310,55 +336,52 @@
         </section>
 
         <section>
-          <h3><Icon name="globe" size={15} /> พร็อกซี</h3>
+          <h3><Icon name="globe" size={15} /> Proxy</h3>
           <input
             class="input wide"
             type="text"
-            placeholder="ไม่ใช้พร็อกซี เช่น socks5://127.0.0.1:1080"
+            placeholder="No proxy, for example socks5://127.0.0.1:1080"
             spellcheck="false"
             autocomplete="off"
             bind:value={proxyText}
             onchange={saveProxy}
             onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()}
           />
-          <p class="hint">ใช้กับ yt-dlp และการดาวน์โหลดเครื่องมือ รองรับ http, https, socks4, socks5</p>
+          <p class="hint">Used for yt-dlp and for tool downloads. Supports http, https, socks4 and socks5.</p>
         </section>
       {:else if tab === "about"}
         <section>
           <h3>Syphra {info?.version ?? ""}</h3>
           <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
           <p class="text-2">
-            ใช้กับเนื้อหาที่คุณมีสิทธิ์ดาวน์โหลดเท่านั้น เช่น ผลงานของคุณเอง หรือเนื้อหาที่เจ้าของอนุญาต
-            โปรดเคารพลิขสิทธิ์และข้อกำหนดของแต่ละเว็บไซต์
+            A desktop app for saving videos and audio you have the right to download, built on yt-dlp and FFmpeg. Terms
+            of use, privacy and licenses are in
+            <button type="button" class="text-link" onclick={() => (tab = "legal")}>Legal &amp; privacy</button>.
           </p>
         </section>
         {#if info}
           <section>
-            <h3>ไฟล์ของแอป</h3>
+            <h3>App files</h3>
             <div class="path-row">
-              <span class="label-col">ข้อมูลแอปและเครื่องมือ</span>
+              <span class="label-col">App data and tools</span>
               <span class="path" title={info.dataDir}><span dir="ltr">{info.dataDir}</span></span>
-              <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openFolder(info!.dataDir))}>
-                <Icon name="folderOpen" size={14} /> เปิด
+              <button type="button" class="btn btn-xs" onclick={() => openFolder(info!.dataDir)}>
+                <Icon name="folderOpen" size={14} /> Open
               </button>
             </div>
             <div class="path-row">
-              <span class="label-col">ไฟล์ log</span>
+              <span class="label-col">Logs</span>
               <span class="path" title={info.logDir}><span dir="ltr">{info.logDir}</span></span>
-              <button type="button" class="btn btn-xs" onclick={() => attempt(() => api.openFolder(info!.logDir))}>
-                <Icon name="folderOpen" size={14} /> เปิด
+              <button type="button" class="btn btn-xs" onclick={() => openFolder(info!.logDir)}>
+                <Icon name="folderOpen" size={14} /> Open
               </button>
             </div>
-            <p class="hint">log ไม่มีคุกกี้ รหัสผ่าน หรือรหัสผ่านพร็อกซี ส่งให้ผู้พัฒนาช่วยตรวจปัญหาได้</p>
+            <p class="hint">
+              Logs never contain cookies, passwords or proxy credentials, but they do show file names and folders. Look
+              them over before you share them.
+            </p>
           </section>
         {/if}
-        <section>
-          <h3>ซอฟต์แวร์ที่ใช้</h3>
-          <p class="hint">
-            yt-dlp (Unlicense) · FFmpeg (GPL/LGPL, ชุดสร้างของ yt-dlp) · Deno (MIT) · Tauri · Svelte ·
-            IBM Plex Sans Thai (SIL Open Font License)
-          </p>
-        </section>
       {/if}
     </div>
   </div>
@@ -366,8 +389,8 @@
 
 <style>
   .settings {
-    width: min(780px, calc(100vw - 32px));
-    height: min(640px, calc(100vh - 32px));
+    width: min(880px, calc(100vw - 32px));
+    height: min(720px, calc(100vh - 32px));
   }
 
   .settings[open] {
@@ -437,7 +460,7 @@
     flex: 1;
     min-width: 0;
     overflow-y: auto;
-    padding: 18px 20px;
+    padding: 18px 22px 22px;
     display: flex;
     flex-direction: column;
     gap: 20px;
@@ -460,6 +483,13 @@
   .hint {
     color: var(--muted);
     font-size: 12.5px;
+  }
+
+  /* Explanations are justified; titles, buttons and paths stay left-aligned. */
+  .hint,
+  .text-2 {
+    text-align: justify;
+    hyphens: auto;
   }
 
   .block {

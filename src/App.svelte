@@ -13,6 +13,7 @@
   import DependencyNotice from "./lib/components/DependencyNotice.svelte";
   import ErrorBox from "./lib/components/ErrorBox.svelte";
   import Icon from "./lib/components/Icon.svelte";
+  import IntroPanel from "./lib/components/IntroPanel.svelte";
   import JobList from "./lib/components/JobList.svelte";
   import OptionsPanel from "./lib/components/OptionsPanel.svelte";
   import PlaylistPicker from "./lib/components/PlaylistPicker.svelte";
@@ -20,7 +21,7 @@
   import StatusButton from "./lib/components/StatusButton.svelte";
   import VideoCard from "./lib/components/VideoCard.svelte";
   import { jobs } from "./lib/jobs.svelte";
-  import { shortLink } from "./lib/messages";
+  import { plural, shortLink } from "./lib/messages";
   import { settings } from "./lib/settings.svelte";
   import { tools } from "./lib/tools.svelte";
 
@@ -66,28 +67,31 @@
     playlist ? playlist.entries.filter((e) => e.available && selected.has(e.index)).length : 0,
   );
   const showCard = $derived(batch.active || fetching || info != null || fetchError != null);
+  const pasteKeys = $derived(tools.os === "macos" ? "⌘V" : "Ctrl+V");
 
   const blockReason = $derived.by(() => {
-    if (!tools.report) return tools.loading ? "กำลังตรวจสอบเครื่องมือ…" : "ตรวจสอบเครื่องมือไม่สำเร็จ";
-    if (!tools.report.ready) return "ติดตั้งเครื่องมือที่ขาดก่อน";
-    if (tools.installing) return "รอติดตั้งเครื่องมือให้เสร็จก่อน";
+    if (!tools.report) return tools.loading ? "Checking tools…" : "Couldn't check tools";
+    if (!tools.report.ready) return "Install the missing tools first";
+    if (tools.installing) return "Wait for the tool install to finish";
     if (batch.active) {
       if (!batch.running && batch.remaining === 0) {
-        return batch.queued === batch.items.length ? "เพิ่มเข้าคิวครบแล้ว" : "ไม่มีลิงก์ที่รอเพิ่มเข้าคิว";
+        return batch.queued === batch.items.length ? "All links are queued" : "No links left to queue";
       }
     } else {
-      if (!info) return fetching ? "กำลังดึงข้อมูล…" : "ดึงข้อมูลไม่สำเร็จ";
-      if (isLive) return "ยังไม่รองรับไลฟ์";
-      if (playlist && selectedCount === 0) return "เลือกอย่างน้อย 1 รายการ";
-      if (trimError) return "ช่วงเวลาไม่ถูกต้อง";
+      if (!info) return fetching ? "Fetching details…" : "Couldn't fetch details";
+      if (isLive) return "Live streams aren't supported yet";
+      if (playlist && selectedCount === 0) return "Select at least one video";
+      if (trimError) return "Fix the time range first";
     }
-    if (!settings.destDir) return "เลือกโฟลเดอร์ปลายทางก่อน";
+    if (!settings.destDir) return "Choose a download folder first";
     return null;
   });
 
   const downloadLabel = $derived.by(() => {
-    if (batch.active) return batch.remaining ? `ดาวน์โหลด ${batch.remaining} รายการ` : "ดาวน์โหลด";
-    return playlist ? `ดาวน์โหลด ${selectedCount} รายการ` : "ดาวน์โหลด";
+    if (batch.active) {
+      return batch.remaining ? `Download ${batch.remaining} ${plural(batch.remaining, "link")}` : "Download";
+    }
+    return playlist ? `Download ${selectedCount} ${plural(selectedCount, "video")}` : "Download";
   });
 
   /** A YouTube video opened from a playlist → that playlist's own page. */
@@ -227,7 +231,7 @@
       return;
     }
     if (batch.running) {
-      showNote("รอให้ลิงก์ชุดนี้เพิ่มเข้าคิวเสร็จก่อน แล้วค่อยเพิ่มลิงก์ใหม่");
+      showNote("Wait until these links are queued before adding more.");
       return;
     }
     fetchSeq++;
@@ -246,7 +250,7 @@
       // Treated as no links.
     }
     if (links.length) useLinks(links);
-    else showNote("ไม่พบลิงก์ในข้อความ ลองคัดลอกลิงก์จากแถบที่อยู่ของเบราว์เซอร์");
+    else showNote("No links found in that text. Try copying the link from your browser's address bar.");
   }
 
   function onInputPaste(event: ClipboardEvent) {
@@ -284,11 +288,11 @@
     try {
       links = await api.clipboardLinks();
     } catch {
-      showNote("อ่านคลิปบอร์ดไม่ได้ ลองกด Ctrl+V ในช่องลิงก์แทน");
+      showNote(`Couldn't read the clipboard. Press ${pasteKeys} in the link box instead.`);
       return;
     }
     if (links.length) useLinks(links);
-    else showNote("คลิปบอร์ดไม่มีลิงก์ คัดลอกลิงก์ของหน้าวิดีโอมาก่อน");
+    else showNote("There's no link in the clipboard. Copy the link of a video page first.");
   }
 
   async function suggestFromClipboard() {
@@ -344,7 +348,7 @@
       .join("\n");
     const text = uris || data.getData("text/plain");
     if (text.trim()) void takeText(text);
-    else if (data.files.length) showNote("ใช้ไฟล์ไม่ได้ ลากลิงก์ของหน้าวิดีโอจากเบราว์เซอร์มาแทน");
+    else if (data.files.length) showNote("Files can't be used here. Drag the link of a video page from your browser.");
   }
 
   // ---- downloading ----
@@ -442,189 +446,200 @@
 
 <div class="app">
   <header class="topbar">
-    <div class="brand">
-      <span class="logo" aria-hidden="true"><Icon name="download" size={16} /></span>
-      <h1>Syphra</h1>
-    </div>
-    <div class="top-actions">
-      <StatusButton onOpen={() => openSettings("tools")} />
-      <button
-        type="button"
-        class="btn btn-ghost btn-icon settings-button"
-        onclick={() => openSettings("general")}
-        title="การตั้งค่า"
-        aria-label="การตั้งค่า"
-      >
-        <Icon name="sliders" size={18} />
-      </button>
+    <div class="bar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"><Icon name="download" size={16} /></span>
+        <h1>Syphra</h1>
+      </div>
+      <div class="top-actions">
+        <StatusButton onOpen={() => openSettings("tools")} />
+        <button
+          type="button"
+          class="btn btn-ghost btn-icon settings-button"
+          onclick={() => openSettings("general")}
+          title="Settings"
+          aria-label="Settings"
+        >
+          <Icon name="sliders" size={18} />
+        </button>
+      </div>
     </div>
   </header>
 
   <main>
-    {#if tools.error}
-      <ErrorBox error={tools.error} label="ตรวจสอบเครื่องมือไม่สำเร็จ" />
-    {:else if tools.report}
-      <DependencyNotice report={tools.report} onOpenTools={() => openSettings("tools")} />
-    {/if}
-
-    {#if !settings.value}
-      {#if settings.error}
-        <ErrorBox error={settings.error} label="เปิดการตั้งค่าไม่สำเร็จ" />
-      {/if}
-    {:else if options}
-      <form class="url-row" onsubmit={onSubmit}>
-        <div class="url-box">
-          <Icon name="link" size={17} class="url-icon" />
-          <label for="url" class="sr-only">ลิงก์วิดีโอหรือเพลย์ลิสต์</label>
-          <input
-            id="url"
-            type="text"
-            inputmode="url"
-            placeholder={batch.running ? "กำลังเพิ่มลิงก์เข้าคิว…" : "วางลิงก์วิดีโอหรือเพลย์ลิสต์ (หลายลิงก์พร้อมกันก็ได้)"}
-            autocomplete="off"
-            spellcheck="false"
-            bind:value={url}
-            bind:this={urlInput}
-            onpaste={onInputPaste}
-            disabled={batch.running}
-          />
-          <button
-            type="button"
-            class="paste"
-            onclick={pasteFromClipboard}
-            disabled={batch.running}
-            title="วางลิงก์จากคลิปบอร์ด"
-          >
-            <Icon name="clipboard" size={15} /> วาง
-          </button>
-        </div>
-        <button type="submit" class="btn fetch" disabled={!url.trim() || fetching || batch.running}>
-          {#if fetching}
-            <Icon name="refresh" class="spin" /> กำลังดึงข้อมูล
-          {:else}
-            ดึงข้อมูล
-          {/if}
-        </button>
-      </form>
-
-      {#if suggestion}
-        <div class="suggest" role="status">
-          <Icon name="clipboard" size={15} class="suggest-icon" />
-          <span class="suggest-text">
-            {#if suggestion.length === 1}
-              พบลิงก์ในคลิปบอร์ด <span class="link-text">{shortLink(suggestion[0])}</span>
-            {:else}
-              พบ <span class="num">{suggestion.length}</span> ลิงก์ในคลิปบอร์ด
-            {/if}
-          </span>
-          <button type="button" class="btn btn-xs" onclick={() => suggestion && useLinks(suggestion)}>
-            {suggestion.length === 1 ? "ใช้ลิงก์นี้" : "ใช้ทั้งหมด"}
-          </button>
-          <button
-            type="button"
-            class="btn btn-ghost btn-icon btn-xs"
-            onclick={() => (suggestion = null)}
-            title="ไม่ใช้"
-            aria-label="ไม่ใช้ลิงก์จากคลิปบอร์ด"
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </div>
-      {:else if note}
-        <p class="note" role="status"><Icon name="info" size={14} /> {note}</p>
+    <!-- Wide windows: this column and the queue sit side by side and scroll separately. -->
+    <div class="compose">
+      {#if tools.error}
+        <ErrorBox error={tools.error} label="Couldn't check tools" />
+      {:else if tools.report}
+        <DependencyNotice report={tools.report} onOpenTools={() => openSettings("tools")} />
       {/if}
 
-      {#if showCard}
-        <section
-          class="card preview"
-          aria-label={batch.active ? "ลิงก์หลายรายการ" : playlist ? "เพลย์ลิสต์ที่ดึงข้อมูลแล้ว" : "คลิปที่ดึงข้อมูลแล้ว"}
-        >
-          <div class="part">
-            {#if batch.active}
-              <BatchPanel onOpen={openFromBatch} onClose={closeCard} />
-            {:else if fetchError}
-              <div class="fetch-error">
-                <ErrorBox error={fetchError} label="ดึงข้อมูลไม่สำเร็จ" />
-                <div class="error-actions">
-                  <button type="button" class="btn btn-xs" onclick={() => fetchInfo(fetchedUrl || url.trim())}>
-                    <Icon name="retry" size={13} /> ลองใหม่
-                  </button>
-                  {#if COOKIE_ERRORS.includes(fetchError.code) && settings.value.network.cookieMode === "off"}
-                    <button type="button" class="btn btn-xs" onclick={() => openSettings("network")}>
-                      <Icon name="cookie" size={14} /> ตั้งค่าคุกกี้
-                    </button>
-                  {/if}
-                  <button type="button" class="btn btn-xs btn-ghost" onclick={closeCard}>ปิด</button>
-                </div>
-              </div>
-            {:else if fetching}
-              <div class="skeleton" role="status" aria-label="กำลังดึงข้อมูล">
-                <div class="sk-thumb"></div>
-                <div class="sk-lines">
-                  <div class="sk-line wide"></div>
-                  <div class="sk-line"></div>
-                  <div class="sk-line short"></div>
-                </div>
-              </div>
-            {:else if video}
-              {#key video.id}
-                <VideoCard
-                  {video}
-                  usedCookies={info?.usedCookies}
-                  onOpenPlaylist={playlistUrl ? openPlaylist : undefined}
-                  onClose={closeCard}
-                />
-              {/key}
-            {:else if playlist}
-              {#key playlist.id ?? fetchedUrl}
-                <PlaylistPicker {playlist} {selected} onClose={closeCard} />
-              {/key}
-            {/if}
+      {#if !settings.value}
+        {#if settings.error}
+          <ErrorBox error={settings.error} label="Couldn't open settings" />
+        {/if}
+      {:else if options}
+        <form class="url-row" onsubmit={onSubmit}>
+          <div class="url-box">
+            <Icon name="link" size={17} class="url-icon" />
+            <label for="url" class="sr-only">Video or playlist link</label>
+            <input
+              id="url"
+              type="text"
+              inputmode="url"
+              placeholder={batch.running ? "Adding links to the queue…" : "Paste a video or playlist link"}
+              autocomplete="off"
+              spellcheck="false"
+              bind:value={url}
+              bind:this={urlInput}
+              onpaste={onInputPaste}
+              disabled={batch.running}
+            />
+            <button
+              type="button"
+              class="paste"
+              onclick={pasteFromClipboard}
+              disabled={batch.running}
+              title="Paste links from the clipboard"
+            >
+              <Icon name="clipboard" size={15} /> Paste
+            </button>
           </div>
+          <button type="submit" class="btn fetch" disabled={!url.trim() || fetching || batch.running}>
+            {#if fetching}
+              <Icon name="refresh" class="spin" /> Fetching
+            {:else}
+              Fetch
+            {/if}
+          </button>
+        </form>
 
-          {#if !fetchError}
-            <div class="part format-part">
-              <OptionsPanel bind:options bind:trimError {video} allowTrim={!playlist && !batch.active} />
-            </div>
-
-            <div class="part actions-row">
-              <Icon name="folder" size={16} class="folder-icon" />
-              <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
-              <span class="path" title={settings.destDir}>
-                <span dir="ltr">{settings.destDir || "ยังไม่ได้เลือกโฟลเดอร์"}</span>
-              </span>
-              <button type="button" class="btn btn-xs" onclick={chooseFolder}>เปลี่ยน…</button>
-              <span class="spacer"></span>
-              {#if batch.running}
-                <button type="button" class="btn btn-lg" onclick={() => batch.stop()}>
-                  <Icon name="pause" size={15} /> หยุดเพิ่มเข้าคิว
-                </button>
+        {#if suggestion}
+          <div class="suggest" role="status">
+            <Icon name="clipboard" size={15} class="suggest-icon" />
+            <span class="suggest-text">
+              {#if suggestion.length === 1}
+                Copied link: <span class="link-text">{shortLink(suggestion[0])}</span>
               {:else}
-                {#if blockReason}
-                  <span class="reason">{blockReason}</span>
-                {/if}
-                <button
-                  type="button"
-                  class="btn btn-primary btn-lg"
-                  onclick={requestDownload}
-                  disabled={blockReason != null || enqueuing}
-                >
-                  <Icon name={added ? "check" : "download"} />
-                  {added ? "เพิ่มเข้าคิวแล้ว" : downloadLabel}
-                </button>
+                <span class="num">{suggestion.length}</span> links in your clipboard
+              {/if}
+            </span>
+            <button type="button" class="btn btn-xs" onclick={() => suggestion && useLinks(suggestion)}>
+              {suggestion.length === 1 ? "Use it" : "Use all"}
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost btn-icon btn-xs"
+              onclick={() => (suggestion = null)}
+              title="Dismiss"
+              aria-label="Dismiss the copied links"
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        {:else if note}
+          <p class="note" role="status"><Icon name="info" size={14} /> {note}</p>
+        {/if}
+
+        {#if showCard}
+          <section
+            class="card preview"
+            aria-label={batch.active ? "Multiple links" : playlist ? "Fetched playlist" : "Fetched video"}
+          >
+            <div class="part">
+              {#if batch.active}
+                <BatchPanel onOpen={openFromBatch} onClose={closeCard} />
+              {:else if fetchError}
+                <div class="fetch-error">
+                  <ErrorBox error={fetchError} label="Couldn't fetch" />
+                  <div class="error-actions">
+                    <button type="button" class="btn btn-xs" onclick={() => fetchInfo(fetchedUrl || url.trim())}>
+                      <Icon name="retry" size={13} /> Try again
+                    </button>
+                    {#if COOKIE_ERRORS.includes(fetchError.code) && settings.value.network.cookieMode === "off"}
+                      <button type="button" class="btn btn-xs" onclick={() => openSettings("network")}>
+                        <Icon name="cookie" size={14} /> Cookie settings
+                      </button>
+                    {/if}
+                    <button type="button" class="btn btn-xs btn-ghost" onclick={closeCard}>Close</button>
+                  </div>
+                </div>
+              {:else if fetching}
+                <div class="skeleton" role="status" aria-label="Fetching details">
+                  <div class="sk-thumb"></div>
+                  <div class="sk-lines">
+                    <div class="sk-line wide"></div>
+                    <div class="sk-line"></div>
+                    <div class="sk-line short"></div>
+                  </div>
+                </div>
+              {:else if video}
+                {#key video.id}
+                  <VideoCard
+                    {video}
+                    usedCookies={info?.usedCookies}
+                    onOpenPlaylist={playlistUrl ? openPlaylist : undefined}
+                    onClose={closeCard}
+                  />
+                {/key}
+              {:else if playlist}
+                {#key playlist.id ?? fetchedUrl}
+                  <PlaylistPicker {playlist} {selected} onClose={closeCard} />
+                {/key}
               {/if}
             </div>
-            {#if folderError}
-              <div class="part">
-                <ErrorBox error={folderError} variant="compact" />
-              </div>
-            {/if}
-          {/if}
-        </section>
-      {/if}
-    {/if}
 
-    <JobList />
+            {#if !fetchError}
+              <div class="part format-part">
+                <OptionsPanel bind:options bind:trimError {video} allowTrim={!playlist && !batch.active} />
+              </div>
+
+              <div class="part actions-row">
+                <Icon name="folder" size={16} class="folder-icon" />
+                <!-- RTL box + LTR text: long paths lose their start, not the folder name. -->
+                <span class="path" title={settings.destDir}>
+                  <span dir="ltr">{settings.destDir || "No folder chosen"}</span>
+                </span>
+                <button type="button" class="btn btn-xs" onclick={chooseFolder}>Change…</button>
+                <span class="spacer"></span>
+                {#if batch.running}
+                  <button type="button" class="btn btn-lg" onclick={() => batch.stop()}>
+                    <Icon name="pause" size={15} /> Stop adding
+                  </button>
+                {:else}
+                  {#if blockReason}
+                    <span class="reason">{blockReason}</span>
+                  {/if}
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-lg"
+                    onclick={requestDownload}
+                    disabled={blockReason != null || enqueuing}
+                  >
+                    <Icon name={added ? "check" : "download"} />
+                    {added ? "Added to queue" : downloadLabel}
+                  </button>
+                {/if}
+              </div>
+              {#if folderError}
+                <div class="part">
+                  <ErrorBox error={folderError} variant="compact" />
+                </div>
+              {/if}
+            {/if}
+          </section>
+        {:else}
+          <div class="intro-slot">
+            <IntroPanel onOpenSettings={openSettings} />
+          </div>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="queue">
+      <JobList />
+    </div>
   </main>
 </div>
 
@@ -632,8 +647,8 @@
   <div class="drop" aria-hidden="true">
     <div class="drop-inner">
       <Icon name="link" size={24} />
-      <p>วางลิงก์เพื่อดึงข้อมูล</p>
-      <p class="muted">วางหลายลิงก์พร้อมกันได้</p>
+      <p>Drop links to fetch them</p>
+      <p class="muted">Several links at once work too</p>
     </div>
   </div>
 {/if}
@@ -643,6 +658,8 @@
 
 <style>
   .app {
+    /* Width of the page: one centered column, or two columns on wide windows. */
+    --page: 920px;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
@@ -651,12 +668,19 @@
   .topbar {
     flex: none;
     height: 52px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  /* Lines the logo and buttons up with the page below. */
+  .bar {
+    height: 100%;
+    max-width: var(--page);
+    margin: 0 auto;
+    padding: 0 20px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 0 20px;
-    border-bottom: 1px solid var(--hairline);
   }
 
   .brand {
@@ -694,12 +718,68 @@
   main {
     flex: 1;
     width: 100%;
-    max-width: 920px;
+    max-width: var(--page);
     margin: 0 auto;
     padding: 18px 20px 24px;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+
+  .compose {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* The getting-started panel only fills the link column of the wide layout. */
+  .intro-slot {
+    display: none;
+  }
+
+  /* ---- wide windows: link column on the left, queue on the right ---- */
+
+  @media (min-width: 1200px) {
+    .app {
+      --page: 1920px;
+      height: 100vh;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    main {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: clamp(480px, 34vw, 640px) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+      column-gap: 28px;
+      padding-top: 0;
+      padding-bottom: 0;
+    }
+
+    .compose,
+    .queue {
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      scrollbar-width: thin;
+    }
+
+    .compose {
+      padding: 18px 0 24px;
+    }
+
+    .queue {
+      /* Room above the list; its sticky tab bar covers rows scrolled under it. */
+      --queue-top: 18px;
+      padding-bottom: 24px;
+      /* A new row scrolled into view stops below the tab bar, not under it. */
+      scroll-padding-top: 48px;
+    }
+
+    .intro-slot {
+      display: block;
+    }
   }
 
   /* ---- link box ---- */
@@ -782,7 +862,7 @@
 
   .fetch {
     height: 44px;
-    min-width: 112px;
+    min-width: 104px;
     padding: 0 18px;
     border-radius: var(--radius);
     font-weight: 600;
@@ -972,10 +1052,7 @@
   }
 
   @media (max-width: 820px) {
-    .topbar {
-      padding: 0 16px;
-    }
-
+    .bar,
     main {
       padding-left: 16px;
       padding-right: 16px;

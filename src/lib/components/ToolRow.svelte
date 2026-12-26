@@ -14,23 +14,23 @@
   const installing = $derived(tools.installing?.tool === tool);
   const missing = $derived(tools.missing.includes(tool));
   const busyJobs = $derived(jobs.counts.running > 0);
-  const source = $derived(!status?.found ? "ไม่พบ" : status.source === "app" ? "ติดตั้งโดย Syphra" : "จากระบบ");
+  const source = $derived(!status?.found ? "not found" : status.source === "app" ? "installed by Syphra" : "system");
 
   const stage = $derived.by(() => {
     const p = tools.installing?.progress;
     if (!installing) return "";
-    if (!p) return "กำลังเริ่ม…";
+    if (!p) return "Starting…";
     switch (p.stage) {
       case "downloading":
         return p.total
-          ? `กำลังดาวน์โหลด ${formatBytes(p.received)} / ${formatBytes(p.total)}`
-          : `กำลังดาวน์โหลด ${formatBytes(p.received)}`;
+          ? `Downloading ${formatBytes(p.received)} / ${formatBytes(p.total)}`
+          : `Downloading ${formatBytes(p.received)}`;
       case "verifying":
-        return "กำลังตรวจ SHA-256…";
+        return "Checking SHA-256…";
       case "extracting":
-        return "กำลังแตกไฟล์…";
+        return "Extracting…";
       case "installing":
-        return "กำลังติดตั้ง…";
+        return "Installing…";
     }
   });
 
@@ -46,20 +46,20 @@
     <p class="name">
       {toolText[tool].name}
       {#if missing}
-        <span class="badge danger"><Icon name="alert" size={12} /> ไม่พบ</span>
+        <span class="badge danger"><Icon name="alert" size={12} /> Missing</span>
       {:else if update?.updateAvailable}
-        <span class="badge warn">มีเวอร์ชันใหม่</span>
+        <span class="badge warn">Update available</span>
       {:else if update && !update.error}
-        <span class="badge ok"><Icon name="check" size={12} /> ล่าสุดแล้ว</span>
+        <span class="badge ok"><Icon name="check" size={12} /> Up to date</span>
       {/if}
     </p>
     <p class="muted small">{toolText[tool].role}</p>
     <p class="small num">
-      <span class="muted">ที่ใช้อยู่:</span>
+      <span class="muted">Current:</span>
       {status?.found ? (status.version ?? "?") : "–"}
       <span class="muted">({source})</span>
       {#if update?.latest}
-        <span class="muted">· ล่าสุด:</span>
+        <span class="muted">· Latest:</span>
         {update.latest}
         {#if update.sizeBytes}<span class="muted">({formatBytes(update.sizeBytes)})</span>{/if}
       {/if}
@@ -71,7 +71,7 @@
       <p class="small warn-text">{status.error}</p>
     {/if}
     {#if update?.error}
-      <p class="small warn-text">ตรวจหาเวอร์ชันใหม่ไม่ได้: {update.error}</p>
+      <p class="small warn-text">Couldn't check for updates: {update.error}</p>
     {/if}
     {#if installing}
       <div class="progress">
@@ -82,17 +82,17 @@
       </div>
     {/if}
     {#if tools.installError?.tool === tool}
-      <ErrorBox error={tools.installError.error} label="ติดตั้งไม่สำเร็จ" variant="compact" />
+      <ErrorBox error={tools.installError.error} label="Install failed" variant="compact" />
     {/if}
   </div>
   <div class="action">
     {#if installing}
-      <button type="button" class="btn btn-xs" onclick={() => tools.cancelInstall()}>ยกเลิก</button>
+      <button type="button" class="btn btn-xs" onclick={() => tools.cancelInstall()}>Cancel</button>
     {:else if !tools.installable(tool)}
       {#if tool === "ffmpeg" && tools.os === "macos"}
-        <span class="small muted manual">ติดตั้งด้วย Homebrew:<br /><code>brew install ffmpeg</code></span>
+        <span class="small muted manual">Install with Homebrew:<br /><code>brew install ffmpeg</code></span>
       {:else}
-        <span class="small muted manual">ไม่มีเวอร์ชันสำหรับระบบนี้</span>
+        <span class="small muted manual">No build for this system</span>
       {/if}
     {:else}
       <button
@@ -100,10 +100,10 @@
         class={["btn btn-xs", { "btn-primary": missing || update?.updateAvailable }]}
         onclick={() => tools.install(tool)}
         disabled={tools.installing != null || busyJobs}
-        title={busyJobs ? "หยุดการดาวน์โหลดที่กำลังทำงานก่อน" : ""}
+        title={busyJobs ? "Pause the running downloads first" : ""}
       >
         <Icon name={missing ? "download" : "arrowUp"} size={14} />
-        {missing ? "ติดตั้ง" : update?.updateAvailable ? "อัปเดต" : "ติดตั้งใหม่"}
+        {missing ? "Install" : update?.updateAvailable ? "Update" : "Reinstall"}
       </button>
     {/if}
   </div>

@@ -5,7 +5,7 @@
 
   let {
     error,
-    label = "ไม่สำเร็จ",
+    label = "Error",
     variant = "block",
   }: {
     error: SyphraError;
@@ -38,7 +38,7 @@
   {/if}
   <button type="button" class="btn btn-xs" onclick={copyDetails}>
     <Icon name={copied ? "check" : "copy"} size={14} />
-    {copied ? "คัดลอกแล้ว" : "คัดลอกรายละเอียด"}
+    {copied ? "Copied" : "Copy details"}
   </button>
 {/snippet}
 
@@ -49,7 +49,7 @@
       <span class="label">{label}</span>
       <span class="what" title={text.title}>{text.title}</span>
       <button type="button" class="toggle" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-        รายละเอียด
+        Details
         <Icon name="chevronDown" size={12} class={expanded ? "chev open" : "chev"} />
       </button>
     </p>
@@ -74,7 +74,7 @@
         <p class="hint">{text.hint}</p>
       {/if}
       <details>
-        <summary>รายละเอียดทางเทคนิค</summary>
+        <summary>Technical details</summary>
         <div class="more">
           {@render technical()}
         </div>

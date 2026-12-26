@@ -274,7 +274,7 @@ pub async fn pick_folder(
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("เลือกโฟลเดอร์สำหรับบันทึกไฟล์");
+        .set_title("Choose a download folder");
     if let Some(dir) = current.as_deref().map(Path::new).filter(|p| p.is_dir()) {
         dialog = dialog.set_directory(dir);
     }
@@ -293,7 +293,7 @@ pub async fn pick_cookie_file(window: WebviewWindow) -> CmdResult<Option<String>
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("เลือกไฟล์ cookies.txt")
+        .set_title("Choose a cookies.txt file")
         .add_filter("cookies.txt", &["txt"])
         .pick_file(move |picked| {
             let _ = tx.send(picked);

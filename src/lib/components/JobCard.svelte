@@ -26,20 +26,20 @@
   const fileName = $derived(job.filePath?.split(/[\\/]/).pop() ?? "");
   const missingFile = $derived(job.status === "completed" && view.fileExists === false);
 
-  /** "MP4 · 1080p · ตัด 1:00–2:00" */
+  /** "MP4 · 1080p · Trim 1:00–2:00" */
   const format = $derived.by(() => {
     const o = job.options;
     const out = [presetTag[o.preset]];
     if (!audioOnly && o.maxHeight) out.push(heightShort(o.maxHeight));
-    if (o.trim) out.push(`ตัด ${formatClockPrecise(o.trim.start)}–${formatClockPrecise(o.trim.end)}`);
-    if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`ซับ ${o.subtitleLangs.join(", ")}`);
+    if (o.trim) out.push(`Trim ${formatClockPrecise(o.trim.start)}–${formatClockPrecise(o.trim.end)}`);
+    if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`Subtitles ${o.subtitleLangs.join(", ")}`);
     return out.join(" · ");
   });
 
   const stageLine = $derived.by(() => {
-    if (stopping === "pause") return "กำลังหยุดชั่วคราว…";
-    if (stopping === "cancel") return "กำลังยกเลิก…";
-    if (!progress) return "กำลังเริ่ม";
+    if (stopping === "pause") return "Pausing…";
+    if (stopping === "cancel") return "Cancelling…";
+    if (!progress) return "Starting";
     const parts = [stageText[progress.stage]];
     if (progress.streamCount > 1 && progress.streamIndex > 0) {
       parts.push(`${progress.streamIndex}/${progress.streamCount}`);
@@ -88,7 +88,7 @@
       <div
         class={["bar", { indeterminate: percent == null }]}
         role="progressbar"
-        aria-label="ความคืบหน้า {job.title}"
+        aria-label="Progress of {job.title}"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent ?? undefined}
@@ -100,7 +100,7 @@
         {#if downloading && progress}
           <span>{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
           <span>{formatSpeed(progress.speed)}</span>
-          <span>เหลือ {formatClock(progress.eta)}</span>
+          <span>{formatClock(progress.eta)} left</span>
         {:else if progress?.totalBytes}
           <span>{formatBytes(progress.totalBytes)}</span>
         {/if}
@@ -111,7 +111,7 @@
         <div class="bar paused"><div class="fill" style:width="{percent}%"></div></div>
       {/if}
       <p class="facts num">
-        <span class="paused-label"><Icon name="pause" size={12} /> หยุดชั่วคราว</span>
+        <span class="paused-label"><Icon name="pause" size={12} /> Paused</span>
         {#if progress?.totalBytes}
           <span>{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
         {/if}
@@ -119,17 +119,17 @@
       </p>
     {:else if job.status === "queued"}
       <p class="facts num">
-        <span class="strong"><Icon name="clock" size={13} /> รอคิว</span>
-        <span>เริ่มเมื่อมีช่องว่าง</span>
+        <span class="strong"><Icon name="clock" size={13} /> Queued</span>
+        <span>Starts when a slot is free</span>
         <span class="fit" title={format}>{format}</span>
       </p>
     {:else if job.status === "completed"}
       <p class="facts num">
         {#if missingFile}
-          <span class="strong"><Icon name="info" size={13} /> ไฟล์ถูกย้ายหรือลบไปแล้ว</span>
+          <span class="strong"><Icon name="info" size={13} /> The file was moved or deleted</span>
         {:else}
           <span class="done"><Icon name="check" size={14} /></span>
-          <span class="strong">เสร็จแล้ว</span>
+          <span class="strong">Completed</span>
           <span class="fit file" title={job.filePath}>{fileName}</span>
           {#if job.fileSize != null}<span>{formatBytes(job.fileSize)}</span>{/if}
         {/if}
@@ -139,8 +139,8 @@
       <ErrorBox error={job.error} variant="inline" />
     {:else if job.status === "cancelled"}
       <p class="facts num">
-        <span class="strong">ยกเลิกแล้ว</span>
-        <span>ลบไฟล์ชั่วคราวแล้ว</span>
+        <span class="strong">Cancelled</span>
+        <span>Temporary files deleted</span>
         <span title={formatDateTime(job.finishedAt ?? job.createdAt)}>{when}</span>
       </p>
     {/if}
@@ -153,7 +153,7 @@
     {#if active}
       {#if job.status === "paused"}
         <button type="button" class="btn btn-sm" onclick={() => jobs.resume(view)}>
-          <Icon name="play" size={13} /> โหลดต่อ
+          <Icon name="play" size={13} /> Resume
         </button>
       {:else}
         <button
@@ -161,8 +161,8 @@
           class="btn btn-ghost btn-icon"
           onclick={() => jobs.pause(view)}
           disabled={stopping != null}
-          title="หยุดชั่วคราว"
-          aria-label="หยุดชั่วคราว"
+          title="Pause"
+          aria-label="Pause"
         >
           <Icon name="pause" size={16} />
         </button>
@@ -172,37 +172,37 @@
         class="btn btn-ghost btn-icon"
         onclick={() => jobs.cancel(view)}
         disabled={stopping === "cancel"}
-        title="ยกเลิก"
-        aria-label="ยกเลิก"
+        title="Cancel"
+        aria-label="Cancel"
       >
         <Icon name="close" size={16} />
       </button>
     {:else}
       {#if job.status === "completed" && !missingFile}
         <button type="button" class="btn btn-sm" onclick={() => attempt(() => api.openJobFile(job.id))}>
-          <Icon name="play" size={13} /> เปิด
+          <Icon name="play" size={13} /> Open
         </button>
         <button
           type="button"
           class="btn btn-ghost btn-icon"
           onclick={() => job.filePath && attempt(() => api.revealPath(job.filePath!))}
-          title="แสดงในโฟลเดอร์"
-          aria-label="แสดงในโฟลเดอร์"
+          title="Show in folder"
+          aria-label="Show in folder"
         >
           <Icon name="folder" size={16} />
         </button>
       {:else}
         <button type="button" class="btn btn-sm" onclick={() => jobs.retry(view)}>
           <Icon name="retry" size={13} />
-          {job.status === "completed" ? "โหลดอีกครั้ง" : "ลองใหม่"}
+          {job.status === "completed" ? "Download again" : "Retry"}
         </button>
       {/if}
       <button
         type="button"
         class="btn btn-ghost btn-icon"
         onclick={() => jobs.remove(view)}
-        title="ลบออกจากรายการ (ไม่ลบไฟล์)"
-        aria-label="ลบออกจากรายการ"
+        title="Remove from the list (the file stays)"
+        aria-label="Remove from the list"
       >
         <Icon name="trash" size={16} />
       </button>

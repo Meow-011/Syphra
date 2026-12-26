@@ -9,7 +9,7 @@
 </script>
 
 <!-- Native radios: arrow keys move between formats, as in any radio group. -->
-<div class="segments" role="radiogroup" aria-label="รูปแบบไฟล์" aria-describedby={describedby}>
+<div class="segments" role="radiogroup" aria-label="Format" aria-describedby={describedby}>
   {#each presetOptions as option (option.id)}
     <label class={["segment", { selected: value === option.id }]}>
       <input type="radio" name="{id}-preset" class="sr-only" value={option.id} bind:group={value} />

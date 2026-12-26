@@ -1,0 +1,154 @@
+<script lang="ts">
+  import type { AppInfo } from "../bindings/AppInfo";
+  import { presetOptions } from "../messages";
+  import Icon from "./Icon.svelte";
+  import type { SettingsTab } from "./SettingsDialog.svelte";
+
+  let {
+    info,
+    onGo,
+    onOpenLogs,
+  }: {
+    info: AppInfo | null;
+    /** Switch to another settings tab. */
+    onGo: (tab: SettingsTab) => void;
+    onOpenLogs: () => void;
+  } = $props();
+
+  const mod = $derived(info?.os === "macos" ? "⌘" : "Ctrl");
+</script>
+
+<div class="prose">
+  <section>
+    <h3><Icon name="book" size={15} /> Getting started</h3>
+    <ol>
+      <li>
+        <strong>Copy a link</strong> to a video or playlist page. YouTube, Vimeo, SoundCloud, the Internet Archive and
+        the many other sites yt-dlp supports all work.
+      </li>
+      <li>
+        <strong>Paste it</strong> into the link box, press <kbd>{mod}</kbd>+<kbd>V</kbd> anywhere in the window, or drag
+        the link in from your browser. Syphra fetches the details.
+      </li>
+      <li>
+        <strong>Choose a format</strong> and, for video, a resolution. More options can trim a time range and embed
+        subtitles, the thumbnail and the video's info.
+      </li>
+      <li>
+        <strong>Download.</strong> The download joins the queue, and the file is saved in your download folder once
+        it's complete.
+      </li>
+    </ol>
+  </section>
+
+  <section>
+    <h3><Icon name="video" size={15} /> Formats</h3>
+    <dl>
+      {#each presetOptions as preset (preset.id)}
+        <div>
+          <dt>{preset.short}</dt>
+          <dd>{preset.detail}</dd>
+        </div>
+      {/each}
+    </dl>
+    <p>
+      The resolution is the largest size you want. When a video has nothing that small, the closest larger size is
+      downloaded instead. File sizes in the list are estimates from the site's information.
+    </p>
+  </section>
+
+  <section>
+    <h3><Icon name="layers" size={15} /> More you can do</h3>
+    <ul>
+      <li>
+        <strong>Several links at once:</strong> paste or drop a list of links, and Syphra fetches and queues them one
+        after another.
+      </li>
+      <li><strong>Playlists:</strong> choose which videos to download. Shift-click selects a range.</li>
+      <li>
+        <strong>The queue:</strong> pause, resume, retry or cancel any download. Up to three run at the same time, set
+        in <button type="button" class="text-link" onclick={() => onGo("general")}>General</button>.
+      </li>
+      <li>
+        <strong>Closing Syphra</strong> pauses running downloads and keeps what's already downloaded. They continue the
+        next time you open Syphra, or wait for you if automatic resuming is off.
+      </li>
+      <li>
+        <strong>Copied links:</strong> when you come back to Syphra with a link copied, it offers to use it. Nothing is
+        fetched until you choose to.
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h3><Icon name="keyboard" size={15} /> Keyboard and mouse</h3>
+    <dl class="keys">
+      <div>
+        <dt><kbd>{mod}</kbd>+<kbd>V</kbd></dt>
+        <dd>Paste links, from anywhere in the window</dd>
+      </div>
+      <div>
+        <dt><kbd>Enter</kbd></dt>
+        <dd>Fetch the link in the link box</dd>
+      </div>
+      <div>
+        <dt><kbd>Esc</kbd></dt>
+        <dd>Close a dialog, menu or list, or clear the search</dd>
+      </div>
+      <div>
+        <dt><kbd>Shift</kbd> + click</dt>
+        <dd>Select a range of videos in a playlist</dd>
+      </div>
+      <div>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></dt>
+        <dd>Move between formats, resolutions and menu items</dd>
+      </div>
+      <div>
+        <dt>Drag and drop</dt>
+        <dd>Drop links from your browser anywhere on the window</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section>
+    <h3><Icon name="wrench" size={15} /> Troubleshooting</h3>
+    <ul>
+      <li>
+        <strong>Bot checks, age-restricted or members-only videos:</strong> turn on browser cookies in
+        <button type="button" class="text-link" onclick={() => onGo("network")}>Network &amp; cookies</button>. On Windows,
+        Firefox or a cookies.txt file works best.
+      </li>
+      <li>
+        <strong>Downloads that used to work now fail:</strong> sites change often. Update yt-dlp in
+        <button type="button" class="text-link" onclick={() => onGo("tools")}>Tools</button>.
+      </li>
+      <li>
+        <strong>Video and audio aren't merged, or audio won't convert:</strong> check that FFmpeg is installed in Tools.
+      </li>
+      <li><strong>YouTube errors, or only low quality:</strong> install Deno in Tools.</li>
+      <li>
+        <strong>Bot checks keep coming back:</strong> fewer simultaneous downloads in General and a short break between
+        large batches can help.
+      </li>
+      <li>
+        <strong>Still stuck?</strong> The log files record what happened. They never contain cookies or passwords, but
+        they do show file names and folders, so look them over before you attach them when asking for help.
+      </li>
+    </ul>
+    <div class="actions">
+      <button type="button" class="btn btn-xs" onclick={onOpenLogs} disabled={!info}>
+        <Icon name="folderOpen" size={14} /> Open logs folder
+      </button>
+    </div>
+  </section>
+</div>
+
+<style>
+  .keys dt {
+    white-space: nowrap;
+  }
+
+  .actions {
+    display: flex;
+  }
+</style>

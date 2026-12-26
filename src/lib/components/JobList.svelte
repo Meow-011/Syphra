@@ -116,11 +116,11 @@
 </script>
 
 <section class="jobs" aria-labelledby="{id}-title">
-  <h2 id="{id}-title" class="sr-only">คิวและประวัติการดาวน์โหลด</h2>
+  <h2 id="{id}-title" class="sr-only">Download queue and history</h2>
 
   {#if jobs.counts.all > 0}
     <div class="toolbar">
-      <div class="tabs" role="tablist" aria-label="กรองตามสถานะ">
+      <div class="tabs" role="tablist" aria-label="Filter by status">
         {#each FILTERS as f (f)}
           <button
             type="button"
@@ -137,11 +137,11 @@
       <span class="spacer"></span>
       <div class="search">
         <Icon name="search" size={14} class="search-icon" />
-        <label for="{id}-search" class="sr-only">ค้นหาในคิวและประวัติ</label>
+        <label for="{id}-search" class="sr-only">Search the queue and history</label>
         <input
           id="{id}-search"
           type="search"
-          placeholder="ค้นหาชื่อหรือลิงก์"
+          placeholder="Search titles or links"
           autocomplete="off"
           spellcheck="false"
           bind:value={searchText}
@@ -154,8 +154,8 @@
           type="button"
           class="btn btn-ghost btn-icon btn-sm more"
           bind:this={menuButton}
-          aria-label="จัดการคิว"
-          title="จัดการคิว"
+          aria-label="Queue actions"
+          title="Queue actions"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? `${id}-menu` : undefined}
@@ -164,14 +164,14 @@
           <Icon name="more" size={18} />
         </button>
         {#if menuOpen}
-          <div id="{id}-menu" class="menu" role="menu" tabindex="-1" aria-label="จัดการคิว" bind:this={menu} onkeydown={onMenuKey}>
+          <div id="{id}-menu" class="menu" role="menu" tabindex="-1" aria-label="Queue actions" bind:this={menu} onkeydown={onMenuKey}>
             <button
               type="button"
               role="menuitem"
               disabled={jobs.counts.running + jobs.counts.queued === 0}
               onclick={() => run(() => jobs.pauseAll())}
             >
-              <Icon name="pause" size={15} /> หยุดทั้งหมดชั่วคราว
+              <Icon name="pause" size={15} /> Pause all
             </button>
             <button
               type="button"
@@ -179,15 +179,15 @@
               disabled={jobs.counts.paused === 0}
               onclick={() => run(() => jobs.resumeAll())}
             >
-              <Icon name="play" size={15} /> ดาวน์โหลดต่อทั้งหมด
+              <Icon name="play" size={15} /> Resume all
               {#if jobs.counts.paused > 0}<span class="num muted">({jobs.counts.paused})</span>{/if}
             </button>
             <button type="button" role="menuitem" disabled={finished === 0} onclick={() => run(() => jobs.clearFinished())}>
-              <Icon name="trash" size={15} /> ล้างรายการที่จบแล้ว
+              <Icon name="trash" size={15} /> Clear finished
             </button>
             <div class="sep" role="separator"></div>
             <button type="button" role="menuitem" disabled={!settings.destDir} onclick={() => run(openDownloads)}>
-              <Icon name="folderOpen" size={15} /> เปิดโฟลเดอร์ดาวน์โหลด
+              <Icon name="folderOpen" size={15} /> Open download folder
             </button>
           </div>
         {/if}
@@ -208,7 +208,7 @@
   {:else if !jobs.loading}
     {#if filtered && jobs.counts.all > 0}
       <div class="empty">
-        <p>ไม่พบรายการที่ตรงกัน</p>
+        <p>No matching downloads</p>
         <button
           type="button"
           class="btn btn-xs"
@@ -217,22 +217,22 @@
             jobs.setFilter("all");
           }}
         >
-          ดูทั้งหมด
+          Show all
         </button>
       </div>
     {:else}
       <div class="empty">
         <span class="empty-icon"><Icon name="inbox" size={22} /></span>
-        <p class="strong">ยังไม่มีรายการดาวน์โหลด</p>
-        <p class="muted">วางลิงก์ด้านบน หรือลากลิงก์จากเบราว์เซอร์มาวางในหน้าต่างนี้ วางหลายลิงก์พร้อมกันก็ได้</p>
-        <p class="muted small"><Icon name="shield" size={13} /> ใช้กับเนื้อหาที่คุณมีสิทธิ์ดาวน์โหลดเท่านั้น</p>
+        <p class="strong">No downloads yet</p>
+        <p class="muted">Paste a link, or drag one in from your browser. Several links at once work too.</p>
+        <p class="muted small"><Icon name="shield" size={13} /> Only download content you have the right to download.</p>
       </div>
     {/if}
   {/if}
 
   {#if jobs.hasMore}
     <button type="button" class="btn btn-sm load-more" onclick={() => jobs.loadMore()} disabled={jobs.loading}>
-      {jobs.loading ? "กำลังโหลด…" : "แสดงรายการเก่ากว่านี้"}
+      {jobs.loading ? "Loading…" : "Show older downloads"}
     </button>
   {/if}
 </section>
@@ -242,13 +242,20 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+    /* Set by the page when the list has a column of its own. */
+    padding-top: var(--queue-top, 0px);
   }
 
+  /* Tabs and search stay in view while the list scrolls under them. */
   .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
     display: flex;
     align-items: flex-end;
     gap: 12px;
     border-bottom: 1px solid var(--hairline);
+    background: var(--bg);
   }
 
   .tabs {

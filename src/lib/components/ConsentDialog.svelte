@@ -28,16 +28,19 @@
   <div class="body">
     <span class="icon"><Icon name="shield" size={22} /></span>
     <div class="text">
-      <h2 id="consent-title">ก่อนเริ่มดาวน์โหลดครั้งแรก</h2>
+      <h2 id="consent-title">Before your first download</h2>
       <p id="consent-text">
-        ใช้ Syphra กับเนื้อหาที่คุณมีสิทธิ์ดาวน์โหลดเท่านั้น เช่น ผลงานของคุณเอง เนื้อหาที่เจ้าของอนุญาต
-        หรือเผยแพร่ด้วยสัญญาอนุญาตที่เปิดให้นำไปใช้ได้ (เช่น Creative Commons)
+        Use Syphra only for content you have the right to download: your own work, content whose owner allows it,
+        or content published under a license that permits it (such as Creative Commons).
       </p>
-      <p class="muted">โปรดเคารพลิขสิทธิ์และข้อกำหนดการใช้งานของแต่ละเว็บไซต์ ข้อความนี้จะแสดงครั้งเดียว</p>
+      <p class="muted">
+        Please respect copyright and each site's terms of service. You'll only see this once. The full terms are in
+        Settings › Legal &amp; privacy.
+      </p>
     </div>
   </div>
   <footer>
-    <button type="button" class="btn btn-ghost" onclick={() => (open = false)}>ยกเลิก</button>
+    <button type="button" class="btn btn-ghost" onclick={() => (open = false)}>Cancel</button>
     <button
       type="button"
       class="btn btn-primary"
@@ -47,7 +50,7 @@
         onAccept();
       }}
     >
-      รับทราบ ดาวน์โหลดต่อ
+      I understand, continue
     </button>
   </footer>
 </dialog>

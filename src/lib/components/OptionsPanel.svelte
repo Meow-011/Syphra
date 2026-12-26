@@ -65,15 +65,15 @@
     const preset = options.preset;
     const top = estimate(preset, null);
     const topLabel = top?.height
-      ? `สูงสุด · ${heightShort(top.height)}`
+      ? `Highest · ${heightShort(top.height)}`
       : preset === "compatible"
-        ? `สูงสุด (ไม่เกิน ${COMPATIBLE_MAX_HEIGHT}p)`
-        : "สูงสุดที่มี";
+        ? `Highest (up to ${COMPATIBLE_MAX_HEIGHT}p)`
+        : "Highest available";
     const out: Choice[] = [{ value: null, label: topLabel, hint: sizeText(top) }];
     for (const h of heights) {
       const e = estimate(preset, h);
       // The format chosen can be smaller than the cap (no H.264 at that size, say).
-      const picked = e?.height && e.height !== h ? `ได้ ${heightShort(e.height)}` : null;
+      const picked = e?.height && e.height !== h ? `gets ${heightShort(e.height)}` : null;
       const hint = [picked, sizeText(e)].filter(Boolean).join(" · ");
       out.push({ value: h, label: heightShort(h), hint: hint || null });
     }
@@ -112,18 +112,24 @@
     const start = parseClock(startText);
     const end = parseClock(endText);
     let error: string | null = null;
-    if (start == null || end == null) error = "ใส่เวลาแบบ นาที:วินาที เช่น 1:30 หรือ 1:02:03";
-    else if (end - start < 1) error = "เวลาสิ้นสุดต้องอยู่หลังเวลาเริ่มอย่างน้อย 1 วินาที";
+    if (start == null || end == null) error = "Enter times as minutes:seconds, like 1:30 or 1:02:03";
+    else if (end - start < 1) error = "The end must be at least 1 second after the start";
     else if (video?.duration && end > video.duration + 1) {
-      error = `วิดีโอนี้ยาว ${formatClock(video.duration)}`;
+      error = `This video is ${formatClock(video.duration)} long`;
     }
     trimError = error;
     options.trim = error || start == null || end == null ? null : { start, end, precise };
   });
 
   // ---- subtitles ----
+  /** The system's language, then English: "th, en" on a Thai system, "en" on an English one. */
+  function systemLangs(): string {
+    const own = (navigator.language || "en").split("-")[0].toLowerCase();
+    return [...new Set([own, "en"])].filter((l) => LANG.test(l)).join(", ");
+  }
+
   let subsOn = $state(options.subtitleLangs.length > 0);
-  let langsText = $state(options.subtitleLangs.length ? options.subtitleLangs.join(", ") : "th, en");
+  let langsText = $state(options.subtitleLangs.length ? options.subtitleLangs.join(", ") : systemLangs());
 
   const langs = $derived([
     ...new Set(
@@ -135,7 +141,7 @@
   ]);
   const badLang = $derived(langs.find((l) => !LANG.test(l)) ?? (langs.length > 10 ? "…" : null));
   const subsBlocked = $derived(
-    audio ? "ใช้ได้กับวิดีโอเท่านั้น" : trimOn ? "ปิดอยู่เมื่อตัดช่วงเวลา (คำบรรยายจะไม่ตรงกับคลิป)" : null,
+    audio ? "Only for video" : trimOn ? "Off while trimming (the subtitles wouldn't match the clip)" : null,
   );
   const offered = $derived(
     video ? [...new Set([...video.subtitleLangs, ...video.autoCaptionLangs])].slice(0, 16) : [],
@@ -154,25 +160,25 @@
   const summary = $derived.by(() => {
     const parts: string[] = [];
     if (options.trim) {
-      parts.push(`ตัด ${formatClockPrecise(options.trim.start)}–${formatClockPrecise(options.trim.end)}`);
+      parts.push(`Trim ${formatClockPrecise(options.trim.start)}–${formatClockPrecise(options.trim.end)}`);
     }
-    if (!audio && !trimOn && options.subtitleLangs.length) parts.push(`ซับ ${options.subtitleLangs.join(", ")}`);
-    if (options.embedThumbnail) parts.push("ภาพปก");
-    if (options.embedMetadata) parts.push("ข้อมูลวิดีโอ");
-    return parts.length ? parts.join(" · ") : "ไม่ฝังข้อมูล";
+    if (!audio && !trimOn && options.subtitleLangs.length) parts.push(`Subtitles ${options.subtitleLangs.join(", ")}`);
+    if (options.embedThumbnail) parts.push("Thumbnail");
+    if (options.embedMetadata) parts.push("Video info");
+    return parts.length ? parts.join(" · ") : "Nothing embedded";
   });
 </script>
 
 <div class="format">
-  <div class="row">
+  <div class="row top">
     <PresetPicker bind:value={options.preset} describedby="{id}-detail" />
     {#if !audio}
       <div class="res">
-        <span id="{id}-res" class="label">ความละเอียด</span>
+        <span id="{id}-res" class="label">Resolution</span>
         <ResolutionSelect bind:value={options.maxHeight} {choices} labelledby="{id}-res" />
       </div>
     {:else if audioSize}
-      <p class="res muted">ขนาดประมาณ <span class="num">{audioSize}</span></p>
+      <p class="res muted">Estimated size <span class="num">{audioSize}</span></p>
     {/if}
   </div>
 
@@ -185,7 +191,7 @@
       aria-controls={extrasOpen ? `${id}-extras` : undefined}
       onclick={() => (extrasOpen = !extrasOpen)}
     >
-      ตัวเลือกเพิ่มเติม
+      More options
       <span class="summary">{summary}</span>
       <Icon name="chevronDown" size={14} class={extrasOpen ? "chev open" : "chev"} />
     </button>
@@ -197,27 +203,27 @@
         <label class="check">
           <input type="checkbox" bind:checked={trimOn} disabled={!allowTrim} />
           <Icon name="scissors" size={15} />
-          <span>ตัดเฉพาะช่วงเวลา</span>
+          <span>Trim to a time range</span>
         </label>
         {#if !allowTrim}
-          <p class="sub muted">เลือกช่วงเวลาได้เมื่อดาวน์โหลดทีละคลิป</p>
+          <p class="sub muted">A time range can be set when downloading one video at a time.</p>
         {:else if trimOn}
           <div class="trim sub">
             <label>
-              เริ่ม
+              Start
               <input class="input time num" type="text" inputmode="numeric" bind:value={startText} placeholder="0:00" />
             </label>
-            <span class="muted">ถึง</span>
+            <span class="muted">to</span>
             <label>
-              สิ้นสุด
+              End
               <input class="input time num" type="text" inputmode="numeric" bind:value={endText} placeholder="1:30" />
             </label>
           </div>
           <label class="check sub">
             <input type="checkbox" bind:checked={precise} />
             <span>
-              ตัดให้ตรงวินาที (เข้ารหัสใหม่ ช้ากว่า)
-              <span class="muted">ถ้าไม่เลือกจะตัดที่คีย์เฟรมใกล้ที่สุด อาจคลาดไปไม่กี่วินาที</span>
+              Cut at the exact second (re-encodes, slower)
+              <span class="muted">Otherwise the cut falls on the nearest keyframe and may be a few seconds off.</span>
             </span>
           </label>
           {#if trimError}
@@ -230,42 +236,42 @@
         <label class="check">
           <input type="checkbox" bind:checked={subsOn} disabled={subsBlocked != null} />
           <Icon name="captions" size={15} />
-          <span>ฝังคำบรรยาย (ซับไตเติล)</span>
+          <span>Embed subtitles</span>
         </label>
         {#if subsBlocked}
           <p class="sub muted">{subsBlocked}</p>
         {:else if subsOn}
           <div class="sub langs">
-            <label for="{id}-langs">ภาษา</label>
-            <input id="{id}-langs" class="input" type="text" bind:value={langsText} placeholder="th, en" spellcheck="false" />
+            <label for="{id}-langs">Languages</label>
+            <input id="{id}-langs" class="input" type="text" bind:value={langsText} placeholder="en, ja" spellcheck="false" />
             <label class="check">
               <input type="checkbox" bind:checked={options.autoSubtitles} />
-              <span>ใช้คำบรรยายอัตโนมัติถ้าไม่มีแบบปกติ</span>
+              <span>Use automatic captions when there are no regular ones</span>
             </label>
           </div>
           {#if badLang}
             <p class="sub invalid">
               <Icon name="alert" size={13} />
-              รหัสภาษาไม่ถูกต้อง: {badLang} (ใช้รหัสอย่าง th, en, ja, zh-Hans คั่นด้วยจุลภาค ไม่เกิน 10 ภาษา)
+              Invalid language code: {badLang} (use codes like en, ja or zh-Hans, separated by commas, up to 10)
             </p>
           {/if}
           {#if offered.length}
             <div class="sub offered">
-              <span class="muted">คลิปนี้มี:</span>
+              <span class="muted">This video has:</span>
               {#each offered as lang (lang)}
                 <button
                   type="button"
                   class={["lang", { on: langs.includes(lang) }]}
                   aria-pressed={langs.includes(lang)}
                   onclick={() => toggleLang(lang)}
-                  title={video?.subtitleLangs.includes(lang) ? "คำบรรยายปกติ" : "คำบรรยายอัตโนมัติ"}
+                  title={video?.subtitleLangs.includes(lang) ? "Subtitles" : "Automatic captions"}
                 >
                   {lang}{video?.subtitleLangs.includes(lang) ? "" : "*"}
                 </button>
               {/each}
             </div>
           {:else if video}
-            <p class="sub muted">คลิปนี้ไม่มีคำบรรยาย</p>
+            <p class="sub muted">This video has no subtitles.</p>
           {/if}
         {/if}
       </div>
@@ -274,12 +280,12 @@
         <label class="check">
           <input type="checkbox" bind:checked={options.embedMetadata} />
           <Icon name="fileText" size={15} />
-          <span>ฝังข้อมูลวิดีโอ (ชื่อ ช่อง วันที่ คำอธิบาย และบท)</span>
+          <span>Embed video info (title, channel, date, description and chapters)</span>
         </label>
         <label class="check">
           <input type="checkbox" bind:checked={options.embedThumbnail} />
           <Icon name="image" size={15} />
-          <span>ฝังภาพปก</span>
+          <span>Embed thumbnail</span>
         </label>
       </div>
     </div>
@@ -293,6 +299,12 @@
     gap: 10px;
   }
 
+  /* Formats left, resolution right; in a narrow column the resolution wraps
+     under the formats and starts at the left instead of hanging on the right. */
+  .top {
+    justify-content: space-between;
+  }
+
   .row {
     display: flex;
     align-items: center;
@@ -304,7 +316,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-left: auto;
     font-size: 13px;
   }
 

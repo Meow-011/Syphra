@@ -12,12 +12,12 @@
 <div class="tools">
   <div class="head">
     <p class="muted">
-      ดาวน์โหลดจาก GitHub ของผู้พัฒนาแต่ละโปรแกรมโดยตรง และตรวจ SHA-256 ก่อนติดตั้งทุกครั้ง
-      สำเนาที่ Syphra ติดตั้งจะถูกใช้ก่อนสำเนาในระบบ
+      Each tool is downloaded straight from its project's official GitHub releases and checked with SHA-256 before
+      it's installed. Copies installed by Syphra are used before copies found on your system.
     </p>
     <div class="buttons">
       <button type="button" class="btn btn-xs" onclick={() => tools.refresh()} disabled={tools.loading}>
-        <Icon name="search" size={14} /> ตรวจสอบอีกครั้ง
+        <Icon name="search" size={14} /> Check again
       </button>
       <button
         type="button"
@@ -26,16 +26,16 @@
         disabled={tools.checking || tools.installing != null}
       >
         <Icon name="refresh" size={14} class={tools.checking ? "spin" : ""} />
-        ตรวจหาอัปเดต
+        Check for updates
       </button>
     </div>
   </div>
 
   {#if tools.error}
-    <ErrorBox error={tools.error} label="ตรวจสอบไม่สำเร็จ" variant="compact" />
+    <ErrorBox error={tools.error} label="Check failed" variant="compact" />
   {/if}
   {#if tools.checkError}
-    <ErrorBox error={tools.checkError} label="ตรวจหาอัปเดตไม่สำเร็จ" variant="compact" />
+    <ErrorBox error={tools.checkError} label="Update check failed" variant="compact" />
   {/if}
 
   <ul class="list">
@@ -44,7 +44,7 @@
     {/each}
   </ul>
   {#if jobs.counts.running > 0}
-    <p class="note muted">อัปเดตเครื่องมือได้เมื่อไม่มีการดาวน์โหลดที่กำลังทำงาน (หยุดชั่วคราวไว้ก่อนได้)</p>
+    <p class="note muted">Tools can be updated while no download is running. You can pause downloads first.</p>
   {/if}
 </div>
 
@@ -59,6 +59,13 @@
     display: flex;
     align-items: flex-start;
     gap: 12px;
+  }
+
+  /* Explanations are justified, like the rest of the settings text. */
+  .head p,
+  .note {
+    text-align: justify;
+    hyphens: auto;
   }
 
   .head p {

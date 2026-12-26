@@ -292,6 +292,113 @@ select.input {
   color: var(--muted);
 }
 
+/* A button that reads as a link inside a sentence. */
+.text-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.text-link:hover {
+  color: var(--text);
+}
+
+kbd {
+  display: inline-block;
+  min-width: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--field);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* ---- long text: Settings › Help and Legal & privacy ---- */
+
+.prose {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.prose section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prose h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.prose h3 svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+/* Running text is justified; hyphenation keeps the gaps between words even. */
+.prose p,
+.prose li,
+.prose dd {
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: justify;
+  hyphens: auto;
+}
+
+.prose ul,
+.prose ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prose li::marker {
+  color: var(--subtle);
+}
+
+.prose strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.prose dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 18px;
+}
+
+.prose dl > div {
+  display: contents;
+}
+
+.prose dt {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.prose dd {
+  margin: 0;
+}
+
 .num {
   font-variant-numeric: tabular-nums;
 }

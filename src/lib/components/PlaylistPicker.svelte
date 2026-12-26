@@ -2,6 +2,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import type { PlaylistSummary } from "../bindings/PlaylistSummary";
   import { formatClock } from "../format";
+  import { plural } from "../messages";
   import Icon from "./Icon.svelte";
 
   let {
@@ -23,11 +24,12 @@
   const unavailableCount = $derived(playlist.entries.length - available.length);
   const visible = $derived(playlist.entries.slice(0, shown));
   const allSelected = $derived(available.length > 0 && selected.size === available.length);
+  const total = $derived(playlist.count ?? playlist.entries.length);
   const meta = $derived(
     [
       playlist.channel,
-      `${(playlist.count ?? playlist.entries.length).toLocaleString()} รายการ`,
-      unavailableCount ? `ไม่พร้อมใช้งาน ${unavailableCount}` : null,
+      `${total.toLocaleString("en")} ${plural(total, "video")}`,
+      unavailableCount ? `${unavailableCount.toLocaleString("en")} unavailable` : null,
     ]
       .filter(Boolean)
       .join(" · "),
@@ -69,11 +71,11 @@
   <div class="head">
     <span class="icon"><Icon name="list" size={20} /></span>
     <div class="meta">
-      <h2 class="title" title={playlist.title ?? ""}>{playlist.title ?? "เพลย์ลิสต์"}</h2>
+      <h2 class="title" title={playlist.title ?? ""}>{playlist.title ?? "Playlist"}</h2>
       <p class="muted line">{meta}</p>
     </div>
     {#if onClose}
-      <button type="button" class="btn btn-ghost btn-icon btn-sm close" onclick={onClose} title="ปิด" aria-label="ปิดเพลย์ลิสต์">
+      <button type="button" class="btn btn-ghost btn-icon btn-sm close" onclick={onClose} title="Close" aria-label="Close the playlist">
         <Icon name="close" size={16} />
       </button>
     {/if}
@@ -82,24 +84,24 @@
   {#if playlist.truncated}
     <p class="note">
       <Icon name="info" size={14} />
-      เพลย์ลิสต์นี้ยาวมาก แสดงเฉพาะ {playlist.entries.length.toLocaleString()} รายการแรก
+      This playlist is very long. Only the first {playlist.entries.length.toLocaleString("en")} videos are shown.
     </p>
   {/if}
 
   <div class="toolbar">
-    <span>เลือกแล้ว <strong class="num">{selected.size}</strong> / <span class="num">{available.length}</span></span>
-    {#if totalDuration > 0}<span class="muted num">· รวม {formatClock(totalDuration)}</span>{/if}
+    <span><strong class="num">{selected.size}</strong> of <span class="num">{available.length}</span> selected</span>
+    {#if totalDuration > 0}<span class="muted num">· {formatClock(totalDuration)} in total</span>{/if}
     <span class="spacer"></span>
-    <button type="button" class="btn btn-xs btn-ghost" onclick={selectAll} disabled={allSelected}>เลือกทั้งหมด</button>
-    <button type="button" class="btn btn-xs btn-ghost" onclick={selectNone} disabled={selected.size === 0}>ไม่เลือกเลย</button>
+    <button type="button" class="btn btn-xs btn-ghost" onclick={selectAll} disabled={allSelected}>Select all</button>
+    <button type="button" class="btn btn-xs btn-ghost" onclick={selectNone} disabled={selected.size === 0}>Select none</button>
   </div>
 
-  <ul class="entries" aria-label="รายการในเพลย์ลิสต์">
+  <ul class="entries" aria-label="Videos in the playlist">
     {#each visible as entry (entry.index)}
       <li>
         <label
           class={["entry", { off: !entry.available, on: selected.has(entry.index) }]}
-          title={entry.available ? entry.title : "วิดีโอนี้เป็นส่วนตัว ถูกลบ หรือไม่ใช่วิดีโอ"}
+          title={entry.available ? entry.title : "This video is private or removed, or it isn't a video"}
         >
           <input
             type="checkbox"
@@ -117,17 +119,17 @@
             {/if}
           </span>
           <span class="name">{entry.title}</span>
-          <span class="dur num">{entry.available ? formatClock(entry.duration) : "ไม่พร้อมใช้งาน"}</span>
+          <span class="dur num">{entry.available ? formatClock(entry.duration) : "Unavailable"}</span>
         </label>
       </li>
     {/each}
   </ul>
   {#if shown < playlist.entries.length}
     <button type="button" class="btn btn-xs more" onclick={() => (shown += STEP)}>
-      แสดงเพิ่มอีก {Math.min(STEP, playlist.entries.length - shown)} รายการ
+      Show {Math.min(STEP, playlist.entries.length - shown)} more
     </button>
   {/if}
-  <p class="tip muted">Shift + คลิก เพื่อเลือกหลายรายการติดกัน</p>
+  <p class="tip muted">Shift-click to select a range of videos.</p>
 </div>
 
 <style>

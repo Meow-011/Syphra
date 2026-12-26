@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { VideoInfo } from "../bindings/VideoInfo";
   import { formatClock } from "../format";
-  import { heightShort, siteName } from "../messages";
+  import { heightShort, plural, siteName } from "../messages";
   import Icon from "./Icon.svelte";
 
   let {
@@ -43,42 +43,44 @@
     <p class="muted line">{meta}</p>
     <div class="chips">
       {#if live}
-        <span class="chip chip-warn"><Icon name="alert" size={13} /> ไลฟ์ · ยังไม่รองรับ</span>
+        <span class="chip chip-warn"><Icon name="alert" size={13} /> Live · not supported yet</span>
       {/if}
       {#if video.maxHeight && video.hasVideo}
-        <span class="chip">สูงสุด {heightShort(video.maxHeight)}</span>
+        <span class="chip">Up to {heightShort(video.maxHeight)}</span>
       {/if}
       {#if !video.hasVideo}
-        <span class="chip">มีเฉพาะเสียง</span>
+        <span class="chip">Audio only</span>
       {/if}
       {#if video.subtitleLangs.length}
-        <span class="chip" title={video.subtitleLangs.join(", ")}>ซับ {video.subtitleLangs.length} ภาษา</span>
+        <span class="chip" title={video.subtitleLangs.join(", ")}>
+          Subtitles in {video.subtitleLangs.length} {plural(video.subtitleLangs.length, "language")}
+        </span>
       {/if}
       {#if video.license?.reusable}
         <span class="chip chip-ok" title={video.license.raw}>
           <Icon name="check" size={13} />
-          {video.license.label} · นำไปใช้ซ้ำได้
+          {video.license.label} · reuse allowed
         </span>
       {:else if video.license}
-        <span class="chip" title={video.license.raw}>สัญญาอนุญาต: {video.license.label}</span>
+        <span class="chip" title={video.license.raw}>License: {video.license.label}</span>
       {/if}
       {#if usedCookies}
-        <span class="chip" title="เว็บไซต์ตอบกลับเมื่อส่งคุกกี้เท่านั้น การดาวน์โหลดจะใช้คุกกี้ด้วย">
-          <Icon name="cookie" size={13} /> ใช้คุกกี้
+        <span class="chip" title="The site only answered when cookies were sent, so the download will use them too.">
+          <Icon name="cookie" size={13} /> Used cookies
         </span>
       {/if}
     </div>
     {#if onOpenPlaylist}
       <p class="playlist-hint">
         <Icon name="list" size={14} />
-        ลิงก์นี้อยู่ในเพลย์ลิสต์
-        <button type="button" class="btn btn-xs" onclick={onOpenPlaylist}>เลือกคลิปจากทั้งเพลย์ลิสต์</button>
+        This video is part of a playlist
+        <button type="button" class="btn btn-xs" onclick={onOpenPlaylist}>Choose from the playlist</button>
       </p>
     {/if}
   </div>
 
   {#if onClose}
-    <button type="button" class="btn btn-ghost btn-icon btn-sm close" onclick={onClose} title="ปิด" aria-label="ปิดรายละเอียดคลิป">
+    <button type="button" class="btn btn-ghost btn-icon btn-sm close" onclick={onClose} title="Close" aria-label="Close video details">
       <Icon name="close" size={16} />
     </button>
   {/if}

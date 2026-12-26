@@ -133,16 +133,17 @@ fn notification_text(batch: &[Finished]) -> (String, String) {
     let others = || match batch {
         [] => String::new(),
         [first] => first.title.clone(),
-        [first, rest @ ..] => format!("{} และอีก {} รายการ", first.title, rest.len()),
+        [first, rest @ ..] => format!("{} and {} more", first.title, rest.len()),
     };
+    // Past the single-download cases a batch has two or more of each count it names.
     match (batch, ok, failed) {
-        ([one], _, _) if one.ok => ("ดาวน์โหลดเสร็จแล้ว".to_owned(), one.title.clone()),
-        ([one], _, _) => ("ดาวน์โหลดไม่สำเร็จ".to_owned(), one.title.clone()),
-        (_, _, 0) => (format!("ดาวน์โหลดเสร็จ {ok} รายการ"), others()),
-        (_, 0, _) => (format!("ดาวน์โหลดไม่สำเร็จ {failed} รายการ"), others()),
+        ([one], _, _) if one.ok => ("Download finished".to_owned(), one.title.clone()),
+        ([one], _, _) => ("Download failed".to_owned(), one.title.clone()),
+        (_, _, 0) => (format!("{ok} downloads finished"), others()),
+        (_, 0, _) => (format!("{failed} downloads failed"), others()),
         _ => (
-            "ดาวน์โหลดเสร็จแล้ว".to_owned(),
-            format!("สำเร็จ {ok} รายการ · ไม่สำเร็จ {failed} รายการ"),
+            "Downloads finished".to_owned(),
+            format!("{ok} succeeded · {failed} failed"),
         ),
     }
 }
@@ -173,17 +174,22 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         return;
     }
     let target = window.clone();
+    let downloads = if running == 1 {
+        "1 download is".to_owned()
+    } else {
+        format!("{running} downloads are")
+    };
     window
         .dialog()
         .message(format!(
-            "กำลังดาวน์โหลดอยู่ {running} รายการ ถ้าปิดตอนนี้ การดาวน์โหลดจะหยุดชั่วคราว \
-             โดยเก็บส่วนที่โหลดแล้วไว้ เปิด Syphra อีกครั้งเพื่อดาวน์โหลดต่อได้"
+            "{downloads} still running. If you close Syphra now, they'll pause and keep what's \
+             already downloaded. Open Syphra again to continue."
         ))
-        .title("ปิด Syphra ตอนนี้เลยไหม")
+        .title("Close Syphra now?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "ปิดแอป".to_owned(),
-            "ยังไม่ปิด".to_owned(),
+            "Close and pause".to_owned(),
+            "Keep downloading".to_owned(),
         ))
         .parent(window)
         .show(move |close| {
@@ -212,13 +218,16 @@ mod tests {
     #[test]
     fn one_notification_per_batch() {
         let (title, body) = notification_text(&[job("A", true)]);
-        assert_eq!((title.as_str(), body.as_str()), ("ดาวน์โหลดเสร็จแล้ว", "A"));
+        assert_eq!((title.as_str(), body.as_str()), ("Download finished", "A"));
         let (title, _) = notification_text(&[job("A", false)]);
-        assert_eq!(title, "ดาวน์โหลดไม่สำเร็จ");
+        assert_eq!(title, "Download failed");
         let (title, body) = notification_text(&[job("A", true), job("B", true), job("C", true)]);
-        assert_eq!(title, "ดาวน์โหลดเสร็จ 3 รายการ");
-        assert_eq!(body, "A และอีก 2 รายการ");
-        let (_, body) = notification_text(&[job("A", true), job("B", false)]);
-        assert_eq!(body, "สำเร็จ 1 รายการ · ไม่สำเร็จ 1 รายการ");
+        assert_eq!(title, "3 downloads finished");
+        assert_eq!(body, "A and 2 more");
+        let (title, _) = notification_text(&[job("A", false), job("B", false)]);
+        assert_eq!(title, "2 downloads failed");
+        let (title, body) = notification_text(&[job("A", true), job("B", false)]);
+        assert_eq!(title, "Downloads finished");
+        assert_eq!(body, "1 succeeded · 1 failed");
     }
 }
