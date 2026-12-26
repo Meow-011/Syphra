@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SyphraError } from "../bindings/SyphraError";
   import { errorInfo } from "../messages";
+  import { settings } from "../settings.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let {
@@ -18,7 +19,8 @@
     action?: { label: string; icon: IconName; run: () => void } | null;
   } = $props();
 
-  const text = $derived(errorInfo(error.code));
+  // Some advice depends on whether cookies are on (a bot check that cookies didn't stop).
+  const text = $derived(errorInfo(error, (settings.value?.network.cookieMode ?? "off") !== "off"));
   let copied = $state(false);
   let expanded = $state(false);
 
@@ -33,6 +35,19 @@
     }
   }
 </script>
+
+{#snippet advice()}
+  {#if text.hint}
+    <p class="hint">{text.hint}</p>
+  {/if}
+  {#if text.helps}
+    <ul class="helps">
+      {#each text.helps as help (help)}
+        <li>{help}</li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
 
 {#snippet technical()}
   <p class="message">{error.message}</p>
@@ -64,9 +79,7 @@
     </p>
     {#if expanded}
       <div class="more">
-        {#if text.hint}
-          <p class="hint">{text.hint}</p>
-        {/if}
+        {@render advice()}
         {@render technical()}
       </div>
     {/if}
@@ -79,9 +92,7 @@
         <span class="label">{label}</span>
         <span>{text.title}</span>
       </p>
-      {#if text.hint}
-        <p class="hint">{text.hint}</p>
-      {/if}
+      {@render advice()}
       <details>
         <summary>Technical details</summary>
         <div class="more">
@@ -133,6 +144,24 @@
 
   .hint {
     color: var(--text-2);
+  }
+
+  .helps {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 4px 0 0;
+    padding-left: 18px;
+    color: var(--text-2);
+  }
+
+  .helps li::marker {
+    color: var(--danger);
+  }
+
+  /* In a queue row's details the column's gap already spaces it. */
+  .more .helps {
+    margin-top: 0;
   }
 
   summary {
@@ -250,7 +279,8 @@
   /* The message and the technical details can be selected and copied. */
   .message,
   .what,
-  .hint {
+  .hint,
+  .helps {
     user-select: text;
   }
 </style>

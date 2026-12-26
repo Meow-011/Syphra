@@ -193,8 +193,8 @@
       </li>
       <li><strong>YouTube errors, or only low quality:</strong> install Deno in Tools.</li>
       <li>
-        <strong>Bot checks keep coming back:</strong> fewer simultaneous downloads in General and a short break between
-        large batches can help.
+        <strong>Bot checks keep coming back:</strong> when one stops a link, Syphra tries it again by itself up to three
+        times. Beyond that, fewer simultaneous downloads in General and a short break between large batches can help.
       </li>
       <li>
         <strong>Still stuck?</strong> The log files record what happened. They never contain cookies or passwords, but

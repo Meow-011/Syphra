@@ -52,7 +52,7 @@
         <span class="text">
           <span class="title" title={item.url}>{item.title ?? shortLink(item.url)}</span>
           {#if item.state === "failed" && item.error}
-            <span class="why">{errorInfo(item.error.code).title}</span>
+            <span class="why">{errorInfo(item.error).title}</span>
           {/if}
         </span>
         <span class={["state", STATE[item.state].tone]}>

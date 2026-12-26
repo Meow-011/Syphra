@@ -20,6 +20,18 @@ import { settings } from "./settings.svelte";
 import { tools } from "./tools.svelte";
 import { ui } from "./ui.svelte";
 
+/** A bot check or a site's request limit often passes within seconds (in Syphra's
+ *  logs most fetches it stopped worked again within half a minute), so the fetch
+ *  is tried again by itself: up to three times, waiting longer each time. In seconds. */
+const RETRY_WAITS = [5, 10, 20];
+
+/** Trying again by itself after a bot check: waiting for try `attempt` of `of`,
+ *  that try under way, or all of them done without getting past the check. */
+export type AutoRetry =
+  | { phase: "waiting"; attempt: number; of: number; seconds: number; at: number }
+  | { phase: "trying"; attempt: number; of: number }
+  | { phase: "gaveUp"; of: number };
+
 class ComposeStore {
   /** What's in the link box. */
   url = $state("");
@@ -27,6 +39,9 @@ class ComposeStore {
   fetchedUrl = $state("");
   fetching = $state(false);
   fetchError = $state<SyphraError | null>(null);
+  /** The fetch error was a bot check: the automatic tries after it. The error
+   *  stays shown while they run. */
+  autoRetry = $state<AutoRetry | null>(null);
   info = $state<FetchResponse | null>(null);
   /** The playlist entries chosen, by index. */
   readonly selected = new SvelteSet<number>();
@@ -55,6 +70,8 @@ class ComposeStore {
 
   /** Counts fetches, so a reply that comes after a newer fetch (or a close) is dropped. */
   #seq = 0;
+  /** Ends the wait before an automatic try: true to try now, false to stop. */
+  #endWait: ((go: boolean) => void) | null = null;
   #noteTimer: ReturnType<typeof setTimeout> | undefined;
   #addedTimer: ReturnType<typeof setTimeout> | undefined;
   #lastSuggested = "";
@@ -146,10 +163,31 @@ class ComposeStore {
     this.suggestion = null;
     this.#reset();
     const seq = this.#seq;
-    this.fetching = true;
-    try {
-      const response = await api.fetchInfo(target);
+    // The fetch, then up to RETRY_WAITS.length more after bot checks.
+    for (let tries = 0; ; tries++) {
+      this.fetching = true;
+      let response: FetchResponse;
+      try {
+        response = await api.fetchInfo(target);
+      } catch (error) {
+        if (seq !== this.#seq) return;
+        this.fetching = false;
+        this.fetchError = toSyphraError(error);
+        this.fetchedUrl = target;
+        if (this.fetchError.code !== "botCheck") {
+          this.autoRetry = null;
+        } else if (tries === RETRY_WAITS.length) {
+          this.autoRetry = { phase: "gaveUp", of: tries };
+        } else if ((await this.#waitToRetry(tries + 1)) && seq === this.#seq) {
+          this.autoRetry = { phase: "trying", attempt: tries + 1, of: RETRY_WAITS.length };
+          continue;
+        }
+        return;
+      }
       if (seq !== this.#seq) return;
+      this.fetching = false;
+      this.fetchError = null;
+      this.autoRetry = null;
       this.info = response;
       this.fetchedUrl = target;
       // Playlists start with every available entry chosen.
@@ -160,14 +198,36 @@ class ComposeStore {
       }
       // The free space is about to matter.
       void disk.refresh();
-    } catch (error) {
-      if (seq === this.#seq) {
-        this.fetchError = toSyphraError(error);
-        this.fetchedUrl = target;
-      }
-    } finally {
-      if (seq === this.#seq) this.fetching = false;
+      return;
     }
+  }
+
+  /** The wait before automatic try `attempt`: true when it's time (or on "Try
+   *  now"), false when it was cancelled, or the link was closed or replaced. */
+  #waitToRetry(attempt: number): Promise<boolean> {
+    const seconds = RETRY_WAITS[attempt - 1];
+    this.autoRetry = { phase: "waiting", attempt, of: RETRY_WAITS.length, seconds, at: Date.now() + seconds * 1000 };
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => end(true), seconds * 1000);
+      const end = (go: boolean) => {
+        clearTimeout(timer);
+        if (this.#endWait === end) this.#endWait = null;
+        resolve(go);
+      };
+      this.#endWait = end;
+    });
+  }
+
+  /** "Try now": the automatic try that's waiting, at once. */
+  retryNow(): void {
+    this.#endWait?.(true);
+  }
+
+  /** "Cancel", while an automatic try is waiting: no more of them. The error
+   *  stays, with "Try again". */
+  stopRetrying(): void {
+    this.#endWait?.(false);
+    this.autoRetry = null;
   }
 
   /** Put a link in the box and fetch its details. */
@@ -191,10 +251,11 @@ class ComposeStore {
 
   /** "Download right away" (General settings): fetch the link, then queue it at once
    *  with the options shown. Links that come meanwhile wait their turn instead of
-   *  replacing this one. The details stay open instead when the link isn't a video
-   *  that can go straight to the queue: a playlist (to choose its videos), an error,
-   *  a live stream, a video in the queue or downloaded before, or anything else the
-   *  Download button can't do yet. The column says why. */
+   *  replacing this one, also while a bot check is tried again (fetchInfo). The
+   *  details stay open instead when the link isn't a video that can go straight to
+   *  the queue: a playlist (to choose its videos), an error, a live stream, a video
+   *  in the queue or downloaded before, or anything else the Download button can't
+   *  do yet. The column says why. */
   async quickDownload(link: string): Promise<void> {
     if (this.#quickBusy) {
       if (!this.#quickLinks.includes(link)) this.#quickLinks.push(link);
@@ -275,9 +336,12 @@ class ComposeStore {
     row?.focus({ preventScroll: true });
   }
 
-  /** Forget the details shown; a reply still on its way is ignored. */
+  /** Forget the details shown; a reply still on its way is ignored, and an
+   *  automatic try that's waiting doesn't start. */
   #reset(): void {
     this.#seq++;
+    this.#endWait?.(false);
+    this.autoRetry = null;
     this.fetching = false;
     this.info = null;
     this.fetchError = null;

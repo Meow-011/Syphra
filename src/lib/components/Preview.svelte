@@ -14,11 +14,39 @@
   import Icon from "./Icon.svelte";
   import OptionsPanel from "./OptionsPanel.svelte";
   import PlaylistPicker from "./PlaylistPicker.svelte";
+  import RetryStatus from "./RetryStatus.svelte";
   import VideoCard from "./VideoCard.svelte";
   import VideoDetails from "./VideoDetails.svelte";
 
   let optionsPanel = $state<ReturnType<typeof OptionsPanel>>();
   let formatPart = $state<HTMLElement>();
+  let tryButton = $state<HTMLButtonElement>();
+
+  /** Syphra is trying the link again by itself (after a bot check). */
+  const autoTrying = $derived(compose.autoRetry?.phase === "waiting" || compose.autoRetry?.phase === "trying");
+
+  /** The fetch failed for a reason cookies can fix. A bot check keeps the button
+   *  with cookies on, since cookies that didn't stop it may need renewing. */
+  const cookieFix = $derived.by(() => {
+    const code = compose.fetchError?.code;
+    if (!code) return false;
+    return code === "botCheck" || (COOKIE_ERRORS.includes(code) && settings.value?.network.cookieMode === "off");
+  });
+
+  /** The first button under a failed fetch: Try now while an automatic try waits,
+   *  greyed out while one runs, Try again otherwise. One button throughout, so
+   *  the keyboard focus stays on it. */
+  function tryClick() {
+    const retry = compose.autoRetry;
+    if (retry?.phase === "waiting") compose.retryNow();
+    else if (retry?.phase !== "trying") compose.retry();
+  }
+
+  /** Cancel goes away with the countdown; the focus moves to Try again beside it. */
+  function cancelRetry() {
+    compose.stopRetrying();
+    tryButton?.focus();
+  }
 
   /** A chapter's scissors button: download just that part, shown in the format options. */
   async function clipChapter(start: number, end: number) {
@@ -38,11 +66,26 @@
     {:else if compose.fetchError}
       <div class="fetch-error">
         <ErrorBox error={compose.fetchError} label="Couldn't fetch" />
+        {#if compose.autoRetry}
+          <RetryStatus retry={compose.autoRetry} />
+        {/if}
         <div class="error-actions">
-          <button type="button" class="btn btn-xs" onclick={() => compose.retry()}>
-            <Icon name="retry" size={13} /> Try again
+          <button
+            type="button"
+            class="btn btn-xs"
+            aria-disabled={compose.autoRetry?.phase === "trying"}
+            bind:this={tryButton}
+            onclick={tryClick}
+          >
+            <Icon name="retry" size={13} />
+            {autoTrying ? "Try now" : "Try again"}
           </button>
-          {#if COOKIE_ERRORS.includes(compose.fetchError.code) && settings.value?.network.cookieMode === "off"}
+          {#if compose.autoRetry?.phase === "waiting"}
+            <button type="button" class="btn btn-xs" aria-label="Cancel trying again" onclick={cancelRetry}>
+              Cancel
+            </button>
+          {/if}
+          {#if cookieFix}
             <button type="button" class="btn btn-xs" onclick={() => ui.openSettings("network")}>
               <Icon name="cookie" size={14} /> Cookie settings
             </button>
@@ -133,5 +176,16 @@
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
+  }
+
+  /* While an automatic try runs: greyed out like a disabled button, but it keeps
+     the focus (a disabled button would drop it). */
+  .error-actions .btn[aria-disabled="true"],
+  .error-actions .btn[aria-disabled="true"]:hover,
+  .error-actions .btn[aria-disabled="true"]:active {
+    background: var(--disabled-bg);
+    border-color: var(--disabled-bg);
+    color: var(--disabled-text);
+    cursor: default;
   }
 </style>

@@ -61,7 +61,8 @@
     const code = job.status === "failed" ? job.error?.code : undefined;
     if (!code) return null;
     const cookiesOff = settings.value?.network.cookieMode === "off";
-    if ((COOKIE_ERRORS.includes(code) && cookiesOff) || code === "cookiesUnavailable") {
+    // A bot check that cookies didn't stop may need fresher ones, so it keeps the button.
+    if ((COOKIE_ERRORS.includes(code) && cookiesOff) || code === "botCheck" || code === "cookiesUnavailable") {
       return { label: "Cookie settings", icon: "cookie", run: () => ui.openSettings("network") };
     }
     if (code === "geoBlocked" || code === "proxy") {

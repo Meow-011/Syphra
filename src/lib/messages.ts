@@ -5,6 +5,7 @@ import type { ErrorCode } from "./bindings/ErrorCode";
 import type { Preset } from "./bindings/Preset";
 import type { Stage } from "./bindings/Stage";
 import type { StatusFilter } from "./bindings/StatusFilter";
+import type { SyphraError } from "./bindings/SyphraError";
 import type { Tool } from "./bindings/Tool";
 
 const COOKIE_HINT = "Turn on cookies from a browser you're signed in to in Settings › Network & cookies.";
@@ -12,12 +13,48 @@ const COOKIE_HINT = "Turn on cookies from a browser you're signed in to in Setti
 /** Errors where signing in (cookies) is what helps. */
 export const COOKIE_ERRORS: readonly ErrorCode[] = ["loginRequired", "ageRestricted", "membersOnly", "botCheck"];
 
-/** What an error code means for the person: a title, and what to try. */
-export function errorInfo(code: ErrorCode): { title: string; hint?: string } {
-  return errorText[code] ?? errorText.unknown;
+/** What an error means for the person. */
+export interface ErrorText {
+  title: string;
+  /** What happened, or what to try. */
+  hint?: string;
+  /** Ways out, listed under the hint. */
+  helps?: string[];
 }
 
-export const errorText: Record<ErrorCode, { title: string; hint?: string }> = {
+/** What an error means for the person: a title, and what to try. `cookiesOn`
+ *  says whether cookies are turned on (Settings › Network & cookies). */
+export function errorInfo(error: SyphraError, cookiesOn = false): ErrorText {
+  if (error.code === "botCheck") return botCheckText(error, cookiesOn);
+  return errorText[error.code] ?? errorText.unknown;
+}
+
+/** A bot check, or a site's limit on requests: yt-dlp reports both as botCheck,
+ *  and waiting or cookies help with either. Says which one it was, and names
+ *  YouTube when yt-dlp's output does ("ERROR: [youtube] id: …"). */
+function botCheckText(error: SyphraError, cookiesOn: boolean): ErrorText {
+  const said = `${error.message}\n${error.detail ?? ""}`;
+  const site = /\[youtube[:\]]/i.test(said) ? "YouTube" : null;
+  const Site = site ?? "The site";
+  const theSite = site ?? "the site";
+  const limited = !/not a bot/i.test(said) && /\b429\b|too many requests/i.test(said);
+  return {
+    title: limited
+      ? `${Site} is getting too many requests from this connection`
+      : `${Site} wants to confirm you're not a bot`,
+    hint: limited
+      ? `${Site} limits how many requests one connection can make, and this one has reached the limit for now. Nothing is wrong with the link itself.`
+      : `${Site} asks this now and then when a lot of requests come from one connection, or from an address many people share, such as a VPN. Nothing is wrong with the link itself.`,
+    helps: [
+      "Give it a little time. It usually passes within a few minutes.",
+      cookiesOn
+        ? "Your cookies were sent and it still happened, so they may be out of date. Sign in again in the browser, or export a fresh cookies.txt."
+        : `Turn on cookies from a browser where you're signed in to ${theSite}. Signed-in visits are rarely stopped.`,
+    ],
+  };
+}
+
+const errorText: Record<Exclude<ErrorCode, "botCheck">, ErrorText> = {
   invalidUrl: {
     title: "That link isn't valid",
     hint: "Check that the whole link was pasted and that it's a single web link (http or https).",
@@ -49,10 +86,6 @@ export const errorText: Record<ErrorCode, { title: string; hint?: string }> = {
   },
   loginRequired: { title: "You need to sign in first", hint: COOKIE_HINT },
   geoBlocked: { title: "This video isn't available in your country" },
-  botCheck: {
-    title: "The site wants to confirm you're not a bot",
-    hint: "Wait a few minutes and try again. If it keeps happening, turn on browser cookies in Settings › Network & cookies.",
-  },
   cookiesUnavailable: {
     title: "Couldn't read the browser's cookies",
     hint: "Close the browser and try again, or switch to Firefox or a cookies.txt file. Recent Chrome and Edge on Windows encrypt cookies in a way yt-dlp can't read.",
