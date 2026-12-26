@@ -950,7 +950,9 @@ mod tests {
         assert!(dest.join("ffprobe").is_file());
 
         // Jellyfin's archives hold the two programs at the top: they become bin/ffmpeg/.
+        // install() makes the tools folder before it places anything; so does this.
         let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
         place(Tool::Ffmpeg, &dest, &bin).await.unwrap();
         assert!(bin.join("ffmpeg").join("ffmpeg").is_file());
         assert!(bin.join("ffmpeg").join("ffprobe").is_file());
