@@ -1,265 +1,121 @@
-# Syphra
+<div align="center">
+  <img src="src/assets/brand/Syphra-logo.svg" alt="Syphra logo" width="200" />
 
-แอปเดสก์ท็อปสำหรับดาวน์โหลดวิดีโอและเสียงจาก YouTube และเว็บไซต์อื่นที่ [yt-dlp](https://github.com/yt-dlp/yt-dlp) รองรับ
-สร้างด้วย Rust + Tauri 2 + Svelte 5 ใช้ได้บน Windows, macOS และ Linux
+  <h1>Syphra</h1>
 
-> ใช้กับเนื้อหาที่คุณมีสิทธิ์ดาวน์โหลดเท่านั้น เช่น ผลงานของคุณเอง หรือเนื้อหาที่เจ้าของอนุญาต
-> โปรดเคารพลิขสิทธิ์และข้อกำหนดการใช้งานของแต่ละเว็บไซต์
+  <p><b>Paste a link, see exactly what you'll get, and save the video or audio you have the right to keep.</b></p>
 
-## ความสามารถ
+  <p>
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-dc2626.svg" alt="Windows | macOS | Linux" />
+    <img src="https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Svelte%205-dc2626.svg" alt="Built with Tauri 2 and Svelte 5" />
+    <img src="https://img.shields.io/badge/powered%20by-yt--dlp%20%2B%20FFmpeg-dc2626.svg" alt="Powered by yt-dlp and FFmpeg" />
+  </p>
 
-- **ดึงข้อมูลก่อนโหลด**: ชื่อ ภาพปก ความยาว ความละเอียดที่มี ภาษาคำบรรยาย และสัญญาอนุญาต (เช่น Creative Commons)
-  โดยไม่บล็อกหน้าจอ ภาพปกแสดงเต็มความกว้าง ใต้ภาพมีช่อง (รูปโปรไฟล์ เครื่องหมายยืนยันตัวตน @handle จำนวนผู้ติดตาม)
-  ยอดวิว ไลก์ ดิสไลก์ (เฉพาะเว็บที่ยังเปิดเผย YouTube ซ่อนไว้ตั้งแต่ปี 2021) คอมเมนต์ และวันที่เผยแพร่
-- **About this video**: คำอธิบาย บท (กดกรรไกรเพื่อโหลดเฉพาะบทนั้น) กราฟช่วงที่คนเล่นซ้ำมากที่สุดของ YouTube
-  ข้อมูลเพลง หมวดหมู่ แท็ก ภาษาคำบรรยาย และรูปแบบไฟล์ที่เว็บมีให้ และบอกก่อนโหลดว่าจะได้ไฟล์แบบไหน
-  (ความละเอียด เฟรมเรต codec บิตเรต) รูปโปรไฟล์ช่องดึงจากหน้าช่อง YouTube ทีละช่อง โดยไม่ส่งคุกกี้
-- **กันโหลดซ้ำ**: ถ้าลิงก์ที่ดึงมาเคยโหลดแล้วหรืออยู่ในคิวอยู่ จะมีบรรทัดบอกเหนือปุ่ม Download
-  ("You downloaded this video 3 days ago") พร้อมปุ่ม Show ที่พาไปยังงานนั้นในคิว (ยังโหลดซ้ำได้ตามปกติ)
-- **วางลิงก์ได้หลายทาง**: พิมพ์หรือวางในช่องลิงก์, กดปุ่ม "Paste", กด Ctrl+V ที่ไหนก็ได้ในหน้าต่าง
-  หรือลากลิงก์จากเบราว์เซอร์มาวาง วางหลายลิงก์พร้อมกันจะได้รายการที่ดึงข้อมูลทีละลิงก์แล้วเข้าคิวให้เอง
-- **ดาวน์โหลดทันที (เลือกเปิด)**: Settings › General › "When you paste or drop a link" เลือก "Download right away"
-  ลิงก์ที่วางหรือลากมาจะเข้าคิวเลยด้วยรูปแบบไฟล์ที่ใช้ล่าสุด เพลย์ลิสต์ยังเปิดให้เลือกคลิป
-  คลิปที่เคยโหลดหรืออยู่ในคิว ไลฟ์สด หรือดึงข้อมูลไม่ได้ จะเปิดรายละเอียดค้างไว้บอกเหตุผลแทน ส่วนปุ่ม Fetch ยังแสดงรายละเอียดก่อนเสมอ
-- **รูปแบบไฟล์**: วิดีโอ MP4 (H.264 เล่นได้ทุกเครื่อง), วิดีโอคุณภาพสูงสุด (MKV), เสียงต้นฉบับ (M4A/Opus) หรือ MP3
-  พร้อมจำกัดความละเอียดสูงสุด และบอกขนาดไฟล์โดยประมาณของแต่ละความละเอียดก่อนโหลด
-- **คิวดาวน์โหลด**: พร้อมกัน 1–3 งาน หยุดชั่วคราว / ดาวน์โหลดต่อ (ใช้ไฟล์ที่โหลดไว้แล้วต่อ) / ยกเลิก / ลองใหม่
-  แสดง % ความเร็ว และเวลาที่เหลือแบบสด รายการเรียงตามลำดับที่จะได้โหลดจริง: กำลังโหลด, รอคิว (บอกลำดับ
-  "Starts next", "2nd in line"...), หยุดชั่วคราว แล้วจึงเป็นงานที่จบแล้ว (จบล่าสุดอยู่บน) ปุ่มลูกศรขึ้นย้ายงานที่รอไปโหลดถัดไป
-  ยกเลิกงานที่โหลดไปบ้างแล้วจะถามในแถวนั้นก่อน (ไม่เด้งหน้าต่าง) และเมนู ⋯ มี "Retry failed" ลองใหม่ทุกงานที่พลาดทีเดียว
-- **จำกัดความเร็ว (เลือกเปิด)**: กำหนดเป็น MB/s ต่องาน ที่ Settings › General เผื่อเน็ตไว้ให้งานอื่น
-- **โหลดหลายชิ้นพร้อมกัน**: วิดีโอที่เว็บส่งมาเป็นชิ้นเล็กๆ (HLS / DASH) เลือกให้โหลดพร้อมกัน 1, 2, 4 หรือ 8 ชิ้นต่องานได้
-  ที่ Settings › General ("Pieces fetched at once")
-- **พื้นที่ว่าง**: ข้าง "Saves to" บอกพื้นที่ว่างของไดรฟ์ปลายทาง ถ้าขนาดโดยประมาณของคลิปเกินพื้นที่ที่เหลือ
-  (ทั้งไดรฟ์ปลายทางและไดรฟ์ของโฟลเดอร์ชั่วคราว) จะมีคำเตือนเหนือปุ่ม Download ถ้าเข้าโฟลเดอร์ไม่ได้
-  (เช่นถอดไดรฟ์ออก) ปุ่ม Download จะบอกว่า "Can't reach the download folder"
-- **ชื่อไฟล์**: เลือกได้สามแบบ "Title [ID]" (ค่าเริ่มต้น), "Title" หรือ "Channel - Title"
-- **error ที่บอกทางแก้**: งานที่พลาดเพราะต้องลงชื่อเข้าใช้ (ตอนปิดคุกกี้อยู่) มีปุ่มไป Cookie settings,
-  ติดเรื่องประเทศหรือพร็อกซีมีปุ่มไป Network settings ส่วนที่เครื่องมือน่าจะเป็นต้นเหตุมีปุ่มไปหน้า Tools
-- **คิวไม่หายเมื่อปิดแอป**: งานที่ค้างจะถูกหยุดชั่วคราวไว้ (หรือดาวน์โหลดต่อเองถ้าเปิดตัวเลือกนี้)
-  ถ้ากดปิดหน้าต่างระหว่างดาวน์โหลด แอปจะถามก่อน
-- **โหลดต่อเบื้องหลัง (เลือกเปิด)**: Settings › General › "Finish downloads in the background"
-  ปิดหน้าต่างระหว่างโหลดแล้ว Syphra จะไปอยู่ที่ notification area (macOS: menu bar, Linux: system tray) แทนการถาม
-  คลิกไอคอนเพื่อเปิดหน้าต่างกลับ หรือคลิกขวาเพื่อ Pause all / Resume all / Quit และปิดตัวเองเมื่อคิวเสร็จ
-  (บน Linux ต้องมีไลบรารี AppIndicator ถ้าไม่มี แอปจะถามก่อนปิดแบบเดิม)
-- **ทำงานร่วมกับเดสก์ท็อป**: ความคืบหน้าบนปุ่มแอปใน taskbar และแจ้งเตือนครั้งเดียวเมื่อคิวโหลดเสร็จ
-  (เฉพาะตอนที่ไม่ได้เปิดหน้าต่าง Syphra อยู่ด้านหน้า ปิดได้ที่ Settings › General)
-  ระหว่างมีงานโหลด เครื่องจะไม่ sleep เอง (ปิดได้ที่ Settings › General จอยังดับได้ตามปกติ)
-  จำขนาด ตำแหน่ง และการขยายเต็มจอของหน้าต่างไว้ใช้ครั้งถัดไป เปิดครั้งแรกกว้างพอสำหรับสองคอลัมน์ (ไม่เกินจอ)
-- **ซูม**: Ctrl+= / Ctrl+- / Ctrl+0 หรือ Ctrl+ล้อเมาส์ ทั้งแอป และเลือกได้ที่ Settings › General (จำไว้ครั้งถัดไป)
-- **คีย์ลัดและเมนูคลิกขวา**: Ctrl+L ไปช่องลิงก์, Ctrl+Enter ดาวน์โหลด, Ctrl+F ค้นหาในคิว, Ctrl+, เปิด Settings
-  ในคิวใช้ลูกศรขึ้นลงเลือกงาน Space หยุด/ต่อ Enter หรือดับเบิลคลิกเปิดไฟล์ Delete ลบ (หรือยกเลิก ซึ่งจะถามก่อน)
-  คลิกขวา (หรือ Shift+F10) ที่งานมีเมนู เช่น Show in folder, Copy link, Open web page, Move to top
-  ส่วนอื่นของหน้าต่างไม่มีเมนูของเบราว์เซอร์แล้ว ยกเว้นช่องพิมพ์ ข้อความที่เลือกไว้คลิกขวาแล้ว Copy ได้
-  รายการทั้งหมดอยู่ที่ Settings › Help
-- **ประวัติ**: ค้นหาจากชื่อหรือลิงก์ กรองตามสถานะ เปิดไฟล์หรือโฟลเดอร์ของงานที่เสร็จ
-  ลบทีละรายการหรือล้างที่จบแล้ว (ไม่ลบไฟล์ที่โหลดมา) ลบพลาดกด Undo ที่แถบสถานะหรือ Ctrl+Z ได้ภายใน 8 วินาที
-  งานที่จบแล้วแบ่งกลุ่มตามวัน (Today / Yesterday / Earlier) แถวที่เสร็จบอกว่าได้อะไร เช่น "MP4 · 1080p · 34.8 MB"
-  (ชื่อไฟล์แสดงเฉพาะตอนที่ถูกเติมเลขเพราะชื่อซ้ำ ชี้ที่รูปแบบไฟล์เพื่อดู path และไฟล์ที่บันทึกคู่กัน)
-  ลากแถวที่เสร็จออกไปวางใน Explorer เดสก์ท็อป หรือแอปอื่นได้เลย (คัดลอกไฟล์ ไฟล์เดิมอยู่ที่เดิม)
-  คลิกขวาแล้ว "Download with other options…" เพื่อดึงลิงก์เดิมกลับมาที่คอลัมน์ซ้ายพร้อมตัวเลือกเดิม แล้วเปลี่ยนรูปแบบก่อนโหลดใหม่
-- **เพลย์ลิสต์**: เลือกเฉพาะคลิปที่ต้องการ (กด Shift เพื่อเลือกเป็นช่วง) แล้วเข้าคิวทีเดียว
-  เลือกให้เก็บในโฟลเดอร์ชื่อเพลย์ลิสต์ได้ (เปิดไว้เป็นค่าเริ่มต้น) ไฟล์มีเลขลำดับตามเพลย์ลิสต์นำหน้า เช่น `01 - ชื่อคลิป.mp4`
-- **ตัดช่วงเวลา**: โหลดเฉพาะช่วงที่เลือก ตัดที่คีย์เฟรม (เร็ว) หรือตัดให้ตรงวินาที (เข้ารหัสใหม่)
-- **แยกไฟล์ตามบท**: คลิปที่มีบท (chapters) เลือก "One file per chapter" ได้ ได้ไฟล์ละบท มีเลขลำดับนำหน้า
-  อยู่ในโฟลเดอร์ชื่อคลิป (ใช้กับคลิปเดียว ไม่ใช้กับเพลย์ลิสต์หรือตอนตัดช่วงเวลา)
-- **SponsorBlock (YouTube, เลือกเปิด)**: ช่วงโฆษณาสปอนเซอร์ โปรโมตตัวเอง และชวนกดติดตาม ที่ผู้ใช้ SponsorBlock มาร์กไว้
-  เลือกได้ว่าจะเก็บไว้ (ค่าเริ่มต้น), ใส่เป็นบทให้กดข้าม หรือตัดออก yt-dlp ส่งไปแค่ 4 ตัวแรกของ hash ของ ID คลิป
-  ไม่ส่งข้อมูลที่บอกได้ว่าโหลดคลิปไหน (รายละเอียดใน Settings › Legal & privacy)
-- **ฝังข้อมูล**: คำบรรยาย (เลือกภาษา ใช้คำบรรยายอัตโนมัติได้) ข้อมูลวิดีโอ บท และภาพปก
-  เก็บคำบรรยายเป็นไฟล์ .srt และภาพปกเป็นไฟล์ .jpg ไว้ข้างวิดีโอได้ด้วย (ชื่อเดียวกับวิดีโอ ย้ายไปพร้อมกัน)
-- **ตัวจัดการเครื่องมือในแอป**: ติดตั้งและอัปเดต yt-dlp, FFmpeg และ Deno จาก GitHub ของผู้พัฒนาแต่ละโปรแกรม
-  ตรวจ SHA-256 ทุกครั้งก่อนติดตั้ง (บน macOS ติดตั้ง FFmpeg ด้วย `brew install ffmpeg`)
-- **คุกกี้และพร็อกซี (เฉพาะเมื่อจำเป็น)**: ใช้คุกกี้จากเบราว์เซอร์หรือไฟล์ `cookies.txt` เฉพาะคลิปที่ต้องลงชื่อเข้าใช้
-  หรือใช้ทุกครั้ง และตั้งพร็อกซี http / https / socks ได้ Syphra ไม่เก็บคุกกี้ไว้เองและไม่บันทึกลง log
-- **เสนอลิงก์จากคลิปบอร์ด (ปิดได้)**: กลับมาที่หน้าต่างแล้วมีลิงก์ที่คัดลอกไว้ จะมีแถบถามว่าใช้ลิงก์นี้ไหม
-  ไม่ดึงข้อมูลเองจนกว่าจะกด อ่านเฉพาะลิงก์ ไม่เก็บและไม่บันทึกลง log
-- **ขอบเขตการใช้งาน**: ก่อนดาวน์โหลดครั้งแรกแอปแจ้งให้ใช้กับเนื้อหาที่มีสิทธิ์ดาวน์โหลดเท่านั้น (แสดงครั้งเดียว)
-  ข้อกำหนดเต็มอยู่ที่ Settings › Legal & privacy
-- **คู่มือและข้อกฎหมายในแอป**: Settings › Help มีวิธีใช้ รูปแบบไฟล์ คีย์ลัด และวิธีแก้ปัญหา
-  Settings › Legal & privacy มีข้อกำหนดการใช้งาน ลิขสิทธิ์ นโยบายความเป็นส่วนตัว และสัญญาอนุญาตของซอฟต์แวร์ที่ใช้
-  Settings › About บอกที่มาของชื่อ Syphra และมีลิงก์ GitHub ของผู้พัฒนา (เปิดในเบราว์เซอร์)
-- **หน้าตา**: หน้าจอภาษาอังกฤษ ธีมมืดโทนดำแดง เรียบ ไม่มีเงาหรือแสง glow โลโก้และไอคอนแอปของ Syphra
-  หน้าต่างกว้างตั้งแต่ 1200px แบ่งเป็นสองคอลัมน์ (ช่องลิงก์ซ้าย คิวขวา เลื่อนแยกกัน มีเส้นกั้นตรงกลาง) กว้างสุด 1920px
-  คอลัมน์ซ้ายวางบนพื้นหลังเลย ไม่มีกล่องครอบ แบ่งส่วนด้วยเส้นบาง แถบเลื่อนตรงกลางชิดเส้นกั้น
-  ตอนยังไม่มีลิงก์ คอลัมน์ซ้ายบอกวิธีเพิ่มลิงก์สามแบบ (วาง ลาก หลายลิงก์พร้อมกัน) โฟลเดอร์ที่จะบันทึก (กดเปลี่ยนได้)
-  และรูปแบบไฟล์ที่ใช้ล่าสุด ส่วนคิวที่ยังว่างแสดงภาพประกอบของ Syphra ไว้กลางคอลัมน์
-  ข้อความเตือนเรื่องสิทธิ์อยู่ที่แถบสถานะ ถ้าหน้าต่างแคบจนแถบสถานะไม่มีที่ ก็จะแสดงใต้ภาพประกอบแทน
-  แถบเลื่อน ปุ่มตั้งค่า และลิงก์ Help / Legal ด้านล่างเป็นสีแดงเลือดหมู (สว่างขึ้นเมื่อชี้)
-  มุมขวาบนใช้หัวใจพิกเซล 6 ดวงบอกสถานะเครื่องมือ: เต็ม = พร้อมใช้, เหลือครึ่ง = มีคำเตือน (เช่น yt-dlp เก่า),
-  หมด = ขาดเครื่องมือ สองแบบหลังมีข้อความบอกด้วยว่าเป็นอะไร ระหว่างตรวจหรือติดตั้ง หัวใจเต้นเป็นคลื่น
-  (ถ้าปิด animation ในระบบ จะหรี่ลงแทน) ชี้เมาส์ที่หัวใจแล้วหัวใจขยับเป็นคลื่น ชี้ที่โลโก้แล้วมีแถบแสงคมๆ
-  วิ่งผ่านจุดของโลโก้จากซ้ายไปขวา สองอย่างนี้เล่นแม้ปิด animation ในระบบไว้
-  แถบสถานะด้านล่างบอกงานที่กำลังโหลด ความเร็วรวม และเวอร์ชันของ Syphra กับ yt-dlp
-  แถบดาวน์โหลด (โฟลเดอร์ รูปแบบไฟล์ย่อ เช่น "MP4 · 1080p · ~296 MB" และปุ่ม Download) ติดอยู่ล่างสุดของคอลัมน์ซ้ายเสมอ
-  รายละเอียดวิดีโอเลื่อนผ่านใต้แถบนี้ ภาพปกยังแสดงเต็มความกว้าง
-  ปุ่ม ป้าย และหัวข้อเลือกเป็นข้อความไม่ได้แบบแอปเดสก์ท็อป ส่วนที่ควรคัดลอกได้ (path, error, คำอธิบายวิดีโอ, คู่มือ) ยังเลือกได้
-  โปรแกรมอ่านหน้าจอจะอ่านบอกเมื่องานโหลดเสร็จหรือพลาด
-  ใช้ฟอนต์ IBM Plex Sans Thai ที่ฝังมากับแอป (ชื่อวิดีโอภาษาไทยแสดงได้สวย)
+  <p>
+    <a href="https://github.com/Meow-011/Syphra/releases"><b>Download</b></a> ·
+    <a href="docs/FEATURES.md">Features</a> ·
+    <a href="docs/INSTALL.md">Install</a> ·
+    <a href="docs/USER_GUIDE.md">User guide</a> ·
+    <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a>
+  </p>
+</div>
 
-## ข้อมูลของแอป
+<p align="center">
+  <img src="img/for-readme/main.png" alt="Syphra with a video's details on the left, ready to download as MP4, and the queue on the right with downloads running, waiting, paused and finished" width="100%" />
+  <br />
+  <sub>The videos and channels in these screenshots are made up for this page.</sub>
+</p>
 
-| | Windows | macOS | Linux |
-| --- | --- | --- | --- |
-| ข้อมูลแอป | `%LOCALAPPDATA%\com.syphra.desktop\` | `~/Library/Application Support/com.syphra.desktop/` | `~/.local/share/com.syphra.desktop/` |
-| log | `%LOCALAPPDATA%\com.syphra.desktop\logs\` | `~/Library/Logs/com.syphra.desktop/` | `~/.local/share/com.syphra.desktop/logs/` |
+Syphra is a desktop app for Windows, macOS and Linux that saves video and audio
+from YouTube, Vimeo, SoundCloud, the Internet Archive and the many other sites
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) supports. It shows you what a link
+holds before anything is downloaded, keeps a queue that survives restarts, and
+sets up yt-dlp, FFmpeg and Deno for you. No account, no ads and no tracking.
 
-ในโฟลเดอร์ข้อมูลแอป:
+## What it does
 
-- `syphra.db` ประวัติ คิว และการตั้งค่า (SQLite) ถ้าไฟล์เสีย แอปจะเก็บไฟล์เดิมไว้เป็น `syphra.db.broken-*` แล้วเริ่มใหม่
-- `bin/` yt-dlp, FFmpeg และ Deno ที่ Syphra ติดตั้ง (หาที่นี่ก่อน แล้วจึงหาในระบบ) พร้อม `syphra-tools.json` บันทึกเวอร์ชันและ SHA-256
-- `jobs/` โฟลเดอร์ชั่วคราวของแต่ละงาน ลบเองเมื่อจบหรือยกเลิก งานที่หยุดชั่วคราวเก็บไฟล์ไว้ใช้ต่อ
-  ถ้าแอปปิดผิดปกติ โฟลเดอร์ที่ไม่มีใครใช้จะถูกลบตอนเปิดแอปครั้งถัดไป
-- log รายวันเก็บ 7 วัน มีชื่อไฟล์และโฟลเดอร์ของงาน แต่ไม่มีคุกกี้ รหัสผ่าน หรือรหัสผ่านพร็อกซี
+### 🔗 See what you'll get first
+- Paste a link anywhere in the window, drag it in from your browser, or drop a whole list of links at once.
+- The thumbnail, channel, views, likes, chapters, subtitles and license (such as Creative Commons) show up before you download, along with the resolution, frame rate and codecs you'll get and roughly how big the file will be.
+- Says so when you've downloaded the video before, when it's already in the queue, or when the drive is short on space.
+- On YouTube, a graph shows the most replayed moments, and the scissors beside a chapter download just that part.
 
-ขนาดและตำแหน่งหน้าต่างอยู่ใน `window-state.json` ในโฟลเดอร์ config ของแอป
-(Windows `%APPDATA%\com.syphra.desktop\`, macOS `~/Library/Application Support/com.syphra.desktop/`,
-Linux `~/.config/com.syphra.desktop/`) ลบไฟล์นี้ได้ถ้าอยากให้หน้าต่างกลับไปขนาดเริ่มต้น
-ตอนพัฒนา ถ้าตั้ง `SYPHRA_DATA_DIR` ไฟล์นี้จะไปอยู่ในโฟลเดอร์นั้นแทน
+<p align="center">
+  <img src="img/for-readme/details.png" alt="The details of a video: the most replayed graph with its peak marked, and the list of chapters, each with a scissors button" width="100%" />
+</p>
 
-## หลักการออกแบบ
+### 🎞️ Formats and options
+- MP4 that plays almost anywhere, the best quality there is (up to 4K or 8K, in MKV), the original audio track, or MP3, with a resolution limit if you want one.
+- Trim to a time range, save one file per chapter, or cut out or mark sponsored segments on YouTube with SponsorBlock.
+- Embed or save subtitles in the languages you choose, the thumbnail, the chapters and the video's info.
 
-- **ไม่บล็อก UI**: ทุก command เป็น async งานดาวน์โหลดและการอ่าน output ของ yt-dlp อยู่ใน background task เสมอ
-- **ฐานข้อมูลเป็นความจริงหนึ่งเดียว**: สถานะงานทุกครั้งที่เปลี่ยนถูกบันทึกก่อนแจ้ง UI หน้าจอรับการเปลี่ยนแปลงสดผ่าน channel เดียว
-- **ไฟล์ชั่วคราวแยกจากปลายทาง**: yt-dlp เขียนเฉพาะใน `jobs/<id>/` เสร็จแล้ว Syphra จึงย้ายไฟล์ไปโฟลเดอร์ปลายทาง
-  ถ้าชื่อซ้ำจะตั้งเป็น `ชื่อ (1).mp4` ไม่เขียนทับไฟล์เดิม
-- **ยกเลิกแล้วไม่มีอะไรค้าง**: โปรเซส yt-dlp / FFmpeg ทั้งหมดอยู่ในกลุ่มเดียว (Job Object บน Windows, process group บน macOS / Linux)
-  ยกเลิกหรือปิดแอปกลางคัน โปรเซสลูกจะถูกปิดตามทั้งหมด
-- **ไม่ค้างตลอดกาล**: เมื่อ FFmpeg เป็นตัวดาวน์โหลด (ตัดช่วงเวลา) และเซิร์ฟเวอร์หยุดตอบเกิน 30 วินาที งานจะจบด้วย error ที่อ่านเข้าใจได้
-  แทนการรอไม่มีที่สิ้นสุด
-- **ปลอดภัยกับ input**: เรียก yt-dlp ด้วย argv เสมอ (ไม่ผ่าน shell) ใส่ `--ignore-config` ทุกครั้ง URL อยู่หลัง `--`
-  และไม่รับ URL ที่ขึ้นต้นด้วย `-` (กัน argument injection เช่น `--exec`)
-- **ขอข้อมูลจากเว็บให้น้อย**: ข้อมูลที่ดึงตอนกด "Fetch" ถูกใช้ต่อตอนดาวน์โหลด (`--load-info-json`)
-  ลดคำขอไป YouTube ลงครึ่งหนึ่ง ช่วยเรื่องหน้า "ยืนยันว่าไม่ใช่บอท" และเริ่มดาวน์โหลดได้เร็วขึ้น
-- **ฝังภาพปกได้เสมอ**: ไฟล์ที่ฝังภาพปกไม่ได้ (WebM, Ogg, MPEG...) จะถูกย้ายเข้า MKV แบบไม่เข้ารหัสใหม่ก่อนฝัง
-- **เครื่องมือปลอดภัย**: ดาวน์โหลดผ่าน HTTPS (rustls) ตรวจ SHA-256 ระหว่างดาวน์โหลดเทียบกับ digest ที่ GitHub เผยแพร่
-  (yt-dlp ตรวจกับ `SHA2-256SUMS` ซ้ำอีกชั้น) ติดตั้งแบบสลับโฟลเดอร์ทั้งก้อน ถ้าพลาดกลางทางจะคืนของเดิม
-  และไม่อัปเดตระหว่างที่มีงานดาวน์โหลดใช้เครื่องมืออยู่
-- **สิทธิ์ของหน้าเว็บน้อยที่สุด**: webview ได้แค่ `core:default` และ CSP เข้มงวด
-  ส่วนหน้าต่างเลือกไฟล์ / โฟลเดอร์ การเปิดไฟล์และโฟลเดอร์ คลิปบอร์ด การแจ้งเตือน taskbar ไอคอนใน tray
-  และการลากไฟล์ออกจากหน้าต่าง ทำจากฝั่ง Rust
-  (คลิปบอร์ดส่งกลับมาให้หน้าเว็บเฉพาะลิงก์ที่หาเจอ และเปิดได้เฉพาะไฟล์วิดีโอ / เสียง (หรือโฟลเดอร์ของไฟล์แยกตามบท)
-  ของงานที่เสร็จแล้ว การลากออกใช้เฉพาะ path ที่บันทึกไว้ของงานนั้น ไม่รับ path จากหน้าเว็บ
-  "Copy link" กับ "Open web page" ใช้เฉพาะลิงก์ที่บันทึกไว้ของงานนั้น และเปิดได้เฉพาะที่อยู่ http / https)
-- **ชื่อโฟลเดอร์ที่ปลอดภัย**: ชื่อเพลย์ลิสต์ที่ใช้เป็นโฟลเดอร์ถูกแทนอักขระต้องห้ามของ Windows ตัด `.` และช่องว่างหัวท้าย
-  เลี่ยงชื่ออุปกรณ์อย่าง `CON` / `NUL` และยาวไม่เกิน 60 ตัวอักษร จึงไม่มีทางหลุดออกนอกโฟลเดอร์ที่เลือก
-- **กันเครื่อง sleep แบบมาตรฐานของแต่ละระบบ**: Windows ใช้ power request (เห็นใน `powercfg /requests`),
-  macOS ใช้ `caffeinate -i`, Linux ใช้ `systemd-inhibit` ทั้งหมดจบเองเมื่อไม่มีงานโหลดหรือเมื่อปิดแอป
-- **เปิดได้ทีละหน้าต่าง**: เปิดแอปซ้ำจะสลับไปหน้าต่างเดิม (สองหน้าต่างจะแย่งคิวและโฟลเดอร์งานกัน)
+<p align="center">
+  <img src="img/for-readme/options.png" alt="The four formats, the resolution menu with the size of each choice, a line saying exactly what the file will contain, and More options opened" width="100%" />
+</p>
 
-## โครงสร้าง
+### 📋 Queue, playlists and history
+- Choose videos from a playlist (Shift-click selects a range), saved in order into a folder named after it.
+- Up to three downloads at a time. Pause, resume, retry, move one to the top, or limit their speed.
+- The queue is still there after you close Syphra, and it can finish in the background from the notification area, menu bar or system tray.
+- Finished downloads are grouped by day. Open them, drag them into another app, or fetch one again in another format.
 
-```
-crates/syphra-core/       แกนหลัก ไม่ผูกกับ UI
-  src/queue/                คิว: ช่องดาวน์โหลดพร้อมกัน, pause / resume / cancel / retry, แจ้งการเปลี่ยนแปลงสด
-    scheduler.rs              เริ่มงานเมื่อมีช่องว่าง และบันทึกว่างานจบแบบไหน
-    trash.rs                  งานที่เพิ่งลบ เก็บไว้ให้ Undo เอากลับมาได้
-    types.rs                  คำขอดาวน์โหลด และข้อมูลที่ส่งให้หน้าจอ
-    runner.rs                 ตัวรันงานที่คิวเรียกใช้ (yt-dlp)
-  src/store/                SQLite: ประวัติ คิว และการตั้งค่า (record.rs คือหน้าตาของแถวงาน สถานะ และตัวกรอง)
-  src/job.rs                รันงานดาวน์โหลดหนึ่งงานตั้งแต่ต้นจนจบ
-  src/updater.rs            ติดตั้ง / อัปเดตเครื่องมือจาก GitHub พร้อมตรวจ SHA-256
-  src/deps.rs               หา yt-dlp / FFmpeg / Deno ตรวจเวอร์ชัน และกันไม่ให้อัปเดตระหว่างใช้งาน
-  src/network.rs            คุกกี้และพร็อกซี → argument ของ yt-dlp
-  src/options.rs            ตัวเลือกการดาวน์โหลด (ความละเอียด ช่วงเวลา คำบรรยาย การฝังข้อมูล)
-  src/preset.rs             รูปแบบไฟล์สำเร็จรูป
-  src/settings.rs           การตั้งค่าของแอป
-  src/ytdlp/args.rs         สร้าง command line ของ yt-dlp
-  src/ytdlp/progress.rs     อ่านบรรทัด progress แล้วรวมเป็นเปอร์เซ็นต์เดียว (ภาพ + เสียง)
-  src/ytdlp/errors.rs       แปลง error ของ yt-dlp เป็นรหัสที่ UI อธิบายเป็นภาษาคนได้
-  src/ytdlp/metadata.rs     อ่านผล `yt-dlp -J` (วิดีโอ เพลย์ลิสต์ ยอดวิว บท ข้อมูลเพลง กราฟเล่นซ้ำ)
-  src/ytdlp/estimate.rs     ประมาณขนาดไฟล์ และบอกว่าแต่ละรูปแบบจะได้ภาพ / เสียงแบบไหน
-  src/ytdlp/channel.rs      รูปโปรไฟล์และเครื่องหมายยืนยันตัวตนจากหน้าช่อง YouTube (ไม่ส่งคุกกี้)
-  src/ytdlp/json.rs         รัน yt-dlp เพื่อขอผลเป็น JSON และอ่านฟิลด์แบบยืดหยุ่น (แต่ละเว็บใส่ข้อมูลไม่เหมือนกัน)
-  src/url.rs                ตรวจและหาลิงก์ในข้อความที่วางหรือลากมา
-  src/fsutil.rs             ย้ายไฟล์ไปปลายทาง ตั้งชื่อใหม่เมื่อซ้ำ ลบโฟลเดอร์งาน
-  src/process.rs            รันโปรเซสลูกแบบไม่มีหน้าต่าง console และปิดทั้ง process tree ได้
-  src/sync.rs, time.rs      ตัวช่วย lock และการคำนวณวันเวลา (UTC ไม่ต้องใช้ไลบรารีวันที่)
-  examples/cli.rs           CLI สำหรับลอง core โดยไม่ต้องเปิด UI
-src-tauri/                Tauri shell: commands, state, log
-  src/commands/             คำสั่งที่หน้าจอเรียก แยกตามเรื่อง: การตั้งค่า เครื่องมือ การดูลิงก์ คิว และหน้าต่างของระบบ
-  src/desktop.rs            ขนาด ตำแหน่ง และซูมของหน้าต่าง, taskbar, การแจ้งเตือนเมื่อคิวเสร็จ และคำถามก่อนปิดระหว่างดาวน์โหลด
-  src/tray.rs               ไอคอนใน notification area ตอนโหลดต่อเบื้องหลัง (Show / Pause all / Quit) และปิดแอปเมื่อคิวเสร็จ
-  src/awake.rs              กันเครื่อง sleep ระหว่างมีงานโหลด (power request / caffeinate / systemd-inhibit)
-src/                      หน้า UI (Svelte 5)
-  App.svelte                โครงหน้าจอ: แถบบน คอลัมน์ลิงก์ คิว และแถบล่าง
-  app.css                   สี ขนาด แถบเลื่อน ส่วนประกอบพื้นฐานของธีม และฟอร์มในหน้า Settings
-  assets/brand/             โลโก้ (แถบด้านบน และหน้า About) ภาพประกอบตอนคิวว่าง และต้นแบบหัวใจของปุ่มสถานะ
-  lib/*.svelte.ts           store ของคอลัมน์ลิงก์ (compose) ข้อมูลแอป การตั้งค่า เครื่องมือ คิว รายการหลายลิงก์ เมนูคลิกขวา พื้นที่ว่างของโฟลเดอร์ (disk) และสถานะหน้าจอ (Settings, ซูม)
-  lib/options.ts            ขนาดไฟล์โดยประมาณ คำสรุปตัวเลือก และจำนวนหลักของเลขไฟล์ในเพลย์ลิสต์
-  lib/messages.ts           ข้อความบนหน้าจอ: ชื่อรูปแบบไฟล์ สถานะ และคำอธิบาย error
-  lib/format.ts             จัดรูปแบบตัวเลข ขนาดไฟล์ เวลา และวันที่
-  lib/platform.ts           ปุ่มลัดตามระบบ (⌘ หรือ Ctrl) และการคัดลอกข้อความ
-  lib/window-input.ts       ปุ่มลัด ซูมด้วยล้อเมาส์ เมนูคลิกขวา และการวางลิงก์ได้ทั้งหน้าต่าง
-  lib/menu.ts, jobmenu.ts   ส่วนที่เมนูทุกอันใช้ร่วมกัน และเมนูคลิกขวาของแถวในคิว
-  lib/components/           ส่วนประกอบของหน้าจอ (แท็บของ Settings แยกไฟล์ละแท็บ)
-  lib/bindings/             TypeScript types ที่ generate จาก Rust (ห้ามแก้มือ)
-scripts/fetch-deps.ps1    ติดตั้งเครื่องมือจาก command line (ทางเลือกของ dev บน Windows)
-.github/workflows/        CI และ build ตัวติดตั้งแยกตาม OS
-```
+<p align="center">
+  <img src="img/for-readme/playlist.png" alt="A playlist of twelve videos with checkboxes, one marked unavailable, and the option to save them in a folder named after the playlist" width="100%" />
+</p>
 
-## เริ่มพัฒนา
+### 🧰 The tools, looked after
+- Installs and updates yt-dlp, FFmpeg and Deno from their official GitHub releases, and checks each download with SHA-256 before using it.
+- Six pixel hearts in the corner show at a glance whether everything is ready.
+- When a site asks you to prove you're not a bot, Syphra tries again by itself, then explains what helps.
 
-ต้องมี Rust stable (1.92 ขึ้นไป) และ Node.js 22 ขึ้นไป
-บน Linux ต้องมีไลบรารีของ Tauri ด้วย เช่นบน Ubuntu:
-`sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev`
+## Built to stay out of your way
 
-```sh
-npm install
-npm run tauri dev
-```
+- **Nothing to sign up for.** No account, analytics, ads or crash reports. Your settings, history and logs stay on your computer. [What leaves the machine](SECURITY.md#what-leaves-the-machine).
+- **Your download folder stays tidy.** Each download is put together in a working folder of its own and moved over only when it's finished. A name that's taken gets a number instead of being overwritten, and cancelling leaves nothing behind.
+- **Cookies and a proxy only when you need them.** For age-restricted or members-only videos, from your browser or a `cookies.txt` file. Syphra never keeps a copy of your cookies or writes them to its logs.
+- **The window never freezes.** Downloads, and reading yt-dlp's output, run in the background.
+- **Errors in plain words.** A failed download says what went wrong and what to try, with a button to the setting that fixes it.
 
-เปิดแอปครั้งแรกจะมีปุ่มติดตั้งเครื่องมือที่ขาดให้กดได้เลย (หรือที่ Settings › Tools)
+## Get started
 
-| คำสั่ง | ทำอะไร |
-| --- | --- |
-| `npm run tauri dev` | เปิดแอปโหมดพัฒนา (แก้ UI แล้วรีโหลดเอง) |
-| `cargo test -p syphra-core` | เทส core และ generate TS bindings ใหม่ |
-| `npm run check` | type-check หน้า UI |
-| `cargo clippy --workspace --all-targets -- -D warnings` | lint ฝั่ง Rust (ต้อง `npm run build` ก่อนครั้งแรก) |
-| `npx tauri build` | build ตัวติดตั้งของ OS ที่ใช้อยู่ |
-| `cargo run -p syphra-core --example cli -- deps` | ดูว่าเจอเครื่องมืออะไรบ้าง |
-| `cargo run -p syphra-core --example cli -- updates` | เช็กเวอร์ชันใหม่ของเครื่องมือ |
-| `cargo run -p syphra-core --example cli -- install yt-dlp --bin <โฟลเดอร์>` | ลองติดตั้งเครื่องมือ |
-| `cargo run -p syphra-core --example cli -- info <url>` | ลองดึงข้อมูล |
-| `cargo run -p syphra-core --example cli -- parse <ไฟล์>` | อ่านผล `yt-dlp -J` ที่บันทึกไว้ แบบเดียวกับที่แอปแสดง |
-| `cargo run -p syphra-core --example cli -- channel <ลิงก์ช่อง YouTube>` | ลองดึงรูปโปรไฟล์และเครื่องหมายยืนยันตัวตนของช่อง |
-| `cargo run -p syphra-core --example cli -- download <url> --preset mp3` | ลองดาวน์โหลด (ตัวเลือกอื่นดูที่หัวไฟล์ `examples/cli.rs`) |
+1. Download the installer for your system from **[Releases](https://github.com/Meow-011/Syphra/releases)**: `.msi` or `.exe` for Windows, `.dmg` for macOS (Apple silicon and Intel), and `.deb`, `.rpm` or `.AppImage` for Linux. The installers aren't signed yet, so Windows and macOS warn the first time you open one: [what to do about it](docs/INSTALL.md#before-you-open-it). If there's no release yet, [build it from source](docs/DEVELOPMENT.md#building-from-source).
+2. Open Syphra and press **Install** on the notice at the top. It sets up yt-dlp, FFmpeg and Deno. On macOS, install FFmpeg with Homebrew instead: `brew install ffmpeg`.
+3. Copy a video's link, press **Ctrl+V** (**⌘V** on a Mac) anywhere in the window, choose a format and press **Download**.
 
-build แบบ debug อ่านตัวแปร `SYPHRA_DATA_DIR` ได้ ใช้แยกข้อมูลทดสอบ (ฐานข้อมูล เครื่องมือ log) ออกจากข้อมูลจริง
-build แบบ release ไม่อ่านตัวแปรนี้
+The [user guide](docs/USER_GUIDE.md) walks through everything else, step by step.
 
-```powershell
-$env:SYPHRA_DATA_DIR = "$env:TEMP\syphra-test"; npm run tauri dev   # PowerShell
-```
+## The name
 
-```sh
-SYPHRA_DATA_DIR=/tmp/syphra-test npm run tauri dev                  # macOS / Linux
-```
+**Syphra** (say *SIF-rah*) blends **siphon**, a tube that draws liquid from one
+place to another, which is just what Syphra does with clips, with a hint of
+**cipher**, as in decoding: working out how a stream is put together, then
+drawing it down for you to keep.
 
-### โปรเจกต์อยู่ใน OneDrive
+## Documentation
 
-`.cargo/config.toml` (เฉพาะเครื่องนี้ ไม่ commit) ย้ายโฟลเดอร์ build ของ Rust ไปไว้ที่
-`%LOCALAPPDATA%\syphra-dev\target` เพื่อไม่ให้ OneDrive sync ไฟล์หลาย GB และล็อกไฟล์ระหว่าง build
-ถ้า clone ไปเครื่องอื่นที่อยู่ใน OneDrive ให้สร้างไฟล์นี้ใหม่:
+| | |
+|---|---|
+| **[Features in detail](docs/FEATURES.md)** | Everything Syphra does, and why it works the way it does |
+| **[Install](docs/INSTALL.md)** | Requirements, unsigned installers, the first run, where files are kept, updating and removing |
+| **[User guide](docs/USER_GUIDE.md)** | Adding links, formats, the queue, settings and shortcuts, step by step |
+| **[Troubleshooting](docs/TROUBLESHOOTING.md)** | Symptoms, causes and fixes, from bot checks to missing tools |
+| **[Architecture](docs/ARCHITECTURE.md)** · **[Development](docs/DEVELOPMENT.md)** | For developers: how it's built, building from source, tests and releases |
+| **[Security and privacy](SECURITY.md)** · **[Third-party notices](THIRD-PARTY-NOTICES.md)** | What leaves the machine, reporting a problem, and the software Syphra uses |
 
-```toml
-[build]
-target-dir = "C:/Users/<ชื่อผู้ใช้>/AppData/Local/syphra-dev/target"
-```
+## License and use
 
-## CI และตัวติดตั้ง
+Syphra doesn't have an open-source license yet, so all rights are reserved for
+now. The tools it runs and the libraries it's built with keep their own
+licenses: see [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 
-- `ci.yml` ทุก push เข้า `main` และทุก pull request: type-check, rustfmt, clippy, เทส และเช็กว่า TS bindings ตรงกับโค้ด
-  (Linux และ Windows)
-- `build.yml` กดรันเองได้ที่แท็บ Actions หรือ push tag เวอร์ชัน (`git tag v0.1.0 && git push origin v0.1.0`)
-  ได้ตัวติดตั้ง Windows (`.msi`, `.exe`), macOS (`.dmg` รวม Apple silicon และ Intel) และ Linux (`.deb`, `.rpm`, `.AppImage`)
-  ถ้าเป็น tag จะสร้าง draft release แนบไฟล์ทั้งหมดให้
+Use Syphra only for content you have the right to download: your own uploads,
+content whose owner has given permission, or content published under a license
+that allows it, such as Creative Commons. Copyright law and each site's terms of
+service can restrict downloading. Syphra doesn't get around DRM, isn't
+affiliated with YouTube or any other site, and the developers hold no liability
+for misuse.
 
-ตัวติดตั้งยังไม่ได้ลงลายเซ็น (code signing) Windows SmartScreen และ macOS Gatekeeper จะเตือนตอนเปิดครั้งแรก
-
-## ต่อจากนี้
-
-- ลงลายเซ็นตัวติดตั้ง (Windows Authenticode, macOS notarization) และอัปเดตตัวแอปเองอัตโนมัติ
-- แสดงขนาดที่โหลดไว้แล้วของงานที่หยุดชั่วคราวหลังเปิดแอปใหม่
-- ตั้งชื่อไฟล์ตามรูปแบบที่กำหนดเองได้อิสระ (ตอนนี้เลือกได้สามแบบสำเร็จรูป)
+Built with [Tauri](https://tauri.app/), [Svelte](https://svelte.dev/),
+[Rust](https://www.rust-lang.org/) and [SQLite](https://sqlite.org/), and runs
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/) and
+[Deno](https://deno.com/).

@@ -1,0 +1,112 @@
+# Security and privacy
+
+> **[← Back to the README](README.md)** · [Features](docs/FEATURES.md) · [Install](docs/INSTALL.md) ·
+> [User guide](docs/USER_GUIDE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Architecture](docs/ARCHITECTURE.md)
+
+- [Reporting a vulnerability](#reporting-a-vulnerability)
+- [Scope](#scope)
+- [What Syphra is for](#what-syphra-is-for)
+- [How Syphra protects you](#how-syphra-protects-you)
+- [What leaves the machine](#what-leaves-the-machine)
+- [What stays on the machine](#what-stays-on-the-machine)
+- [Supported versions](#supported-versions)
+
+## Reporting a vulnerability
+
+Please report security problems **privately**, never with the details in a
+public issue, pull request or discussion.
+
+- Once the repository is public, use its **Security** tab and choose
+  **Report a vulnerability**. That opens a private advisory that only the
+  maintainers can see.
+- Until then, or if that option isn't there, open an issue that says only
+  *"Security issue, requesting a private channel"*, with no details, and you'll
+  be given one.
+
+**What helps:** the versions of Syphra and yt-dlp (both are in the status bar),
+your system, what you did, what happened and what you expected. Leave out
+cookies, passwords and anything else personal; they're never needed to show a
+problem.
+
+## Scope
+
+In scope: the Syphra app, meaning the window, the Tauri shell and the
+`syphra-core` engine, how it installs and runs its tools, and how it handles
+links, files, cookies and proxy credentials.
+
+Out of scope: problems in yt-dlp, FFmpeg or Deno themselves, which belong with
+those projects, and the behavior of the sites Syphra downloads from.
+
+## What Syphra is for
+
+Saving videos and audio you have the right to save: your own uploads, content
+whose owner has given permission, or content published under a license that
+allows it, such as Creative Commons. Syphra doesn't circumvent DRM or other
+technical protection, and it never will.
+
+## How Syphra protects you
+
+- **No account and no tracking.** No sign-in, analytics, ads or crash reports, and
+  no usage data is sent anywhere.
+- **Cookies only when you turn them on.** They're read from your browser or your
+  `cookies.txt` file at the moment they're needed. Syphra never keeps its own
+  copy, apart from a copy of `cookies.txt` made for each download and deleted
+  afterwards, and never writes cookies to its logs.
+- **Logs without secrets.** Command lines pass through a redaction step before
+  they're logged, so cookies, passwords and proxy credentials never reach the log
+  files.
+- **Links can't become commands.** yt-dlp is started with an argument list, never
+  through a shell, always with `--ignore-config`, and with the link after `--`.
+  Links that start with `-` are refused.
+- **Tools from official sources only.** yt-dlp, FFmpeg and Deno come from their
+  projects' GitHub releases over HTTPS, are checked with SHA-256 before they're
+  installed, and are installed all or nothing, so a failed update can't leave a
+  half-written tool behind.
+- **A window with few powers.** The web page has only Tauri's `core:default`
+  permissions and a strict content security policy. Opening files, the
+  clipboard, dragging files out and similar actions are done in Rust, which
+  accepts only paths and links it recorded itself: it opens only the files of
+  completed downloads, and only `http` and `https` web pages.
+- **Your files are safe from Syphra.** It never overwrites a file, never deletes
+  a download you remove from the list, and keeps its working files out of your
+  download folder. Playlist folder names are cleaned so they can't point outside
+  the folder you chose.
+- **Unsigned installers, for now.** Until they're code-signed, check the SHA-256
+  of what you download against the release page. See
+  [Install](docs/INSTALL.md#check-what-you-downloaded).
+
+## What leaves the machine
+
+| Where | When | What is sent |
+|---|---|---|
+| **The site you download from** | When you fetch a link's details and when you download | yt-dlp's ordinary requests for the page and the media. Your cookies only if you turned them on. Through your proxy, if you set one |
+| **The site's image servers** | While the window shows thumbnails and channel pictures | Ordinary image requests from the window. These don't go through the proxy set in Syphra |
+| **YouTube channel pages** | When a YouTube video's details are shown | A request for the channel's page, to read its picture and verified badge, once per channel and never with cookies |
+| **GitHub** | When Syphra checks for tool updates (at startup, unless you turn that off, or when you ask) and when it installs a tool | Requests for the latest release information and the tool's files. Through your proxy, if you set one |
+| **SponsorBlock** (`sponsor.ajay.app`) | Only for YouTube videos, and only when you choose to mark or remove sponsored segments | The first four characters of a hash of the video's ID, which many videos share, so the service can't tell which video you're downloading |
+
+Nothing about you is sent beyond what any connection reveals, such as your IP
+address. There is no Syphra server: nothing is ever sent to the developers.
+
+## What stays on the machine
+
+| What | Where it's kept |
+|---|---|
+| Your settings, download history (titles, links and file locations) and the queue | `syphra.db` in the app data folder |
+| Logs: what Syphra did, including the names and folders of downloaded files, and errors | Daily files in the logs folder, the last seven kept |
+| The proxy address you entered, including any user name and password in it, and where your `cookies.txt` is | In the settings, as plain text |
+| The tools Syphra installed | `bin/` in the app data folder |
+| Downloads in progress | `jobs/` in the app data folder, removed when each download finishes or is cancelled |
+
+The clipboard is read only when you press **Paste**, or when you come back to
+Syphra while "Suggest copied links" is on. Only links are taken from it, and
+nothing is stored or logged.
+
+To remove everything Syphra keeps, delete its folders, listed in
+[Where Syphra keeps its files](docs/INSTALL.md#where-syphra-keeps-its-files).
+Settings › About shows them too.
+
+## Supported versions
+
+Syphra is young, and only the latest release receives fixes. The tools it runs
+are updated separately, from Settings › Tools.

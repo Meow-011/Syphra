@@ -1,0 +1,170 @@
+# Development
+
+> **[← Back to the README](../README.md)** ·
+> [Features](FEATURES.md) · [Install](INSTALL.md) · [User guide](USER_GUIDE.md) · [Troubleshooting](TROUBLESHOOTING.md) ·
+> [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) · [Security](../SECURITY.md)
+
+Building Syphra from source, the commands you'll use, CI and releases. How the
+code is organized is in [Architecture](ARCHITECTURE.md).
+
+- [Requirements](#requirements)
+- [Building from source](#building-from-source)
+- [Commands](#commands)
+- [Trying the engine without the window](#trying-the-engine-without-the-window)
+- [Keeping test data apart](#keeping-test-data-apart)
+- [Working from a OneDrive folder](#working-from-a-onedrive-folder)
+- [CI](#ci)
+- [Releases](#releases)
+- [Writing and design rules](#writing-and-design-rules)
+- [What's next](#whats-next)
+
+## Requirements
+
+- **Rust** stable, 1.92 or newer
+- **Node.js** 22 or newer
+- The platform tools Tauri needs: on Windows, the Microsoft C++ Build Tools and
+  WebView2; on macOS, the Xcode Command Line Tools. See
+  [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
+- On Linux, Tauri's libraries. On Ubuntu:
+
+  ```sh
+  sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+  ```
+
+## Building from source
+
+```sh
+git clone https://github.com/Meow-011/Syphra.git
+cd Syphra
+npm install
+npm run tauri dev
+```
+
+The app opens in development mode and reloads when you change the interface. On
+the first run it offers to install yt-dlp, FFmpeg and Deno, as a released build
+does (or use Settings › Tools).
+
+To build an installer for the system you're on:
+
+```sh
+npx tauri build
+```
+
+The installers end up under `target/release/bundle/`. They aren't signed; see
+[Releases](#releases).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run tauri dev` | Runs the app in development mode, reloading the interface as you edit |
+| `npm run check` | Type-checks the interface (svelte-check) |
+| `npm run build` | Builds the interface into `dist/` |
+| `cargo test -p syphra-core` | Tests the engine, and writes the TypeScript bindings again |
+| `npm run bindings` | Writes only the TypeScript bindings again |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Lints the Rust code (run `npm run build` once first, since the shell embeds `dist/`) |
+| `cargo fmt --all` | Formats the Rust code |
+| `npx tauri build` | Builds the installers for the system you're on |
+
+## Trying the engine without the window
+
+`crates/syphra-core/examples/cli.rs` drives the engine from the command line. It
+uses the tools in the app's `bin/` folder, and a job folder in the system's temp
+folder.
+
+| Command | What it does |
+|---|---|
+| `cargo run -p syphra-core --example cli -- deps` | Shows which tools were found, and their versions |
+| `cargo run -p syphra-core --example cli -- updates` | Checks GitHub for new versions of the tools |
+| `cargo run -p syphra-core --example cli -- install yt-dlp --bin <folder>` | Installs a tool (`yt-dlp`, `ffmpeg` or `deno`) |
+| `cargo run -p syphra-core --example cli -- info <url>` | Fetches a link's details |
+| `cargo run -p syphra-core --example cli -- parse <file>` | Reads saved `yt-dlp -J` output the way the app shows it |
+| `cargo run -p syphra-core --example cli -- channel <YouTube channel link>` | Fetches a channel's picture and verified badge |
+| `cargo run -p syphra-core --example cli -- download <url> --preset mp3` | Downloads, with the options listed at the top of `cli.rs` |
+
+Set `RUST_LOG=syphra_core=debug` to see every line yt-dlp prints. The same
+variable sets the level of the app's log files.
+
+## Keeping test data apart
+
+Debug builds read `SYPHRA_DATA_DIR`. Point it at a folder, and the database,
+tools, logs and window state all go there instead of into your real app data.
+Release builds ignore it.
+
+```powershell
+$env:SYPHRA_DATA_DIR = "$env:TEMP\syphra-test"; npm run tauri dev   # PowerShell
+```
+
+```sh
+SYPHRA_DATA_DIR=/tmp/syphra-test npm run tauri dev                  # macOS and Linux
+```
+
+## Working from a OneDrive folder
+
+A Rust build writes several gigabytes, and OneDrive syncing that folder slows
+builds down and locks files in the middle of them. Keep the build folder outside
+OneDrive with a `.cargo/config.toml` that stays on your machine (it isn't
+committed):
+
+```toml
+[build]
+target-dir = "C:/Users/<your user name>/AppData/Local/syphra-dev/target"
+```
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and on every pull
+request, on Linux and Windows:
+
+1. Type-checks the interface and builds it.
+2. Checks Rust formatting (`cargo fmt --check`).
+3. Runs Clippy with warnings as errors.
+4. Runs every test.
+5. Checks that the TypeScript bindings match the Rust code.
+
+## Releases
+
+`.github/workflows/build.yml` builds the installers. Run it by hand from the
+**Actions** tab, or push a version tag:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+| Runner | Installers |
+|---|---|
+| Windows (x64) | `.msi` and `.exe` |
+| macOS (Apple silicon and Intel, one universal app) | `.dmg` |
+| Linux (x64) | `.deb`, `.rpm` and `.AppImage` |
+
+A tag also creates a **draft** release with all the installers attached, to check
+and publish by hand. The version comes from `Cargo.toml`
+(`[workspace.package]`); keep `package.json` in step with it.
+
+The installers aren't code-signed yet, so Windows SmartScreen and macOS
+Gatekeeper warn the first time they're opened.
+[Install](INSTALL.md#before-you-open-it) tells users what to do about it.
+
+## Writing and design rules
+
+Rules the interface keeps, so new parts fit in:
+
+- **Words.** The interface is in English, in plain words, without jargon where
+  a plain word will do. No em dashes. Errors say what happened and what to try.
+- **Look.** A flat black and red theme: no glow, shadows or gradients. Sections
+  sit on the page, separated by thin lines, rather than in framed boxes. Hover
+  shows itself through color and motion.
+- **Settings.** Explanations under each setting are justified.
+- **Motion.** Animations that play by themselves respect the system's reduced
+  motion setting. Small animations that answer the pointer, such as the hearts
+  and the logo, still play.
+- **Selection.** Buttons, labels and headings can't be selected like page text.
+  Anything worth copying (paths, errors, descriptions, the help pages) can.
+
+## What's next
+
+- Signed installers (Windows Authenticode, macOS notarization), and Syphra
+  updating itself.
+- Showing how much of a paused download is already done after a restart.
+- File names from a pattern of your own, beyond the three ready-made styles.

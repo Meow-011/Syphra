@@ -1,0 +1,247 @@
+# User guide
+
+> **[← Back to the README](../README.md)** ·
+> [Features](FEATURES.md) · [Install](INSTALL.md) · [User guide](USER_GUIDE.md) · [Troubleshooting](TROUBLESHOOTING.md) ·
+> [Architecture](ARCHITECTURE.md) · [Development](DEVELOPMENT.md) · [Security](../SECURITY.md)
+
+How to use Syphra, step by step. If the tools aren't installed yet, start with
+[the first run](INSTALL.md#the-first-run). Shortcuts are written with Ctrl; on a
+Mac, use ⌘ instead.
+
+- [1. Add a link](#1-add-a-link)
+- [2. Choose what you'll get](#2-choose-what-youll-get)
+- [3. Download](#3-download)
+- [Playlists](#playlists)
+- [Following the queue](#following-the-queue)
+- [Finished downloads](#finished-downloads)
+- [When a download fails](#when-a-download-fails)
+- [Closing Syphra](#closing-syphra)
+- [Settings](#settings)
+- [Keyboard and mouse](#keyboard-and-mouse)
+
+## 1. Add a link
+
+Copy the link of a video or playlist page, then do any one of these:
+
+- Press **Ctrl+V** anywhere in the window. You don't have to click the link box
+  first.
+- Press **Paste** in the link box.
+- Drag the link from your browser's address bar, or straight off a page, onto
+  the window.
+- Type or paste it into the link box and press **Enter** or **Fetch**.
+
+Syphra fetches the details. They appear in the left column: the thumbnail, the
+title, the channel and the numbers, then the formats and, further down,
+**About this video**.
+
+**Several links at once.** Paste or drop a list of links. Syphra lists them,
+fetches them one after another, and queues them in the format you choose.
+
+**A link you copied.** When you come back to Syphra with a link on the
+clipboard, a bar asks whether to use it. Nothing is fetched until you choose to.
+This can be turned off in Settings › General.
+
+**Skip the details.** With **Download right away** chosen in Settings › General,
+a pasted or dropped video goes straight to the queue in the format you used
+last. Playlists, videos you've downloaded before, live streams and links that
+can't be read still stop and show their details.
+
+## 2. Choose what you'll get
+
+<p align="center">
+  <img src="../img/for-readme/options.png" alt="The format buttons, the resolution menu, the line saying what the file will contain, and the extra options" width="100%" />
+</p>
+
+1. **Pick a format**: **MP4** (plays almost anywhere), **Best quality** (the
+   highest resolution, in MKV), **Original audio** or **MP3**. The
+   [formats table](FEATURES.md#formats) explains the difference.
+2. **Pick a resolution** for video. It's the largest size you want, and each
+   choice shows its estimated size. The line under it says exactly what the file
+   will contain: resolution, frame rate, codecs, bitrates and file type.
+3. **Open More options** if you need them. The summary next to the title says
+   what's turned on.
+   - **Trim to a time range**: enter a start and an end. Tick
+     **Cut at the exact second** for a precise cut (slower).
+   - **One file per chapter**: for videos with chapters.
+   - **Embed subtitles**: list language codes such as `en, th`, or click the
+     languages the video has. Languages marked with `*` are automatic captions.
+   - **Sponsored segments** (YouTube): Keep, Mark as chapters or Remove.
+   - **Embed video info**, **Embed thumbnail** and
+     **Save the thumbnail as an image file**.
+
+Your choices are remembered for next time.
+
+## 3. Download
+
+The download bar at the bottom of the left column shows where the file will be
+saved and a short summary of the format, such as `MP4 · 1080p · ~296 MB`.
+
+1. To save somewhere else, press **Change…** next to the folder.
+2. Press **Download**, or Ctrl+Enter.
+
+The download joins the queue on the right, and the file is moved into your
+download folder once it's complete. The first time, Syphra asks you to confirm
+that you'll download only what you have the right to.
+
+## Playlists
+
+Fetching a playlist link lists its videos instead.
+
+1. Untick the videos you don't want, or use **Select all** and **Select none**.
+   Shift-click selects a range.
+2. Leave **Save in a folder named after the playlist** ticked to keep them
+   together, numbered in playlist order.
+3. Choose the format below the list and press **Download N videos**.
+
+Unavailable videos are grayed out and can't be selected.
+
+## Following the queue
+
+The queue on the right lists running downloads first, then waiting ones in the
+order they'll start, then paused ones, then finished downloads grouped by day.
+
+| In a row | What it does |
+|---|---|
+| **Pause**, **Resume** | Pause a download, or carry on from where it stopped |
+| **Move to top** (the up arrow) | Move a waiting download to the top, so it starts next |
+| **Cancel** (×) | Cancel a download. If part of it is already downloaded, the row asks you to confirm |
+| **Retry** | Try a failed download again |
+| **Open**, **Show in folder** (the folder) | Open the finished file, or show it in its folder |
+| **Remove** (the trash can) | Remove the download from the list. The file itself is kept |
+
+Above the list:
+
+- The tabs show **All**, **Active**, **Completed** or **Failed** downloads, with
+  a count for each.
+- **Search titles or links** finds any download in the queue and history (Ctrl+F).
+- The **⋯** menu has **Pause all**, **Resume all**, **Retry failed**,
+  **Clear finished** and **Open download folder**.
+
+The status bar at the bottom shows how many downloads are running, their total
+speed, how many are waiting or paused, and the versions of Syphra and yt-dlp.
+
+## Finished downloads
+
+- **Open** a file with Enter or a double-click, or **show it in its folder**.
+- **Drag** a finished download into a folder, the desktop or another app to copy
+  the file there.
+- **Right-click** for everything else: Copy link, Open web page, Download again,
+  **Download with other options…** (brings the link back with the options it was
+  downloaded with, to change them and download again) and Remove from list.
+- **Removed one by mistake?** Press **Undo** in the status bar, or Ctrl+Z, within
+  8 seconds.
+
+Removing downloads from the list, one at a time or with **Clear finished**,
+never deletes the files.
+
+## When a download fails
+
+A failed row says what went wrong in a few words. Press **Details** for the
+explanation, what to try, and yt-dlp's own message, which you can select and
+copy.
+
+Next to it there's often a button that leads to the fix:
+
+- **Cookie settings**, when signing in would help, as for age-restricted and
+  members-only videos, or YouTube's bot checks.
+- **Network settings**, for a video blocked in your country or a proxy problem.
+- **Tools**, when yt-dlp or FFmpeg looks like the cause.
+
+When a site asks Syphra to prove it's not a bot while fetching details, Syphra
+waits and tries again by itself up to three times. Press **Try now** to skip the
+wait, or **Cancel** to stop. [Troubleshooting](TROUBLESHOOTING.md) has the
+longer list.
+
+## Closing Syphra
+
+- **Nothing is lost.** Closing Syphra pauses running downloads and keeps what
+  they've downloaded. They carry on the next time you open Syphra if
+  **Resume unfinished downloads automatically** is on, and otherwise wait for
+  you to press Resume.
+- **While downloads run**, closing the window asks first.
+- **To let them finish**, turn on **Finish downloads in the background** in
+  Settings › General. Closing the window then hides Syphra in the notification
+  area (the menu bar on macOS, the system tray on Linux). Click its icon to bring
+  the window back, or use its menu to pause, resume or quit. Syphra quits by
+  itself when the queue is done.
+
+## Settings
+
+Open Settings with the button in the top right corner, or Ctrl+, (comma).
+
+<p align="center">
+  <img src="../img/for-readme/settings.png" alt="Settings open on the General tab: the download folder, file names, what happens when you paste a link, and simultaneous downloads" width="100%" />
+</p>
+
+### General
+
+| Setting | What it does | Default |
+|---|---|---|
+| **Download folder** | Where finished files are saved | Your Downloads folder |
+| **File names** | "Title [ID]", "Title" or "Channel - Title" | Title [ID] |
+| **When you paste or drop a link** | Show details first, or Download right away | Show details first |
+| **Simultaneous downloads** | 1, 2 or 3 at a time. Too many at once can bring on YouTube's bot checks | 2 |
+| **Pieces fetched at once** | 1, 2, 4 or 8 pieces of a streamed video at a time | 1 |
+| **Limit the speed of each download** | A cap in MB/s for each download | Off |
+| **Keep the computer awake** | Stops the computer from sleeping while downloads run. The screen can still turn off | On |
+| **Finish downloads in the background** | Closing the window hides Syphra until the queue is done, instead of asking | Off |
+| **Notify me when the queue is done** | One notification at the end, only while Syphra isn't the active window | On |
+| **Suggest copied links** | Offers a copied link when you come back to Syphra | On |
+| **Resume unfinished downloads automatically** | Carries on paused downloads when Syphra starts | Off |
+| **Check for new versions of yt-dlp, FFmpeg and Deno** | Checks when Syphra starts | On |
+| **Zoom** | The size of everything in the window | 100% |
+
+### Tools
+
+Each tool shows its version and where it was found, with **Install** or
+**Update** when that's possible. **Check for updates** asks GitHub for new
+versions, and **Check again** looks for the tools once more. Tools can be
+updated only while no download is running, so pause downloads first if you need
+to.
+
+### Network & cookies
+
+- **Browser cookies.** **Don't use cookies**, **Only when needed** or
+  **Always**, taken **From a browser** (choose the browser, and a profile if you
+  use more than one) or **From a cookies.txt file**. On Windows, Firefox or a
+  cookies.txt file works best. Use cookies only with your own accounts and
+  content.
+- **Proxy.** An http, https, socks4 or socks5 address, used for downloads and for
+  installing tools. Leave it empty if you don't use one.
+
+### Help, Legal & privacy, About
+
+- **Help** has the short version of this guide, the formats, every shortcut, and
+  troubleshooting, with a button that opens the logs folder.
+- **Legal & privacy** has the terms of use, a note on copyright, the privacy
+  policy and the licenses of the software Syphra uses.
+- **About** shows the version, where the name comes from, a link to the
+  developer's GitHub, and the folders where Syphra keeps its data and logs.
+
+## Keyboard and mouse
+
+| Keys | What they do |
+|---|---|
+| **Ctrl+V** | Paste links, from anywhere in the window |
+| **Ctrl+L** | Go to the link box |
+| **Enter** | Fetch the link in the link box |
+| **Ctrl+Enter** | Download, with the format you chose |
+| **Ctrl+F** | Search the queue and history |
+| **Ctrl+,** | Open Settings |
+| **Ctrl+Z** | Put back what you just removed from the list |
+| **Ctrl+=**, **Ctrl+-**, **Ctrl+0** | Zoom in, zoom out, back to 100%. The mouse wheel with Ctrl held zooms too |
+| **Esc** | Close a dialog, menu or list, or clear the search |
+| **Shift+click** | Select a range of videos in a playlist |
+| **Arrow keys** | Move between formats, resolutions and menu items |
+| **Drag and drop** | Drop links from your browser anywhere on the window |
+
+In the queue:
+
+| Keys | What they do |
+|---|---|
+| **↑**, **↓** | Move between downloads (Tab reaches the list) |
+| **Space** | Pause or resume |
+| **Enter**, or double-click | Open a finished download |
+| **Drag** | Take a finished download's file into a folder, the desktop or another app |
+| **Delete** | Remove from the list, or cancel a download that's still going (it asks first) |
+| **Right-click**, **Shift+F10** | Everything else: show in folder, copy the link, open the web page, move to top… |
