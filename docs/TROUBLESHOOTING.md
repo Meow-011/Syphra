@@ -89,6 +89,9 @@ yt-dlp's own message.
 | Symptom | Cause | What to do |
 |---|---|---|
 | **Windows says "Windows protected your PC", or macOS won't open Syphra** | The installers aren't code-signed yet | See [Before you open it](INSTALL.md#before-you-open-it) |
+| **"Couldn't update Syphra"** | The update couldn't be downloaded, or it didn't pass the signature check, so it wasn't installed | Press **Try again**. If it keeps failing, choose **Get it** and run the new installer from the release page over the old version |
+| **The notice says Get it, not Update** | This copy was built from source, or the release has no update file for the way it was installed | Download the new installer from the release page and run it over the old version |
+| **On Linux, Update asks for a password** | Installing a `.deb` or `.rpm` changes system files, which needs an administrator | Enter your password. If no prompt appears, install the package from the release page with your package manager |
 | **On Linux, closing the window asks instead of finishing in the background** | The AppIndicator library isn't installed, so there's no tray icon to wait in | Install `libayatana-appindicator3` (Debian, Ubuntu) or your distribution's equivalent |
 | **No notification when the queue is done** | Syphra notifies only while it isn't the active window, and only once per batch | Check **Notify me when the queue is done** in Settings › General, and that the system allows Syphra's notifications |
 | **The computer still goes to sleep** | **Keep the computer awake** is off, or no download is running | Turn it on in Settings › General. On Windows, `powercfg /requests` lists Syphra while downloads run |

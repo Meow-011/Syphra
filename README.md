@@ -67,7 +67,7 @@ sets up yt-dlp, FFmpeg and Deno for you. No account, no ads and no tracking.
 ### 🧰 The tools, looked after
 - Installs and updates yt-dlp, FFmpeg and Deno from their official GitHub releases, and checks each download with SHA-256 before using it.
 - Six pixel hearts in the corner show at a glance whether everything is ready.
-- Tells you when a new version of Syphra is out, with a link to get it.
+- Tells you when a new version of Syphra is out, and installs it when you press **Update**, once its signature checks out.
 - When a site asks you to prove you're not a bot, Syphra tries again by itself, then explains what helps.
 
 ## Built to stay out of your way
@@ -121,7 +121,9 @@ Syphra is free software under the
 it, share it and change it. A changed version you share has to be under the same
 license, with its source code. Syphra comes with no warranty. The tools it runs
 and the libraries it's built with keep their own licenses: see
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md), and
+[`THIRD-PARTY-LICENSES.txt`](THIRD-PARTY-LICENSES.txt) for every library's full
+license.
 
 The license covers the code, not the Syphra name and logo. If you share a changed
 version, give it a name and logo of its own, so nobody mistakes it for Syphra.

@@ -16,6 +16,7 @@ Mac, use ⌘ instead.
 - [Finished downloads](#finished-downloads)
 - [When a download fails](#when-a-download-fails)
 - [Closing Syphra](#closing-syphra)
+- [Updating Syphra](#updating-syphra)
 - [Settings](#settings)
 - [Keyboard and mouse](#keyboard-and-mouse)
 
@@ -165,6 +166,17 @@ longer list.
   the window back, or use its menu to pause, resume or quit. Syphra quits by
   itself when the queue is done.
 
+## Updating Syphra
+
+When a new version is out, the status bar says so, for example "Syphra 1.2.0 is
+available". Choose **Update**: Syphra downloads the new version, checks its
+signature and installs it, then opens again. While it downloads you can press
+**Cancel**. If downloads are running, Syphra asks first, since they pause while
+it updates; resume them once the new version is open. On Windows the installer
+shows its progress for a moment, and on Linux a `.deb` or `.rpm` asks for your
+password. If you built Syphra yourself, the notice says **Get it** and opens the
+release page instead.
+
 ## Settings
 
 Open Settings with the button in the top right corner, or Ctrl+, (comma).
@@ -188,7 +200,7 @@ Open Settings with the button in the top right corner, or Ctrl+, (comma).
 | **Notify me when the queue is done** | One notification at the end, only while Syphra isn't the active window | On |
 | **Suggest copied links** | Offers a copied link when you come back to Syphra | On |
 | **Resume unfinished downloads automatically** | Carries on paused downloads when Syphra starts | Off |
-| **Check for new versions of Syphra and its tools** | Asks GitHub when Syphra starts, and tells you when a newer Syphra, yt-dlp, FFmpeg or Deno is out. Nothing installs by itself | On |
+| **Check for new versions of Syphra and its tools** | Asks GitHub when Syphra starts, and tells you when a newer Syphra, yt-dlp, FFmpeg or Deno is out. Nothing installs by itself: a new Syphra installs when you choose **Update** | On |
 | **Zoom** | The size of everything in the window | 100% |
 
 ### Tools
@@ -219,11 +231,11 @@ to.
   troubleshooting, with a button that opens the logs folder.
 - **Legal & privacy** has the terms of use, a note on copyright, the privacy
   policy, Syphra's own license (the GNU GPL, in full), and the licenses of the
-  software Syphra uses.
-- **About** shows the version and whether a newer one is out, the copyright and
-  license, where the name comes from, links to the developer's GitHub, the
-  source code and the Sponsors page, and the folders where Syphra keeps its data
-  and logs.
+  software Syphra uses, with the full license of every library built into it.
+- **About** shows the version and whether a newer one is out, with **Update**
+  and **What's new**, the copyright and license, where the name comes from, links
+  to the developer's GitHub, the source code and the Sponsors page, and the
+  folders where Syphra keeps its data and logs.
 
 ## Keyboard and mouse
 

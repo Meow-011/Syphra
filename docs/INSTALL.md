@@ -128,9 +128,11 @@ the window open at its default size again.
 ## Updating
 
 - **Syphra itself** tells you when a new version is out: the status bar says so,
-  and Settings › About has a link to it. Download the new installer and run it
-  over the old version. Your settings, history and tools are kept, since they
-  live in the app data folder, not in the app.
+  and so does Settings › About. Choose **Update** and Syphra downloads the new
+  version, checks its signature, installs it and opens again. Your settings,
+  history and tools are kept, since they live in the app data folder, not in the
+  app. If you built Syphra yourself, the notice says **Get it** instead: download
+  the new installer from the release page and run it over the old version.
 - **yt-dlp, FFmpeg and Deno** update from inside Syphra: press
   **Check for updates** in Settings › Tools. Syphra also checks when it starts,
   unless you turn that off in Settings › General. Sites change often, so when

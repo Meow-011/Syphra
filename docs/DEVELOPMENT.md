@@ -33,6 +33,14 @@ code is organized is in [Architecture](ARCHITECTURE.md).
   sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
   ```
 
+- Only to write the license file again after changing dependencies:
+  [cargo-about](https://github.com/EmbarkStudios/cargo-about) 0.9.3, the
+  version CI uses:
+
+  ```sh
+  cargo install cargo-about@0.9.3 --locked --features cli
+  ```
+
 ## Building from source
 
 ```sh
@@ -67,6 +75,7 @@ The installers end up under `target/release/bundle/`. They aren't signed; see
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints the Rust code (run `npm run build` once first, since the shell embeds `dist/`) |
 | `cargo fmt --all` | Formats the Rust code |
 | `npx tauri build` | Builds the installers for the system you're on |
+| `npm run licenses` | Writes `THIRD-PARTY-LICENSES.txt` again (see [Third-party licenses](#third-party-licenses)) |
 
 ## Trying the engine without the window
 
@@ -123,19 +132,40 @@ request that changes more than the documentation, on Linux, Windows and macOS:
 3. Runs Clippy with warnings as errors.
 4. Runs every test.
 5. Checks that the TypeScript bindings match the Rust code.
+6. Checks that `THIRD-PARTY-LICENSES.txt` covers the libraries in the lock files.
 
 Changes to Markdown files, `docs/` and `img/` alone don't start it.
+
+### Third-party licenses
+
+`THIRD-PARTY-LICENSES.txt` holds the full license, with its copyright notices,
+of every library built into Syphra, and Settings › Legal & privacy shows it.
+`npm run licenses` writes it from three sources:
+
+- **Rust crates,** from `cargo about`, for the four systems releases are built
+  for, without build scripts, tests or Syphra's own crates. `about.toml` lists
+  the licenses a crate may have, in order of preference: a crate offered under a
+  choice of licenses is listed under MIT where it can be, which keeps the file
+  short. A crate under any other license stops the script, so a new dependency's
+  license gets a look before it ships.
+- **npm packages,** found by a production build of the interface with a Vite
+  plugin that notes every package whose code or files end up in `dist/`.
+- **By hand,** in `scripts/licenses/`: the Lucide icon shapes copied into
+  `Icon.svelte`, and the helpers Rolldown adds from oxc's runtime.
+
+Run it whenever a dependency is added, removed or updated, and commit the file.
+CI fails when it's out of date.
 
 ## Releases
 
 `.github/workflows/build.yml` builds the installers. Run it by hand from the
 **Actions** tab to try a build, or push a version tag to make a release:
 
-| Runner | Installers |
-|---|---|
-| Windows (x64) | `.msi` and `.exe` |
-| macOS (Apple silicon and Intel, one universal app) | `.dmg` |
-| Linux (x64) | `.deb`, `.rpm` and `.AppImage` |
+| Runner | Installers | Update files |
+|---|---|---|
+| Windows (x64) | `.msi` and `.exe` | The same two |
+| macOS (Apple silicon and Intel, one universal app) | `.dmg` | `.app.tar.gz` |
+| Linux (x64) | `.deb`, `.rpm` and `.AppImage` | The same three |
 
 To make a release:
 
@@ -144,24 +174,65 @@ To make a release:
 2. Set the version in `Cargo.toml` (`[workspace.package]`) and `package.json`.
 3. Bring both lock files up to date: `cargo update --workspace` and
    `npm install --package-lock-only`. CI builds with `--locked`, so a stale
-   `Cargo.lock` fails it.
+   `Cargo.lock` fails it. If any other dependency changed since the last
+   release, run `npm run licenses` too.
 4. Commit, then tag and push:
 
    ```sh
-   git tag v1.0.1
-   git push origin main v1.0.1
+   git tag v1.1.1
+   git push origin main v1.1.1
    ```
 
-5. The tag makes a **draft** release with every installer attached. Paste the
-   version's notes from the changelog, try the installers, and publish it.
+5. The tag makes a **draft** release with every installer, the macOS update
+   file and `latest.json` attached. Paste the version's notes from the
+   changelog, try the installers, and publish it. If you change the draft
+   through GitHub's API, always send its `tag_name` too: without it, GitHub may
+   move the release to an `untagged-…` tag when it's published.
 
-Use plain numbers for versions, like `1.0.1` or `1.1.0`. The Windows `.msi`
+Use plain numbers for versions, like `1.1.1` or `1.2.0`. The Windows `.msi`
 installer can't carry a pre-release label such as `1.0.0-beta.1`, and the build
 fails.
 
 Syphra looks for its newest published release when it starts (see
 [Features](FEATURES.md#updates)), so a release is announced in the app as soon as
-it's published. Drafts and pre-releases aren't announced.
+it's published, and **Update** installs it from that release's `latest.json`.
+Drafts and pre-releases aren't announced.
+
+### Updates
+
+Syphra updates itself with
+[Tauri's updater](https://tauri.app/plugin/updater/), which installs only files
+signed with Syphra's update key:
+
+- **The keys.** The public key is in `src-tauri/tauri.conf.json`
+  (`plugins.updater.pubkey`). The private key, which has no password, is the
+  repository secret `TAURI_SIGNING_PRIVATE_KEY`; the maintainer keeps the only
+  other copy, offline. Guard it: if it's lost, installed copies can no longer
+  update themselves, and everyone has to install a release with a new public key
+  by hand once. If it leaks, make a new pair the same way and say so in the
+  release notes.
+- **What the build does.** With the secret present, `build.yml` adds
+  `--config '{"bundle":{"createUpdaterArtifacts":true}}'`, so `tauri build`
+  writes a `.sig` next to each update file and binds each signature to the
+  version (`requireSignedVersion` in the app refuses one signed for another
+  version). The release job then runs `scripts/updater-manifest.mjs`, which
+  writes `latest.json` with one entry per kind of install
+  (`windows-x86_64-nsis`, `darwin-aarch64-app`, `linux-x86_64-deb` and so on),
+  and attaches it to the draft. The `.sig` files go into `latest.json` and aren't
+  attached themselves.
+- **Where the app looks.**
+  `https://github.com/Meow-011/Syphra/releases/latest/download/latest.json`, so
+  a release reaches the app only once it's published.
+- **Builds without the key,** such as your own `npx tauri build` or a fork's,
+  make no update files and need no key. Every release from now on must carry
+  `latest.json`, or **Update** sends people to the release page instead.
+- **Trying an update without publishing.** Build two versions with a `--config`
+  file that sets a lower `version`, points `plugins.updater.endpoints` at a local
+  web server and turns on `dangerousInsecureTransportProtocol`, with the key in
+  `TAURI_SIGNING_PRIVATE_KEY`. Give the test build its own `productName` and
+  `identifier`, so it installs beside the real Syphra and keeps its own data.
+  Serve the newer installer with a `latest.json` written by the script, install
+  the older one and press **Update**.
 
 The installers aren't code-signed yet, so Windows SmartScreen and macOS
 Gatekeeper warn the first time they're opened.
@@ -195,7 +266,9 @@ order:
    (`signpath/github-action-submit-signing-request`), put the signed copy back,
    make the installers with `tauri bundle`, and send those to be signed as well.
    SignPath signs only what this repository's workflow built, and each release
-   waits for an approval by hand.
+   waits for an approval by hand. Make the update signatures last
+   (`tauri signer sign --app-version <version>` on each signed installer), since
+   they must match the files as published.
 6. **Say so.** In the code signing policy, replace the status with the line
    SignPath asks for, and link the policy from each release's notes.
 
@@ -225,7 +298,6 @@ the rules above.
 
 ## What's next
 
-- Signed Windows installers ([Signing Windows builds](#signing-windows-builds)),
-  and Syphra updating itself.
+- Signed Windows installers ([Signing Windows builds](#signing-windows-builds)).
 - Showing how much of a paused download is already done after a restart.
 - File names from a pattern of your own, beyond the three ready-made styles.

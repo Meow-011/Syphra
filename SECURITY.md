@@ -69,6 +69,12 @@ technical protection, and it never will.
   projects' GitHub releases over HTTPS, are checked with SHA-256 before they're
   installed, and are installed all or nothing, so a failed update can't leave a
   half-written tool behind.
+- **Signed updates of Syphra itself.** Every update file is signed with Syphra's
+  own update key, and the app has the matching public key built in. Update
+  installs a file only if its signature matches and it was signed for the very
+  version announced, so a changed file, or an older release passed off as a new
+  one, is refused. Nothing installs until you choose **Update**. The private key
+  never leaves the developer's computer and the repository's encrypted secrets.
 - **A window with few powers.** The web page has only Tauri's `core:default`
   permissions and a strict content security policy. Opening files, the
   clipboard, dragging files out and similar actions are done in Rust, which
@@ -89,7 +95,7 @@ technical protection, and it never will.
 | **The site you download from** | When you fetch a link's details and when you download | yt-dlp's ordinary requests for the page and the media. Your cookies only if you turned them on. Through your proxy, if you set one |
 | **The site's image servers** | While the window shows thumbnails and channel pictures | Ordinary image requests from the window. These don't go through the proxy set in Syphra |
 | **YouTube channel pages** | When a YouTube video's details are shown | A request for the channel's page, to read its picture and verified badge, once per channel and never with cookies |
-| **GitHub** | When Syphra checks for a newer version of itself or of the tools (at startup, unless you turn that off, or when you ask) and when it installs a tool | Requests for the latest release information and the tool's files. Through your proxy, if you set one |
+| **GitHub** | When Syphra checks for a newer version of itself or of the tools (at startup, unless you turn that off, or when you ask), when it installs a tool, and when you choose **Update** | Requests for the latest release information, the tool's files and Syphra's update file. Through your proxy, if you set one |
 | **SponsorBlock** (`sponsor.ajay.app`) | Only for YouTube videos, and only when you choose to mark or remove sponsored segments | The first four characters of a hash of the video's ID, which many videos share, so the service can't tell which video you're downloading |
 
 Nothing about you is sent beyond what any connection reveals, such as your IP

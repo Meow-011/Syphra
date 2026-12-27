@@ -102,6 +102,19 @@ the partial files. Cancelling ends the processes and deletes the folder.
   is checked again against its `SHA2-256SUMS`. A tool is installed by swapping
   its whole folder, and the old one is put back if anything fails. No tool is
   updated while a download is using it.
+- **Syphra updates itself only with a signed file.** GitHub's latest release
+  says whether a newer Syphra is out. When the user chooses Update, Tauri's
+  updater plugin reads that release's `latest.json`, which names an update file
+  for each kind of install (`windows-x86_64-nsis`, `linux-x86_64-deb` and so on;
+  the bundle type is written into the binary when it's packaged). The file is
+  downloaded and checked against the public key in `tauri.conf.json`, and with
+  `requireSignedVersion` it must also be signed for the version `latest.json`
+  announces, so an old release can't be served as a new one. Running downloads
+  are paused first, as on any exit. On Windows the installer then takes over
+  (passive mode, reopening Syphra); elsewhere the files are replaced and Syphra
+  restarts. The plugin runs on the Rust side only: the window gets no updater
+  permissions, and the proxy, with its password, is handed to its HTTP client
+  without being logged.
 - **The web page gets the least it needs.** The window has only Tauri's
   `core:default` permissions and a strict content security policy. File and
   folder dialogs, opening files and folders, the clipboard, notifications, the
@@ -137,7 +150,7 @@ crates/syphra-core/       The engine, not tied to the window
   src/store/                SQLite: history, queue and settings (record.rs: a job row, its states and filters)
   src/job.rs                Runs one download from start to finish
   src/updater.rs            Installs and updates tools from GitHub, checking SHA-256
-  src/app_update.rs         Whether GitHub has a newer Syphra (only read, never installed)
+  src/app_update.rs         Whether GitHub has a newer Syphra (only read; installing is src-tauri's update.rs)
   src/deps.rs               Finds yt-dlp, FFmpeg and Deno, checks versions, and keeps updates away from running jobs
   src/network.rs            Cookies as yt-dlp arguments, the proxy as its environment
   src/proxy_auth.rs         The proxy's password: out of the settings, into the keychain
@@ -165,6 +178,7 @@ src-tauri/                The Tauri shell
   src/desktop.rs            Window size, position and zoom, taskbar progress, the queue-done notification, asking before closing
   src/tray.rs               The tray icon while finishing in the background, and quitting when the queue is done
   src/awake.rs              Keeping the computer awake while downloads run
+  src/update.rs             Syphra updating itself: finding, downloading and checking the signed update file, then installing it
   capabilities/             The window's permissions (core:default only)
 src/                      The interface (Svelte 5)
   App.svelte                The layout: top bar, link column, queue and status bar

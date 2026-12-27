@@ -64,7 +64,10 @@ says how to report one privately.
    `npm run check`, `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings` and
    `cargo test --workspace`. If you change a Rust type the interface uses,
-   commit the TypeScript bindings the tests write again.
+   commit the TypeScript bindings the tests write again. If you add, remove or
+   update a dependency, run `npm run licenses` and commit
+   `THIRD-PARTY-LICENSES.txt`; a new dependency must be under a license listed
+   in `about.toml`.
 5. **One change per pull request**, with a few lines on what it does and why.
    If users will notice it, update the docs, and add a line under
    **Unreleased** in the [changelog](CHANGELOG.md).

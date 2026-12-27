@@ -34,9 +34,12 @@ Syphra's other Rust and JavaScript libraries are used under the MIT License, the
 Apache License 2.0 and similar permissive licenses. A few that come with Tauri
 (cssparser, selectors, dtoa-short and option-ext) are under the Mozilla Public
 License 2.0, and their source is on [crates.io](https://crates.io/). All of them
-can be combined with Syphra's GPL. The full list, with exact versions, is in
-[`Cargo.lock`](Cargo.lock) and [`package-lock.json`](package-lock.json), and each
-library's license comes with its source.
+can be combined with Syphra's GPL.
+
+Every library built into Syphra, with its exact version, its full license and
+its copyright notices, is listed in
+[`THIRD-PARTY-LICENSES.txt`](THIRD-PARTY-LICENSES.txt). The app shows the same
+file under **Settings › Legal & privacy**.
 
 ## Names
 

@@ -230,12 +230,26 @@ Syphra runs three free tools:
 
 - **A new Syphra.** When Syphra starts, it asks GitHub for its newest published
   release. If that's newer than yours, the status bar says so, for example
-  "Syphra 1.2.0 is available", with **Get it**, which opens the release page in
-  your browser. The × beside it hides the notice until Syphra starts again.
-  Settings › About shows the same, with **Check again**.
-- **Nothing installs by itself.** You download the new installer when it suits
-  you and run it over the old version. Your settings, history and tools are
+  "Syphra 1.2.0 is available", with **Update**. The × beside it hides the notice
+  until Syphra starts again. Settings › About shows the same, with
+  **What's new**, which opens the release notes in your browser, and
+  **Check again**.
+- **Update installs it for you.** Syphra downloads the new version made for the
+  way you installed it (the `.exe` or `.msi` installer on Windows, the app on
+  macOS, the AppImage, `.deb` or `.rpm` on Linux), checks its signature, installs
+  it and opens the new version. On Windows the installer shows its progress for a
+  moment; a `.deb` or `.rpm` asks for your password, as installing any package
+  does. You can cancel while it downloads. Your settings, history and tools are
   kept.
+- **Signed by Syphra.** Every update file is signed with Syphra's own key, and
+  the app has the matching public key built in. A file that doesn't match, or
+  that was signed for a different version, is never installed, so nobody can
+  slip in a changed file or an older release.
+- **Nothing installs by itself.** Syphra updates only when you choose
+  **Update**. If downloads are running, it asks first: they pause, keeping what
+  they've downloaded, and you resume them once the new version is open.
+- **Builds from source** don't update themselves. Their notice says **Get it**
+  and opens the release page instead.
 - **Only real releases count.** Drafts and test builds are never announced.
 - **The tools** are checked at the same time: see [Tools](#tools).
 - **Turning it off.** Uncheck **Check for new versions of Syphra and its tools**
