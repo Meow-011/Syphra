@@ -5,6 +5,22 @@
 
   /** Whether the GPL's full text is shown. */
   let showLicense = $state(false);
+
+  /** Whether the libraries' licenses are shown. */
+  let showLibraries = $state(false);
+  /** THIRD-PARTY-LICENSES.txt: long, so it's loaded the first time it's opened. */
+  let libraryLicenses = $state<string | null>(null);
+
+  async function toggleLibraries(): Promise<void> {
+    showLibraries = !showLibraries;
+    if (!showLibraries || libraryLicenses !== null) return;
+    try {
+      libraryLicenses = (await import("../../../THIRD-PARTY-LICENSES.txt?raw")).default;
+    } catch (error) {
+      console.error("couldn't load THIRD-PARTY-LICENSES.txt", error);
+      libraryLicenses = "The list couldn't be loaded. It's also in THIRD-PARTY-LICENSES.txt in Syphra's source code.";
+    }
+  }
 </script>
 
 <div class="prose">
@@ -51,8 +67,9 @@
       </li>
       <li>
         <strong>Network connections</strong> go only to the sites you download from (including the thumbnails shown in
-        the app), to GitHub to look for newer versions of Syphra and its tools and to install yt-dlp, FFmpeg and
-        Deno, to SponsorBlock as below, and through your proxy if you set one.
+        the app), to GitHub (to look for newer versions of Syphra and its tools, to install yt-dlp, FFmpeg and Deno,
+        and to download a new Syphra when you choose Update), to SponsorBlock as below, and through your proxy if you
+        set one.
       </li>
       <li>
         <strong>SponsorBlock</strong> is asked only when you choose to mark or remove sponsored segments, and only for
@@ -153,7 +170,22 @@
         <dd>ISC License</dd>
       </div>
     </dl>
-    <p>Other Rust and JavaScript libraries are used under the MIT License, the Apache License 2.0 and similar licenses.</p>
+    <p>
+      Other Rust and JavaScript libraries are used under the MIT License, the Apache License 2.0 and similar licenses.
+      Every library built into Syphra is listed with its full license and copyright notices.
+    </p>
+    <p>
+      <button
+        type="button"
+        class="text-link"
+        aria-expanded={showLibraries}
+        aria-controls="library-licenses"
+        onclick={toggleLibraries}
+      >
+        {showLibraries ? "Hide the libraries' licenses" : "Read the libraries' licenses"}
+      </button>
+    </p>
+    <pre id="library-licenses" class="license-text" hidden={!showLibraries}>{libraryLicenses ?? "Loading…"}</pre>
   </section>
 
   <section>

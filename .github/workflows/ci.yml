@@ -74,3 +74,15 @@ jobs:
         run: |
           git add --intent-to-add src/lib/bindings
           git diff --exit-code -- src/lib/bindings
+
+      # THIRD-PARTY-LICENSES.txt, shown in Settings › Legal & privacy, must cover
+      # the libraries the lock files bring in. Same cargo-about as about.toml says.
+      - name: Install cargo-about
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+
+      - name: Third-party licenses are up to date
+        if: runner.os == 'Linux'
+        run: npm run licenses -- --check
