@@ -6,6 +6,31 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
+Syphra can now update itself. Coming from 1.0.0, install this version from the
+release page once, as before: from here on, new versions install themselves.
+
+### Added
+
+- **Update from inside Syphra.** When a new version is out, press **Update** in
+  the status bar or in Settings › About. Syphra downloads the version made for
+  the way you installed it (the `.exe` or `.msi` installer on Windows, the app on
+  macOS, the AppImage, `.deb` or `.rpm` on Linux), installs it and opens again.
+  If downloads are running, it asks first: they pause and keep what they've
+  downloaded. You can cancel while it downloads. Builds from source still get
+  **Get it**, which opens the release page.
+- **What's new** in Settings › About opens the new version's release notes.
+- **Every library's license.** Settings › Legal & privacy can now show the full
+  license and copyright notices of every library built into Syphra, also in
+  `THIRD-PARTY-LICENSES.txt`.
+
+### Security
+
+- **Signed updates.** Every update file is signed with Syphra's own key, and the
+  app has the matching public key built in. A file that doesn't match, or that
+  was signed for a different version than the one announced, is never installed.
+
 ## [1.0.0] - 2026-12-27
 
 The first public version. Syphra is free software under the GNU General Public
@@ -52,5 +77,6 @@ License, version 3 or later.
   announcements for screen readers.
 - Installers for Windows, macOS and Linux.
 
-[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Meow-011/Syphra/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Meow-011/Syphra/releases/tag/v1.0.0
