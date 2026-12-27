@@ -198,6 +198,12 @@ Syphra looks for its newest published release when it starts (see
 it's published, and **Update** installs it from that release's `latest.json`.
 Drafts and pre-releases aren't announced.
 
+The installers aren't code-signed yet, so Windows SmartScreen and macOS
+Gatekeeper warn the first time they're opened.
+[Install](INSTALL.md#before-you-open-it) tells users what to do about it. The
+macOS ones stay that way, since notarizing needs a paid Apple Developer Program
+membership; the Windows ones are to be signed as below.
+
 ### Updates
 
 Syphra updates itself with
@@ -231,14 +237,13 @@ signed with Syphra's update key:
   web server and turns on `dangerousInsecureTransportProtocol`, with the key in
   `TAURI_SIGNING_PRIVATE_KEY`. Give the test build its own `productName` and
   `identifier`, so it installs beside the real Syphra and keeps its own data.
-  Serve the newer installer with a `latest.json` written by the script, install
-  the older one and press **Update**.
-
-The installers aren't code-signed yet, so Windows SmartScreen and macOS
-Gatekeeper warn the first time they're opened.
-[Install](INSTALL.md#before-you-open-it) tells users what to do about it. The
-macOS ones stay that way, since notarizing needs a paid Apple Developer Program
-membership; the Windows ones are to be signed as below.
+  Serve the newer installer with a `latest.json` written by the script, and
+  install the older one. The window offers **Update** only when GitHub's latest
+  release is newer than the version in `Cargo.toml`, which a `--config` file
+  doesn't change, so start the update from the window's developer tools
+  instead: `window.__TAURI_INTERNALS__.invoke("install_app_update", ...)` with a
+  channel for the progress. To reach them in a release build on Windows, start
+  it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`.
 
 ## Signing Windows builds
 
