@@ -35,6 +35,10 @@ tauri-plugin-dialog = "2.8.4"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
+# Syphra's own updates: the signed installer for this kind of install, checked
+# against the public key in tauri.conf.json before it runs. rustls only, like the
+# rest of Syphra; no zip (v1 update bundles aren't made).
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
 tauri-plugin-window-state = "2.5.0"
 tokio = { version = "1.55.0", features = ["macros", "sync", "time"] }
 tokio-util = "0.7.20"

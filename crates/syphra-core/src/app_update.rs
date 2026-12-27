@@ -1,8 +1,10 @@
 //! Newer versions of Syphra itself: the latest release published on GitHub.
 //!
-//! Only GitHub's answer about the latest release is read. Nothing is downloaded
-//! or installed: the user gets the new version from the release page. Drafts and
+//! Only GitHub's answer about the latest release is read here. Drafts and
 //! pre-releases never count, since GitHub's "latest release" skips them.
+//! Installing a new version is the desktop app's part (its `update` module), and
+//! happens only when the user chooses Update. Copies that can't install it
+//! themselves, such as builds from source, send the user to the release page.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -26,6 +28,9 @@ pub struct AppUpdate {
     pub version: String,
     /// When it was published, as `YYYY-MM-DD`.
     pub published: Option<String>,
+    /// Whether this copy can download and install it itself. Set by the desktop
+    /// app, which knows how it was installed; `false` here.
+    pub installable: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,6 +94,7 @@ fn newer(current: &str, release: &LatestRelease) -> Option<AppUpdate> {
             .as_deref()
             .and_then(|d| d.get(..10))
             .map(str::to_owned),
+        installable: false,
     })
 }
 
@@ -112,6 +118,7 @@ mod tests {
             Some(AppUpdate {
                 version: "1.0.1".into(),
                 published: Some("2027-01-05".into()),
+                installable: false,
             })
         );
         assert_eq!(newer("0.9.0", &r).unwrap().version, "1.0.1");

@@ -11,6 +11,7 @@ mod logging;
 mod secrets;
 mod state;
 mod tray;
+mod update;
 
 use std::{
     path::PathBuf,
@@ -18,12 +19,30 @@ use std::{
 };
 
 use syphra_core::fsutil;
-use tauri::{Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent};
 
 use crate::state::AppState;
 
 /// How long quitting waits for running downloads to stop their yt-dlp processes.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+
+/// Just before the process ends (quitting, a restart, or Windows' update
+/// installer taking over): running downloads become paused, keeping their
+/// partial files so they can continue next time, and the log is flushed. Waits
+/// briefly for their yt-dlp processes to stop: on Windows a job object would end
+/// them anyway, elsewhere it wouldn't.
+pub(crate) fn shutdown(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.manager.shutdown();
+        let deadline = Instant::now() + EXIT_GRACE;
+        while state.manager.running_count() > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    if let Some(guard) = app.try_state::<logging::LogGuard>() {
+        guard.flush();
+    }
+}
 
 /// The scratch folder named by `SYPHRA_DATA_DIR`. Debug builds can run against
 /// one (tests, trying things out) without touching the real history and tools;
@@ -54,6 +73,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // Rust-side only (update.rs): the webview gets no updater permissions.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(desktop::window_state_plugin())
         .setup(|app| {
             let (data_dir, log_dir) = data_dirs(app)?;
@@ -104,6 +125,8 @@ pub fn run() {
             commands::tools::check_dependencies,
             commands::tools::check_tool_updates,
             commands::tools::check_app_update,
+            commands::tools::install_app_update,
+            commands::tools::cancel_app_update,
             commands::tools::install_tool,
             commands::tools::cancel_install,
             commands::lookup::fetch_info,
@@ -144,19 +167,7 @@ pub fn run() {
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            if let Some(state) = app.try_state::<AppState>() {
-                // Running downloads become paused (partial files kept) so they can
-                // continue next time. Wait briefly for their yt-dlp processes to stop:
-                // on Windows a job object would end them anyway, elsewhere it wouldn't.
-                state.manager.shutdown();
-                let deadline = Instant::now() + EXIT_GRACE;
-                while state.manager.running_count() > 0 && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-            }
-            if let Some(guard) = app.try_state::<logging::LogGuard>() {
-                guard.flush();
-            }
+            shutdown(app);
         }
     });
 }

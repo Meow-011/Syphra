@@ -5,6 +5,8 @@
   import appLogo from "../../assets/brand/Syphra-logo.svg";
   import { api } from "../api";
   import { app } from "../app.svelte";
+  import { jobs } from "../jobs.svelte";
+  import { plural } from "../messages";
   import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
 
@@ -26,10 +28,36 @@
         <h3>Syphra {info?.version ?? ""}</h3>
         <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
         <p class="update-line text-2">
-          {#if app.checkingUpdate}
+          {#if app.update && app.updateStep === "confirm"}
+            <span class="num">{jobs.counts.running}</span>
+            {plural(jobs.counts.running, "download")}
+            {jobs.counts.running === 1 ? "is" : "are"} running and will pause while Syphra updates.
+            <button type="button" class="text-link strong" onclick={() => app.installUpdate()}>Update now</button>
+            <button type="button" class="text-link" onclick={() => app.cancelUpdate()}>Not now</button>
+          {:else if app.update && app.updateStep === "working"}
+            <span class="new">
+              {app.updateActivity} Syphra <span class="num">{app.update.version}</span>{#if app.updateAmount}
+                {" · "}<span class="num">{app.updateAmount}</span>{:else}…{/if}
+            </span>
+            {#if app.updateCancellable}
+              <button type="button" class="text-link" onclick={() => app.cancelUpdate()}>Cancel</button>
+            {/if}
+          {:else if app.updateStep === "restarting"}
+            <span class="new">Syphra is closing and the new version will open in a moment.</span>
+          {:else if app.checkingUpdate}
             Checking for a newer version…
-          {:else if app.update}
-            <span class="new">Syphra <span class="num">{app.update.version}</span> is available.</span>
+          {:else if app.update && app.installError}
+            {app.installErrorText}
+            {#if app.installError.code !== "unsupportedPlatform"}
+              <button
+                type="button"
+                class="text-link"
+                onclick={() => app.requestUpdate(jobs.counts.running)}
+                title={app.installError.message}
+              >
+                Try again
+              </button>
+            {/if}
             <button
               type="button"
               class="text-link"
@@ -38,6 +66,35 @@
             >
               Get it
             </button>
+          {:else if app.update}
+            <span class="new">Syphra <span class="num">{app.update.version}</span> is available.</span>
+            {#if app.update.installable}
+              <button
+                type="button"
+                class="text-link strong"
+                onclick={() => app.requestUpdate(jobs.counts.running)}
+                title="Downloads and installs it, then opens the new version"
+              >
+                Update
+              </button>
+              <button
+                type="button"
+                class="text-link"
+                onclick={() => attempt(() => app.openReleasesPage())}
+                title="Opens the release page in your browser"
+              >
+                What's new
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="text-link"
+                onclick={() => attempt(() => app.openReleasesPage())}
+                title="Opens the release page in your browser"
+              >
+                Get it
+              </button>
+            {/if}
           {:else if app.updateError}
             Couldn't check for a newer version.
             <button type="button" class="text-link" onclick={() => app.checkForUpdate(true)} title={app.updateError.message}>
@@ -167,6 +224,10 @@
 
   .update-line .new {
     color: var(--text);
+  }
+
+  .update-line .strong {
+    font-weight: 600;
   }
 
   /* Where the name comes from: each word, how to say it, what it means. */

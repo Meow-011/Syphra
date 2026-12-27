@@ -2,7 +2,8 @@
 //!
 //! Override the level with `RUST_LOG`, e.g. `RUST_LOG=syphra_core=debug`.
 //! Command lines are logged through `redact_for_log`, so cookies, passwords and
-//! proxy credentials never reach these files.
+//! proxy credentials never reach these files. The updater plugin is held at info
+//! whatever `RUST_LOG` says: its debug lines show the proxy address in full.
 
 use std::{path::Path, sync::Mutex};
 
@@ -31,8 +32,13 @@ impl LogGuard {
 }
 
 pub fn init(log_dir: &Path) -> LogGuard {
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER))
+        .add_directive(
+            "tauri_plugin_updater=info"
+                .parse()
+                .expect("a valid log directive"),
+        );
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix("syphra")

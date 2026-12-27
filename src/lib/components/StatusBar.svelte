@@ -2,6 +2,7 @@
   import { app } from "../app.svelte";
   import { formatSpeed } from "../format";
   import { jobs } from "../jobs.svelte";
+  import { plural } from "../messages";
   import { shortcut } from "../platform";
   import { tools } from "../tools.svelte";
   import { ui } from "../ui.svelte";
@@ -40,6 +41,16 @@
   function getUpdate(): void {
     app.openReleasesPage().catch((error) => console.error("couldn't open the release page", error));
   }
+
+  function startUpdate(): void {
+    app.requestUpdate(jobs.counts.running);
+  }
+
+  /** Put the notice (or the failed update's) away until Syphra starts again. */
+  function hideUpdate(): void {
+    app.installError = null;
+    app.updateHidden = true;
+  }
 </script>
 
 <footer class="statusbar">
@@ -67,19 +78,75 @@
         <p class="said"><Icon name="check" size={13} /> {jobs.notice}</p>
       {/if}
     </div>
-    {#if !jobs.undo && !jobs.notice}
-      <!-- A newer Syphra takes the versions' place until it's put away. -->
-      {#if app.update && !app.updateHidden}
-        <p class="update">
+    {#if app.update && app.updateStep !== "idle"}
+      <!-- Updating comes before everything else here, so the question is seen. -->
+      <p class="update">
+        {#if app.updateStep === "confirm"}
           <Icon name="arrowUp" size={13} />
-          <span class="update-text">Syphra <span class="num">{app.update.version}</span> is available</span>
+          <span class="update-text">
+            <span class="num">{jobs.counts.running}</span>
+            {plural(jobs.counts.running, "download")} will pause while Syphra updates
+          </span>
+          <button type="button" class="text-link link strong" onclick={() => app.installUpdate()}>Update now</button>
+          <button type="button" class="text-link link" onclick={() => app.cancelUpdate()}>Not now</button>
+        {:else if app.updateStep === "working"}
+          <Icon name="refresh" size={13} class="spin" />
+          <span class="update-text">
+            {app.updateActivity} Syphra <span class="num">{app.update.version}</span>{#if app.updateAmount}
+              {" · "}<span class="num">{app.updateAmount}</span>{:else}…{/if}
+          </span>
+          {#if app.updateCancellable}
+            <button type="button" class="text-link link" onclick={() => app.cancelUpdate()}>Cancel</button>
+          {/if}
+        {:else}
+          <Icon name="refresh" size={13} class="spin" />
+          <span class="update-text">Restarting Syphra…</span>
+        {/if}
+      </p>
+    {:else if !jobs.undo && !jobs.notice}
+      <!-- A newer Syphra takes the versions' place until it's put away. -->
+      {#if app.update && app.installError && !app.updateHidden}
+        <p class="update">
+          <Icon name="alert" size={13} />
+          <span class="update-text" title={app.installErrorText}>Couldn't update Syphra</span>
+          {#if app.installError.code !== "unsupportedPlatform"}
+            <button type="button" class="text-link link" onclick={startUpdate}>Try again</button>
+          {/if}
           <button type="button" class="text-link link" onclick={getUpdate} title="Opens the release page in your browser">
             Get it
           </button>
           <button
             type="button"
             class="hide"
-            onclick={() => (app.updateHidden = true)}
+            onclick={hideUpdate}
+            aria-label="Hide until Syphra starts again"
+            title="Hide until Syphra starts again"
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </p>
+      {:else if app.update && !app.updateHidden}
+        <p class="update">
+          <Icon name="arrowUp" size={13} />
+          <span class="update-text">Syphra <span class="num">{app.update.version}</span> is available</span>
+          {#if app.update.installable}
+            <button
+              type="button"
+              class="text-link link"
+              onclick={startUpdate}
+              title="Downloads and installs it, then opens the new version"
+            >
+              Update
+            </button>
+          {:else}
+            <button type="button" class="text-link link" onclick={getUpdate} title="Opens the release page in your browser">
+              Get it
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="hide"
+            onclick={hideUpdate}
             aria-label="Hide until Syphra starts again"
             title="Hide until Syphra starts again"
           >
@@ -178,6 +245,15 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* The words give way first; the buttons keep their size. */
+  .update .link {
+    flex: none;
+  }
+
+  .strong {
+    font-weight: 600;
   }
 
   /* Put away by color alone, like the other quiet controls on the bar. */

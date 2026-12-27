@@ -11,4 +11,9 @@ version: string,
 /**
  * When it was published, as `YYYY-MM-DD`.
  */
-published: string | null, };
+published: string | null, 
+/**
+ * Whether this copy can download and install it itself. Set by the desktop
+ * app, which knows how it was installed; `false` here.
+ */
+installable: boolean, };

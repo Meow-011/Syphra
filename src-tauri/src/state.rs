@@ -69,6 +69,8 @@ pub struct AppState {
     updates: Mutex<Option<(Instant, Vec<ToolUpdate>)>>,
     /// The last check for a newer Syphra, and what it found.
     app_update: Mutex<Option<(Instant, Option<AppUpdate>)>>,
+    /// Syphra updating itself: cancels the download while it lasts.
+    self_update: Mutex<Option<CancellationToken>>,
 }
 
 struct CachedProbe {
@@ -110,6 +112,19 @@ impl Drop for Install<'_> {
     fn drop(&mut self) {
         lock(&self.state.install).take();
         lock(&self.state.updates).take();
+    }
+}
+
+/// Syphra updating itself. Dropping it ends the update.
+pub struct SelfUpdate<'a> {
+    state: &'a AppState,
+    /// Cancelled by [`AppState::cancel_self_update`].
+    pub cancel: CancellationToken,
+}
+
+impl Drop for SelfUpdate<'_> {
+    fn drop(&mut self) {
+        lock(&self.state.self_update).take();
     }
 }
 
@@ -218,6 +233,7 @@ impl AppState {
             install: Mutex::new(None),
             updates: Mutex::new(None),
             app_update: Mutex::new(None),
+            self_update: Mutex::new(None),
         };
         Ok((state, finished_rx))
     }
@@ -418,5 +434,27 @@ impl AppState {
 
     pub fn remember_app_update(&self, update: Option<AppUpdate>) {
         *lock(&self.app_update) = Some((Instant::now(), update));
+    }
+
+    /// Mark Syphra's own update as running until the guard is dropped; `None`
+    /// if one already is.
+    pub fn begin_self_update(&self) -> Option<SelfUpdate<'_>> {
+        let mut slot = lock(&self.self_update);
+        if slot.is_some() {
+            return None;
+        }
+        let cancel = CancellationToken::new();
+        *slot = Some(cancel.clone());
+        Some(SelfUpdate {
+            state: self,
+            cancel,
+        })
+    }
+
+    pub fn cancel_self_update(&self) -> bool {
+        lock(&self.self_update)
+            .as_ref()
+            .map(CancellationToken::cancel)
+            .is_some()
     }
 }

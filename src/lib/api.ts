@@ -35,6 +35,13 @@ export const api = {
   checkToolUpdates: (force: boolean) => invoke<ToolUpdate[]>("check_tool_updates", { force }),
   /** A newer Syphra on GitHub, or null. Cached for an hour on the Rust side unless `force`. */
   checkAppUpdate: (force: boolean) => invoke<AppUpdate | null>("check_app_update", { force }),
+  /** Download, verify and install the newer Syphra, which then opens instead of
+   *  this one. On Windows the promise never settles when it works: the installer
+   *  takes over and this window closes. */
+  installAppUpdate: (onProgress: (progress: InstallProgress) => void) =>
+    invoke<void>("install_app_update", { onProgress: new Channel<InstallProgress>(onProgress) }),
+  /** Stops the update's download; past that point it can't be stopped. */
+  cancelAppUpdate: () => invoke<boolean>("cancel_app_update"),
   installTool: (tool: Tool, onProgress: (progress: InstallProgress) => void) =>
     invoke<InstalledTool>("install_tool", {
       tool,

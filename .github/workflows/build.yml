@@ -1,6 +1,10 @@
 # Installers for each OS. Run it by hand (Actions › Build › Run workflow), or push
-# a version tag (git tag v1.0.1 && git push origin v1.0.1) to also get a draft
+# a version tag (git tag v1.1.1 && git push origin v1.1.1) to also get a draft
 # GitHub release with every installer attached. Builds are not code-signed yet.
+#
+# With the TAURI_SIGNING_PRIVATE_KEY secret set, each build also signs the files
+# Syphra's updater installs, and the release gets latest.json, which names them
+# (scripts/updater-manifest.mjs). See docs/DEVELOPMENT.md › Updates.
 name: Build
 
 on:
@@ -63,12 +67,35 @@ jobs:
         env:
           # linuxdeploy's bundled strip can't read newer ELF sections (AppImage step).
           NO_STRIP: "true"
+          # The updater's signing key. Its password is empty, so the second one
+          # stays unset as a secret and reaches the build as "".
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
+          args=()
           if [ -n "${{ matrix.target }}" ]; then
-            npx tauri build --target "${{ matrix.target }}"
-          else
-            npx tauri build
+            args+=(--target "${{ matrix.target }}")
           fi
+          # Signed update files only where the key is (not in forks): without it
+          # the build would stop.
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            args+=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
+          fi
+          npx tauri build "${args[@]}"
+
+      # The macOS update file is named Syphra.app.tar.gz; give it the version, like
+      # the other files of the release.
+      - name: Name the macOS update file
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          cd "${{ matrix.bundle }}/macos"
+          for f in *.app.tar.gz *.app.tar.gz.sig; do
+            [ -e "$f" ] || continue
+            mv "$f" "Syphra_${version}_universal.${f#*.}"
+          done
+          ls -l
 
       - uses: actions/upload-artifact@v6
         with:
@@ -77,9 +104,11 @@ jobs:
             ${{ matrix.bundle }}/msi/*.msi
             ${{ matrix.bundle }}/nsis/*.exe
             ${{ matrix.bundle }}/dmg/*.dmg
+            ${{ matrix.bundle }}/macos/*.app.tar.gz
             ${{ matrix.bundle }}/deb/*.deb
             ${{ matrix.bundle }}/rpm/*.rpm
             ${{ matrix.bundle }}/appimage/*.AppImage
+            ${{ matrix.bundle }}/**/*.sig
           if-no-files-found: error
 
   release:
@@ -90,13 +119,25 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For the manifest script and the changelog it takes the notes from.
+      - uses: actions/checkout@v6
+
       - uses: actions/download-artifact@v7
         with:
           path: installers
           merge-multiple: true
 
+      # The signatures go into latest.json; the release doesn't need them as files.
+      - name: Write latest.json for Syphra's updater
+        run: |
+          node scripts/updater-manifest.mjs installers "$GITHUB_REF_NAME" > latest.json
+          cat latest.json
+          find installers -name '*.sig' -delete
+
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
           generate_release_notes: true
-          files: installers/**/*
+          files: |
+            installers/**/*
+            latest.json
