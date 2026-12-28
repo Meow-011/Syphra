@@ -25,22 +25,44 @@ use crate::state::AppState;
 
 /// How long quitting waits for running downloads to stop their yt-dlp processes.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+/// How long the log's background writer gets to catch up before Windows' update
+/// installer takes over, which ends the process without flushing it.
+const LOG_CATCH_UP: Duration = Duration::from_millis(150);
 
-/// Just before the process ends (quitting, a restart, or Windows' update
-/// installer taking over): running downloads become paused, keeping their
-/// partial files so they can continue next time, and the log is flushed. Waits
-/// briefly for their yt-dlp processes to stop: on Windows a job object would end
-/// them anyway, elsewhere it wouldn't.
+/// Just before the process ends (quitting or a restart): downloads pause, and the
+/// log is flushed.
 pub(crate) fn shutdown(app: &AppHandle) {
+    pause_downloads(app);
+    if let Some(guard) = app.try_state::<logging::LogGuard>() {
+        guard.flush();
+    }
+}
+
+/// Just before Windows' update installer takes over: downloads pause, as on any
+/// other exit, but nothing is stopped for good, since the installer may not start
+/// (its permission prompt declined, say). Syphra then goes on: [`exit_called_off`].
+pub(crate) fn ready_for_installer(app: &AppHandle) {
+    pause_downloads(app);
+    std::thread::sleep(LOG_CATCH_UP);
+}
+
+/// The installer didn't start after all: the downloads paused for it continue.
+pub(crate) fn exit_called_off(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.manager.reopen();
+    }
+}
+
+/// Running downloads become paused, keeping their partial files so they can
+/// continue, and no others start. Waits briefly for their yt-dlp processes to
+/// stop: on Windows a job object would end them with Syphra, elsewhere it wouldn't.
+fn pause_downloads(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         state.manager.shutdown();
         let deadline = Instant::now() + EXIT_GRACE;
         while state.manager.running_count() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
-    }
-    if let Some(guard) = app.try_state::<logging::LogGuard>() {
-        guard.flush();
     }
 }
 

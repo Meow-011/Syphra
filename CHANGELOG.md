@@ -47,6 +47,10 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   refused, and what you'd typed was replaced with the proxy saved before, so it
   had to be typed again. It now stays, to be corrected. The same goes for a
   browser profile.
+- **When Windows' update installer can't start.** If it couldn't, for example
+  because its permission prompt was declined, Syphra stayed open but hidden,
+  with downloads paused and the queue stopped. Now the window stays, says what
+  went wrong, and the downloads carry on.
 
 ### Security
 

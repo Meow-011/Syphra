@@ -57,12 +57,12 @@ pub async fn find(app: &AppHandle, proxy: Option<&str>) -> Result<Update, Syphra
         builder = builder.proxy(proxy);
     }
     // Windows only: runs just before the installer starts and Syphra exits, so
-    // downloads are paused and the log flushed as on any other exit.
+    // downloads pause as on any other exit. The window stays and the log keeps
+    // going until the process ends, in case the installer doesn't start.
     let handle = app.clone();
     builder = builder.on_before_exit(move || {
         tracing::info!("update checked, closing for the installer");
-        crate::shutdown(&handle);
-        handle.cleanup_before_exit();
+        crate::ready_for_installer(&handle);
     });
     let updater = builder.build().map_err(updater_error)?;
     updater
@@ -109,10 +109,15 @@ pub async fn download(
 /// files are replaced and Syphra restarts, pausing downloads on the way out.
 pub async fn install(app: &AppHandle, update: Update, bytes: Vec<u8>) -> Result<(), SyphraError> {
     // Linux packages wait for the system's password prompt: off the async threads.
-    tauri::async_runtime::spawn_blocking(move || update.install(bytes))
+    let installed = tauri::async_runtime::spawn_blocking(move || update.install(bytes))
         .await
-        .map_err(|e| SyphraError::new(ErrorCode::Unknown, format!("the install stopped: {e}")))?
-        .map_err(updater_error)?;
+        .map_err(|e| SyphraError::new(ErrorCode::Unknown, format!("the install stopped: {e}")))
+        .and_then(|result| result.map_err(updater_error));
+    if installed.is_err() {
+        // On Windows the downloads were paused for an installer that didn't start.
+        crate::exit_called_off(app);
+    }
+    installed?;
     tracing::info!("update installed, restarting");
     app.request_restart();
     Ok(())

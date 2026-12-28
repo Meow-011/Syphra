@@ -66,6 +66,8 @@ struct State {
     /// Jobs deleted from the history lately, for "Undo".
     trash: Trash,
     shutting_down: bool,
+    /// The running jobs `shutdown` paused, for `reopen`.
+    paused_for_exit: Vec<String>,
 }
 
 struct Live {
@@ -111,6 +113,7 @@ impl JobManager {
                     paused_at: HashMap::new(),
                     trash: Trash::default(),
                     shutting_down: false,
+                    paused_for_exit: Vec::new(),
                 }),
                 wake: Notify::new(),
             }),
@@ -532,6 +535,38 @@ impl JobManager {
                 let _ = self.inner.store.save_job(&job);
             }
         }
+        state.paused_for_exit = state.live.keys().cloned().collect();
+    }
+
+    /// The exit [`shutdown`](Self::shutdown) made ready for didn't come, as when
+    /// Windows' update installer couldn't start: downloads start again, and the
+    /// ones it paused continue. One still stopping stays paused, to resume by hand.
+    pub fn reopen(&self) {
+        let paused: Vec<String> = {
+            let mut state = self.lock();
+            if !state.shutting_down {
+                return;
+            }
+            state.shutting_down = false;
+            let ids = std::mem::take(&mut state.paused_for_exit);
+            ids.into_iter()
+                .filter(|id| !state.live.contains_key(id))
+                .collect()
+        };
+        for id in paused {
+            // Back in its place, ahead of the downloads that were waiting behind it.
+            let back = self.update(&id, |_, job| {
+                if job.status != JobStatus::Paused {
+                    return Ok(false);
+                }
+                job.status = JobStatus::Queued;
+                Ok(true)
+            });
+            if let Err(e) = back {
+                tracing::warn!(job = %id, error = %e, "could not continue a download");
+            }
+        }
+        self.inner.wake.notify_one();
     }
 }
 
@@ -954,6 +989,26 @@ mod tests {
         wait_for(|| status(&m, &long) == JobStatus::Running).await;
         m.shutdown();
         assert_eq!(status(&m, &long), JobStatus::Paused);
+        wait_for(|| m.running_count() == 0).await;
+        // Nothing starts while the app is on its way out.
+        let waiting = m.enqueue(vec![new_job("ok")]).unwrap()[0].id.clone();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(status(&m, &waiting), JobStatus::Queued);
+
+        // The exit didn't come (Windows' update installer couldn't start): the
+        // paused download continues and the queue moves again.
+        m.reopen();
+        wait_for(|| status(&m, &long) == JobStatus::Running).await;
+        assert_eq!(
+            status(&m, &waiting),
+            JobStatus::Queued,
+            "it keeps its place"
+        );
+        m.reopen(); // only once
+        m.pause(&long).unwrap();
+        wait_for(|| status(&m, &waiting) == JobStatus::Completed).await;
+        wait_for(|| status(&m, &long) == JobStatus::Paused).await;
+        m.shutdown();
 
         let mut job = m.store().get_job(&long).unwrap().unwrap();
         job.status = JobStatus::Running; // as left by a crash
