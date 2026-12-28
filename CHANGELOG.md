@@ -6,6 +6,99 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+### Added
+
+- **Recordings check their folder first.** A recording is written to Syphra's
+  own folder and moved into the download folder when it ends, maybe hours
+  later. Before one starts, Syphra now makes sure it can write to the download
+  folder, and **Record** waits if it can't. A note says when the folder is on a
+  removable or network drive, which has to be there when the recording ends,
+  or when less than 4 GB is free.
+- **Arrow keys for choices.** The choices in Settings › General, the cookie
+  source and the queue's status tabs move with the arrow keys, Home and End,
+  and Tab stops only at the chosen one.
+- **More for screen readers.** Adding downloads, a list of links being queued
+  and a recording that starts are read out, as finished and failed downloads
+  already were, and each row in the queue says its state after its title, such
+  as "Paused at 40%".
+
+### Changed
+
+- **Download waits for subtitle languages it can use.** A language code
+  Syphra couldn't use left the subtitles out of the download, with only a note
+  under the box. **Download** now waits, saying "Fix the subtitle languages
+  first", and the note says what's wrong.
+- **Tool updates wait for a link being looked up.** Fetching a link's details
+  runs the tools, so installing or updating one meanwhile failed with "the
+  tools are in use". The buttons now wait, grayed out with the reason, as they
+  do while downloads run.
+- **Updating says what happens to recordings.** The question before an
+  update, in Settings › About and in the status bar, says which downloads
+  pause and which recordings are stopped and saved, even with only finished
+  downloads listed.
+- **Recordings are explained where the rest is.** Help covers live streams and
+  premieres, and the hints for the proxy and for "Download right away" mention
+  them. In a list of links, a stream that has just ended says its video will
+  be ready soon instead of offering to record it.
+- **Building Syphra needs Rust 1.94 and Node.js 22.12 or newer,** as its
+  libraries already did. `Cargo.toml` and the development guide now say so.
+
+### Fixed
+
+- **A download that can't be moved into its folder is kept.** When the
+  download folder's drive was full, unplugged or read-only, the finished
+  download was deleted. It's now kept, and its row says it wasn't saved:
+  **Save again** moves it without downloading it again, and **Show file**
+  finds it to copy by hand. Closing Syphra while a download is copied to
+  another drive no longer leaves half a file behind; the copy continues next
+  time.
+- **"Resume unfinished downloads automatically" works after closing.**
+  Closing Syphra stored running downloads as paused, so the next start never
+  continued them. They now continue, or wait paused with the setting off.
+- **Pause all in the tray works every time.** After Syphra had gone to the
+  background twice, it paused and resumed at once.
+- **The cancel question stays with its download.** When a download went back
+  to waiting while its question was open, the question came back out of
+  nowhere once the download started again, and took the focus.
+- **The right-click menu acts on the download as it is.** It acted on the
+  download as it was when the menu opened: **Cancel** could skip its
+  question, and **Pause** could act on a download that had finished meanwhile.
+- **Nothing happens behind a dialog.** With Settings or another dialog open, a
+  link dropped on the window went into the link box behind it, and
+  right-clicking selected text opened a menu that couldn't be reached. Both
+  now wait until the dialog closes.
+- **Cmd+Q asks first with the window minimized.** On macOS it quit at once,
+  without the question closing asks while downloads run.
+- **Live streams sent over plain HTTP are recorded.** Internet radio and
+  HTTP-FLV streams downloaded without **Stop**, and their pause couldn't
+  continue. FFmpeg now records them as it does other streams, and a recording
+  that's cut off is named for what it holds, not always `.ts`.
+- **A video with "socks" in its title isn't a proxy problem.** Any error that
+  mentioned "socks" sent you to the network settings.
+- **An interrupted tool update leaves nothing behind.** Closing Syphra while a
+  tool installed left files in its folder for good. Each start now deletes
+  them.
+- **An error in Settings shows where it can be seen.** An error from a button
+  low in a tab showed at the top, out of sight. The tab now scrolls up to it.
+- **The window opens where it was after a Windows update.** Windows' update
+  installer closed Syphra before it saved the window's size and place.
+- The status bar no longer says "Removed 1 downloads".
+
+### Security
+
+- **The proxy password goes only to its own proxy.** The system's keychain held
+  the password alone, and Syphra used it with whatever proxy the settings held,
+  so if they changed without Syphra, it could go to another one. It's now kept
+  with its proxy's address and used only for that proxy.
+- **Pictures go through the proxy too.** Thumbnails and channel pictures were
+  loaded by the window straight from the sites, around the proxy. Syphra now
+  fetches them itself, through the proxy, and only `https` ones; the window
+  can't load pictures from the web any other way.
+- **Releases are built from their tag alone.** A version's build uses no
+  cache other runs wrote, and checks that every file names the same version
+  and that each installer carries it. Version tags can't be moved or deleted
+  once pushed, and CodeQL now looks over the code on every change.
+
 ## [1.2.0] - 2026-12-28
 
 Syphra can now record live streams and premieres, and this version fixes a
