@@ -115,10 +115,7 @@
             type="checkbox"
             checked={selected.has(entry.index)}
             disabled={!entry.available}
-            onclick={(e) => {
-              e.preventDefault();
-              toggle(entry.index, e);
-            }}
+            onclick={(e) => toggle(entry.index, e)}
           />
           <span class="index num">{entry.index}</span>
           <span class="mini-thumb">
