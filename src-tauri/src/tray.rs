@@ -58,30 +58,47 @@ pub fn enter(window: &Window) -> bool {
     if background.active.load(Ordering::SeqCst) {
         return window.hide().is_ok();
     }
-    // On Linux the first icon loads the AppIndicator library, and without one that
-    // panics instead of failing (the panic itself goes to the log).
-    let built = std::panic::catch_unwind(AssertUnwindSafe(|| build(app)));
-    let pause_item = match built {
-        Ok(Ok(item)) => item,
-        Ok(Err(e)) => {
-            tracing::warn!(error = %e, "could not show the tray icon");
-            return false;
-        }
-        Err(_) => {
-            tracing::warn!("could not show the tray icon: no AppIndicator library");
-            return false;
-        }
+    let shown = match app.tray_by_id(TRAY_ID) {
+        // Built the first time, then shown and hidden: an icon's menu handler
+        // stays after the icon is removed, so one built each time ran "Pause
+        // all" once for every time before, and an even count undid itself.
+        Some(tray) => tray
+            .set_tooltip(Some("Syphra"))
+            .and_then(|()| tray.set_visible(true))
+            .map_err(|e| e.to_string()),
+        // On Linux the first icon loads the AppIndicator library, and without one
+        // that panics instead of failing (the panic itself goes to the log).
+        None => match std::panic::catch_unwind(AssertUnwindSafe(|| build(app))) {
+            Ok(Ok(item)) => {
+                *background
+                    .pause_item
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(item);
+                Ok(())
+            }
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err("no AppIndicator library".to_owned()),
+        },
     };
-    if let Err(e) = window.hide() {
-        tracing::warn!(error = %e, "could not hide the window");
-        let _ = app.remove_tray_by_id(TRAY_ID);
+    if let Err(e) = shown {
+        tracing::warn!(error = %e, "could not show the tray icon");
         return false;
     }
-    *background
+    if let Err(e) = window.hide() {
+        tracing::warn!(error = %e, "could not hide the window");
+        hide_icon(app);
+        return false;
+    }
+    // Each time in the background starts with the downloads going.
+    background.held.store(false, Ordering::SeqCst);
+    if let Some(item) = background
         .pause_item
         .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(pause_item);
-    background.held.store(false, Ordering::SeqCst);
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        let _ = item.set_text("Pause all");
+    }
     background.active.store(true, Ordering::SeqCst);
     let generation = background.generation.fetch_add(1, Ordering::SeqCst) + 1;
     tracing::info!("finishing downloads in the background");
@@ -95,16 +112,19 @@ pub fn leave(app: &AppHandle) {
         return;
     };
     if background.active.swap(false, Ordering::SeqCst) {
-        let _ = app.remove_tray_by_id(TRAY_ID);
-        background
-            .pause_item
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        hide_icon(app);
     }
 }
 
-/// The icon and its menu. Returns the "Pause all" item, to rename later.
+fn hide_icon(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID)
+        && let Err(e) = tray.set_visible(false)
+    {
+        tracing::warn!(error = %e, "could not hide the tray icon");
+    }
+}
+
+/// The icon and its menu, made once. Returns the "Pause all" item, to rename later.
 fn build(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
     let show = MenuItem::with_id(app, SHOW, "Show Syphra", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, PAUSE, "Pause all", true, None::<&str>)?;
