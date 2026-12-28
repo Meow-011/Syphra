@@ -5,6 +5,56 @@ use crate::error::{ErrorCode, SyphraError};
 /// How many trailing stderr lines to keep as diagnostics.
 const DETAIL_LINES: usize = 40;
 
+/// A line of yt-dlp's output with secrets taken out, before it reaches the log
+/// or an error's detail (which **Copy details** puts on the clipboard):
+/// - yt-dlp's warning about a cookies.txt line it can't read quotes the whole
+///   line, cookie value and all: `WARNING: skipping cookie file entry due to
+///   invalid length 3: 'SID\t…'`. The warning and its reason stay; the line goes.
+/// - The user name and password of any URL, such as a proxy address
+///   (`socks5://user:password@host`), become `***`.
+pub fn scrub(line: String) -> String {
+    hide_url_logins(hide_cookie_line(line))
+}
+
+fn hide_cookie_line(line: String) -> String {
+    const MARK: &str = "skipping cookie file entry due to ";
+    let Some(at) = line.find(MARK) else {
+        return line;
+    };
+    // The reason ends at the first ": ", where Python's repr() of the line
+    // begins. Should a reason hold ": " itself, more is hidden, never less.
+    let start = at + MARK.len();
+    let end = line[start..].find(": ").map_or(start, |i| start + i);
+    format!("{}: [line hidden]", &line[..end])
+}
+
+fn hide_url_logins(line: String) -> String {
+    if !line.contains("://") || !line.contains('@') {
+        return line;
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.as_str();
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        // The host part ends where the path, query or the surrounding text begins.
+        let end = tail
+            .find(|c: char| c.is_whitespace() || "/?#'\"<>()[]{},;|\\".contains(c))
+            .unwrap_or(tail.len());
+        let authority = &tail[..end];
+        match authority.rfind('@') {
+            Some(at) => {
+                out.push_str("***");
+                out.push_str(&authority[at..]);
+            }
+            None => out.push_str(authority),
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Build an error from a failed yt-dlp run.
 pub fn classify(stderr: &[String], exit_code: Option<i32>) -> SyphraError {
     let errors: Vec<&str> = stderr
@@ -203,6 +253,46 @@ mod tests {
             "Sign in to confirm you’re not a bot. This helps protect our community."
         );
         assert!(err.detail.unwrap().starts_with("exit code: 1\n"));
+    }
+
+    #[test]
+    fn scrub_hides_cookie_lines() {
+        // What yt-dlp 2026.12.12 prints for a cookies.txt line with too few fields.
+        let warning = "WARNING: skipping cookie file entry due to invalid length 3: '.youtube.com\\tTRUE\\tSID=g.a000secret\\n'";
+        assert_eq!(
+            scrub(warning.to_owned()),
+            "WARNING: skipping cookie file entry due to invalid length 3: [line hidden]"
+        );
+        let expires = "WARNING: skipping cookie file entry due to invalid expires at soon: \".youtube.com\\tTRUE\\t/\\tTRUE\\tsoon\\tSID\\tit's-secret\\n\"";
+        let out = scrub(expires.to_owned());
+        assert_eq!(
+            out,
+            "WARNING: skipping cookie file entry due to invalid expires at soon: [line hidden]"
+        );
+        // The reason can't be split off: nothing after the warning is kept.
+        assert_eq!(
+            scrub("WARNING: skipping cookie file entry due to SID=secret".to_owned()),
+            "WARNING: skipping cookie file entry due to : [line hidden]"
+        );
+    }
+
+    #[test]
+    fn scrub_hides_url_logins() {
+        assert_eq!(
+            scrub(
+                "ERROR: Unable to connect to proxy socks5://me:hunter2@10.0.0.2:1080 (refused)"
+                    .to_owned()
+            ),
+            "ERROR: Unable to connect to proxy socks5://***@10.0.0.2:1080 (refused)"
+        );
+        assert_eq!(
+            scrub("proxies: {'all': 'http://user:p@ss@proxy.example:8080/'}".to_owned()),
+            "proxies: {'all': 'http://***@proxy.example:8080/'}"
+        );
+        // A handle in a path is not a login.
+        let plain = "[youtube:tab] Downloading https://www.youtube.com/@SkyStudio/videos";
+        assert_eq!(scrub(plain.to_owned()), plain);
+        assert_eq!(scrub("no links here".to_owned()), "no links here");
     }
 
     #[test]

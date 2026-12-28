@@ -358,6 +358,7 @@ impl Attempt<'_> {
                         OutputLine::Height(h) => height = h,
                         OutputLine::Other => {
                             if !text.trim().is_empty() {
+                                let text = ytdlp::errors::scrub(text);
                                 tracing::debug!(job = self.spec.job_id, line = %text, stderr = from_stderr, "yt-dlp");
                                 if from_stderr {
                                     if stderr_tail.len() == STDERR_KEEP {

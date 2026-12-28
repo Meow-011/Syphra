@@ -14,7 +14,7 @@ use crate::{
 
 /// Run yt-dlp for a JSON answer (`env`: the proxy). Timing out (`timeout_message`
 /// says what timed out) or failing to start is an error; [`answer`] reads what it
-/// printed.
+/// printed. Its messages come back with secrets taken out ([`errors::scrub`]).
 pub(super) async fn run_json(
     tools: &Toolchain,
     args: &[OsString],
@@ -24,6 +24,10 @@ pub(super) async fn run_json(
 ) -> Result<Captured, SyphraError> {
     process::run_capture(&tools.yt_dlp, args, env, timeout)
         .await
+        .map(|mut out| {
+            out.stderr = out.stderr.into_iter().map(errors::scrub).collect();
+            out
+        })
         .map_err(|e| match e {
             process::CaptureError::Timeout(_) => {
                 SyphraError::new(ErrorCode::Timeout, timeout_message)

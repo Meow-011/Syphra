@@ -15,6 +15,15 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   builds now need glibc 2.35 or newer, such as Ubuntu 22.04 and Debian 12, and
   a release can't go out needing more.
 
+### Security
+
+- **No cookies in error details.** When a `cookies.txt` file had a line yt-dlp
+  couldn't read, its warning quoted the whole line, cookie value and all, and
+  the warning could end up in a failed download's details, and with
+  **Copy details** on the clipboard. Syphra now hides such lines, and any user
+  name and password in a web address, such as a proxy's, before they're shown
+  or logged.
+
 ## [1.1.0] - 2026-12-27
 
 Syphra can now update itself. Coming from 1.0.0, install this version from the
