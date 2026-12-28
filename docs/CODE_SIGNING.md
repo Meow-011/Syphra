@@ -8,11 +8,12 @@ release was built from the source code in this repository.
 
 ## Signing
 
-Syphra's installers aren't code-signed yet, so Windows and macOS warn the first
-time you open one: [what to do about it](INSTALL.md#before-you-open-it). The
-Windows installers are to be signed through the free program that
-[SignPath Foundation](https://signpath.org/) runs for open-source projects, and
-this page will say so once they are. The macOS installers aren't notarized.
+Syphra's installers aren't code-signed, so Windows and macOS warn the first time
+you open one: [what to do about it](INSTALL.md#before-you-open-it). A
+certificate Windows trusts, and notarizing for macOS, both cost money every
+year, so for now Syphra goes without. What is signed is Syphra's self-update:
+every update file is signed with its update key, and Syphra refuses one that
+doesn't match.
 
 ## How installers are made
 
@@ -35,8 +36,8 @@ this page will say so once they are. The macOS installers aren't notarized.
 | Committers and reviewers | [Meow-011](https://github.com/Meow-011) |
 | Approvers | [Meow-011](https://github.com/Meow-011) |
 
-Everyone in these roles signs in to GitHub, and to SignPath, with two-factor
-authentication. Each release is approved for signing by hand.
+Everyone in these roles signs in to GitHub with two-factor authentication, and
+each release's update signing is approved by hand.
 
 ## Privacy
 

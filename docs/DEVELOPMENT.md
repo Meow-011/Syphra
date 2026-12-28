@@ -16,7 +16,7 @@ code is organized is in [Architecture](ARCHITECTURE.md).
 - [Working from a OneDrive folder](#working-from-a-onedrive-folder)
 - [CI](#ci)
 - [Releases](#releases)
-- [Signing Windows builds](#signing-windows-builds)
+- [Signing installers](#signing-installers)
 - [Writing and design rules](#writing-and-design-rules)
 - [Contributing](#contributing)
 - [What's next](#whats-next)
@@ -293,11 +293,12 @@ Syphra looks for its newest published release when it starts (see
 it's published, and **Update** installs it from that release's `latest.json`.
 Drafts and pre-releases aren't announced.
 
-The installers aren't code-signed yet, so Windows SmartScreen and macOS
-Gatekeeper warn the first time they're opened.
-[Install](INSTALL.md#before-you-open-it) tells users what to do about it. The
-macOS ones stay that way, since notarizing needs a paid Apple Developer Program
-membership; the Windows ones are to be signed as below.
+The installers aren't code-signed, so Windows SmartScreen and macOS Gatekeeper
+warn the first time they're opened. [Install](INSTALL.md#before-you-open-it)
+tells users what to do about it. They stay that way for now: a certificate
+Windows trusts and Apple's notarizing (a paid Apple Developer Program
+membership) both cost money every year. See
+[Signing installers](#signing-installers).
 
 ### Updates
 
@@ -348,40 +349,17 @@ signed with Syphra's update key:
   channel for the progress. To reach them in a release build on Windows, start
   it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`.
 
-## Signing Windows builds
+## Signing installers
 
-The Windows installers are to be signed for free by
-[SignPath Foundation](https://signpath.org/), which signs open-source projects
-with its own certificate. Its [conditions](https://signpath.org/terms) set the
-order:
-
-1. **Release first.** SignPath signs only projects already released in the form
-   to be signed, and wants some reputation for programs people download and run.
-   Publish unsigned releases until Syphra has users.
-2. **Turn on two-factor authentication** on GitHub, and later on SignPath, for
-   everyone with write access.
-3. **Apply** at [signpath.org/apply](https://signpath.org/apply). The README says
-   what Syphra does, [`LICENSE`](../LICENSE) is the GPL, and the
-   [code signing policy](CODE_SIGNING.md) names the team and links the privacy
-   policy.
-4. **Once accepted,** set up the project in SignPath: an artifact configuration
-   for `syphra.exe`, the `.msi` and the `.exe` installer, with the product name
-   and version enforced. Add the SignPath API token as a repository secret, and
-   the organization ID and slugs as repository variables.
-5. **Sign in the build workflow.** The `build` job in
-   [`build.yml`](../.github/workflows/build.yml) already makes the program and
-   the installers in two steps, so that the app inside the `.exe` installer can
-   be signed too: `tauri build --no-bundle` makes `syphra.exe`, then
-   `tauri bundle` makes the installers. Between the two, send the program to
-   SignPath with its GitHub action
-   (`signpath/github-action-submit-signing-request`) and put the signed copy
-   back; after `tauri bundle`, send the installers as well. SignPath signs only
-   what this repository's workflow built, and each release waits for an approval
-   by hand. The update signatures already come last, in the separate `sign` job
-   (`tauri signer sign --app-version <version>` on each installer as the `build`
-   job left it), since they must match the files as published.
-6. **Say so.** In the code signing policy, replace the status with the line
-   SignPath asks for, and link the policy from each release's notes.
+Nothing signs the installers; [Releases](#releases) says why. If a certificate
+is ever used, the place for it is ready. The `build` job in
+[`build.yml`](../.github/workflows/build.yml) makes the program and the
+installers in two steps, `tauri build --no-bundle` and then `tauri bundle`, so
+`syphra.exe` can be signed between them, before it goes into the `.exe`
+installer, and the installers after. The update signatures come last, in the
+separate `sign` job (`tauri signer sign --app-version <version>` on each
+installer as the `build` job left it), since they must match the files as
+published.
 
 ## Writing and design rules
 
@@ -409,6 +387,5 @@ the rules above.
 
 ## What's next
 
-- Signed Windows installers ([Signing Windows builds](#signing-windows-builds)).
 - Showing how much of a paused download is already done after a restart.
 - File names from a pattern of your own, beyond the three ready-made styles.

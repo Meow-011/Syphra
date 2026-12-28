@@ -107,7 +107,7 @@ drawing it down for you to keep.
 | **[Architecture](docs/ARCHITECTURE.md)** · **[Development](docs/DEVELOPMENT.md)** | For developers: how it's built, building from source, tests and releases |
 | **[Contributing](CONTRIBUTING.md)** · **[Code of conduct](CODE_OF_CONDUCT.md)** | Reporting a problem, suggesting an idea or sending a change, and how everyone taking part treats each other |
 | **[Security and privacy](SECURITY.md)** · **[Third-party notices](THIRD-PARTY-NOTICES.md)** | What leaves the machine, reporting a problem, and the software Syphra uses |
-| **[Code signing policy](docs/CODE_SIGNING.md)** | How the installers are built and approved, and the plan to sign the Windows ones |
+| **[Code signing policy](docs/CODE_SIGNING.md)** | How the installers are built and approved, and why they aren't signed |
 
 ## Support Syphra
 
