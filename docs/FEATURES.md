@@ -381,6 +381,5 @@ Syphra runs three free tools:
   macOS warn the first time one is opened. [Install](INSTALL.md#before-you-open-it)
   says what to do. Updates of Syphra itself are signed and checked, though: see
   [Updates](#updates).
-- **Your own file name pattern.** There are three ready-made styles for now.
 - **A paused download's size after a restart.** It isn't shown again until the
   download carries on.

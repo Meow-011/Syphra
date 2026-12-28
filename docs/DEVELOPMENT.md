@@ -388,4 +388,3 @@ the rules above.
 ## What's next
 
 - Showing how much of a paused download is already done after a restart.
-- File names from a pattern of your own, beyond the three ready-made styles.
