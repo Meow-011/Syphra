@@ -73,6 +73,9 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   HTTP-FLV streams downloaded without **Stop**, and their pause couldn't
   continue. FFmpeg now records them as it does other streams, and a recording
   that's cut off is named for what it holds, not always `.ts`.
+- **No download is saved hidden.** A title can start with a dot: a stream at
+  an address ending in `/.m3u8` is called `.m3u8`. Its file then started with
+  one too, which hides it on macOS and Linux. Saved names now leave it out.
 - **A video with "socks" in its title isn't a proxy problem.** Any error that
   mentioned "socks" sent you to the network settings.
 - **An interrupted tool update leaves nothing behind.** Closing Syphra while a

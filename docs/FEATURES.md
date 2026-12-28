@@ -221,6 +221,9 @@ Fetching runs in the background, so the window stays usable while it works.
   or "Channel - Title".
 - **A name that's taken gets a number**, as in `Sunset timelapse (1).mp4`. An
   existing file is never overwritten.
+- **Nothing is saved hidden.** macOS and Linux hide a name that starts with a
+  dot, and a title can start with one (a stream at an address ending in
+  `/.m3u8` is called `.m3u8`), so such a dot is left out of the saved name.
 - **Working files stay out of your folder.** yt-dlp writes only to a working
   folder of its own for each download, inside Syphra's data folder. Once the
   download is complete, Syphra moves the finished files into your download

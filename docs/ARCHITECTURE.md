@@ -63,7 +63,8 @@ flowchart LR
    doesn't.
 6. **Finishing.** FFmpeg merges, converts and embeds as needed. `fsutil.rs` moves
    the finished files into the download folder, giving a new name such as
-   `Title (1).mp4` if one is taken, and deletes the job folder. The job is
+   `Title (1).mp4` if one is taken, and deletes the job folder. No saved name
+   starts with a dot, which would hide it on macOS and Linux. The job is
    recorded as completed, along with what was saved: the resolution, chapter
    files, subtitle files and so on.
 

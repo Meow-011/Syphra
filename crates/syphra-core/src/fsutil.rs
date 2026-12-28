@@ -37,6 +37,20 @@ fn numbered(stem: &str, n: u32, rest: &str) -> String {
     }
 }
 
+/// `name` as it's saved: macOS and Linux hide a name that starts with a dot, and
+/// a title can start with one (a stream at `.../.m3u8` is called ".m3u8"). Those
+/// dots go, with any spaces among them, and a name that is nothing else becomes
+/// `_`. [`folder_name`] trims them from a playlist's folder too.
+fn unhidden(name: &str) -> &str {
+    if !name.starts_with('.') {
+        return name;
+    }
+    match name.trim_start_matches(|c: char| c == '.' || c.is_whitespace()) {
+        "" => "_",
+        rest => rest,
+    }
+}
+
 /// How many numbered names (" (1)", " (2)"...) are tried before giving up.
 const MAX_NUMBERED: u32 = 10_000;
 
@@ -110,7 +124,8 @@ impl Placed {
 /// `v.en.srt` and `v.jpg` become `v (1).mp4`, `v (1).en.srt` and `v (1).jpg` when
 /// any of those names is taken. Chapter files go into a new folder instead
 /// (`name`, else `name (1)`...) with the thumbnail as `cover.<ext>` and the
-/// subtitles under their own names; the whole file is not saved then.
+/// subtitles under their own names; the whole file is not saved then. A name
+/// that starts with a dot is saved without it ([`unhidden`]).
 ///
 /// The main file, or any chapter file, failing to move fails the whole move, as
 /// does `interrupt` saying stop; a sidecar that can't be moved is skipped. A move
@@ -159,7 +174,7 @@ async fn place_group(
             None => tracing::warn!(file = %name, "not named after the download; left behind"),
         }
     }
-    let (targets, n) = reserve_group(dest_dir, stem, &rests).await?;
+    let (targets, n) = reserve_group(dest_dir, unhidden(stem), &rests).await?;
 
     // The main file first: without it the others mean nothing.
     if let Err(e) = place(main, &targets[0], interrupt).await {
@@ -259,7 +274,7 @@ async fn place_chapters(
         .iter()
         .map(|c| name_of(c))
         .collect::<io::Result<Vec<String>>>()?;
-    let (folder, n) = create_free_dir(dest_dir, &name_of(chapters_dir)?).await?;
+    let (folder, n) = create_free_dir(dest_dir, unhidden(&name_of(chapters_dir)?)).await?;
     let mut placed = Placed {
         path: folder.clone(),
         renamed: n > 0,
@@ -295,7 +310,7 @@ async fn place_chapters(
                 Some(ext) => format!("cover.{}", ext.to_string_lossy()),
                 None => "cover".to_owned(),
             },
-            SidecarKind::Subtitle => name_of(&sidecar.path)?,
+            SidecarKind::Subtitle => unhidden(&name_of(&sidecar.path)?).to_owned(),
         };
         let target = folder.join(name);
         match move_to_free(&sidecar.path, &target, &uninterrupted()).await {
@@ -990,6 +1005,22 @@ mod tests {
         assert_eq!(numbered("Mr. Bean [x]", 2, ""), "Mr. Bean [x] (2)");
     }
 
+    #[test]
+    fn hidden_names_lose_their_dots() {
+        assert_eq!(
+            unhidden(".m3u8 2026-12-29 00_57 [.m3u8]"),
+            "m3u8 2026-12-29 00_57 [.m3u8]"
+        );
+        assert_eq!(unhidden(". . .ไลฟ์สด"), "ไลฟ์สด");
+        for nothing in [".", "...", ". . "] {
+            assert_eq!(unhidden(nothing), "_", "{nothing:?}");
+        }
+        // Names macOS and Linux show stay as they are.
+        for shown in ["Talk [x]", "Mr. Bean", " .x", "_.x"] {
+            assert_eq!(unhidden(shown), shown);
+        }
+    }
+
     /// Make `dir` with these files in it (name, contents).
     fn write_files(dir: &Path, files: &[(&str, &str)]) {
         std::fs::create_dir_all(dir).unwrap();
@@ -1359,6 +1390,73 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((placed.path, placed.chapters), (dest.join("v.mp4"), None));
+    }
+
+    #[tokio::test]
+    async fn names_that_would_be_hidden_are_saved_without_the_dot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        // A stream at ".../.m3u8" is called ".m3u8", and so is its id.
+        let out = tmp.path().join("out");
+        write_files(
+            &out,
+            &[
+                (".m3u8 2026-12-29 [.m3u8].mp4", "video"),
+                (".m3u8 2026-12-29 [.m3u8].en.srt", "s"),
+            ],
+        );
+        let main = out.join(".m3u8 2026-12-29 [.m3u8].mp4");
+        let files = DownloadFiles {
+            sidecars: find_sidecars(&main, true, false),
+            chapters_dir: None,
+            main: main.clone(),
+        };
+        let placed = place_download(&files, &dest, &uninterrupted())
+            .await
+            .unwrap();
+        assert_eq!(placed.path, dest.join("m3u8 2026-12-29 [.m3u8].mp4"));
+        assert!(!placed.renamed);
+        assert_eq!(placed.subtitle_files, 1);
+        assert_eq!(
+            names(&dest),
+            [
+                "m3u8 2026-12-29 [.m3u8].en.srt",
+                "m3u8 2026-12-29 [.m3u8].mp4"
+            ]
+        );
+
+        // Again: the number goes after the name as it's saved.
+        write_files(&out, &[(".m3u8 2026-12-29 [.m3u8].mp4", "video")]);
+        let again = DownloadFiles {
+            main,
+            chapters_dir: None,
+            sidecars: Vec::new(),
+        };
+        let placed = place_download(&again, &dest, &uninterrupted())
+            .await
+            .unwrap();
+        assert_eq!(placed.path, dest.join("m3u8 2026-12-29 [.m3u8] (1).mp4"));
+        assert!(placed.renamed);
+
+        // Chapter files: their folder, and a subtitle named after the video.
+        let out = tmp.path().join("chapters");
+        let chapters = out.join(".m3u8 [x]");
+        write_files(
+            &out,
+            &[(".m3u8 [x].mp4", "whole"), (".m3u8 [x].en.srt", "s")],
+        );
+        write_files(&chapters, &[("01 - Intro.mp4", "intro")]);
+        let main = out.join(".m3u8 [x].mp4");
+        let files = DownloadFiles {
+            sidecars: find_sidecars(&main, true, false),
+            chapters_dir: Some(chapters),
+            main,
+        };
+        let placed = place_download(&files, &dest, &uninterrupted())
+            .await
+            .unwrap();
+        assert_eq!(placed.path, dest.join("m3u8 [x]"));
+        assert_eq!(names(&placed.path), ["01 - Intro.mp4", "m3u8 [x].en.srt"]);
     }
 
     #[test]
