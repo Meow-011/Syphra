@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+### Changed
+
+- **A smaller app.** The logo and the pictures in the window take about
+  1.2 MB less, looking the same: each held the same image six times.
+
 ### Fixed
 
 - **Choosing videos in a playlist.** Clicking a video's tick changed the
