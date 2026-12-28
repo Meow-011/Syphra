@@ -23,6 +23,7 @@ yt-dlp's own message.
 |---|---|---|
 | **"YouTube wants to confirm you're not a bot"** | YouTube asks this now and then when a lot of requests come from one connection, or from an address many people share, such as a VPN. Nothing is wrong with the link | Syphra tries again by itself up to three times. If it still fails, give it a few minutes; it usually passes. For good, turn on cookies from a browser where you're signed in (**Only when needed** in Settings › Network & cookies): signed-in visits are rarely stopped |
 | **"YouTube is getting too many requests from this connection"** (HTTP 429) | The site limits how many requests one connection can make, and this one has reached the limit for now | Wait a while before trying again. Fewer simultaneous downloads (Settings › General) and a short break between large batches help |
+| **The same message, after "This content isn't available, try again later"** | YouTube has limited this session, for up to an hour. It isn't the video: it hasn't been removed | Wait, up to an hour. Syphra doesn't try again by itself here, since a few seconds can't help. Then download fewer videos at once |
 | **The bot check comes back with cookies turned on** | The cookies were sent and still weren't accepted, so they're probably out of date | Sign in to the site again in that browser, or export a fresh `cookies.txt` |
 | **Bot checks keep coming back day after day** | The connection or address is under suspicion | Use cookies, keep simultaneous downloads at 1 or 2, and avoid fetching hundreds of links in one go |
 

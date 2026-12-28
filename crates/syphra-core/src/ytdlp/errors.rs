@@ -117,7 +117,18 @@ fn classify_text(text: &str) -> ErrorCode {
         "socks",
     ]) {
         ErrorCode::Proxy
-    } else if has("not a bot") || has("http error 429") || has("too many requests") {
+    } else if any(&[
+        "not a bot",
+        "captcha",
+        "http error 429",
+        "too many requests",
+        // YouTube's limit on one session, which can last an hour. Its text,
+        // "Video unavailable. This content isn't available, try again later",
+        // would otherwise read as a removed video, which retrying can't fix.
+        "try again later",
+        "rate-limited",
+        "rate limited",
+    ]) {
         ErrorCode::BotCheck
     } else if any(&[
         "confirm your age",
@@ -217,6 +228,9 @@ fn clean_message(line: &str) -> String {
         "; please report this issue",
         " See  http",
         " See http",
+        // yt-dlp's advice after a rate limit, about its own command line.
+        " It is recommended to use",
+        " For more information, refer to",
     ] {
         if let Some(i) = msg.find(cut) {
             msg = &msg[..i];
@@ -293,6 +307,24 @@ mod tests {
         let plain = "[youtube:tab] Downloading https://www.youtube.com/@SkyStudio/videos";
         assert_eq!(scrub(plain.to_owned()), plain);
         assert_eq!(scrub("no links here".to_owned()), "no links here");
+    }
+
+    #[test]
+    fn rate_limit_is_not_a_removed_video() {
+        // As yt-dlp 2026.12.12 words YouTube's session limit.
+        let stderr = lines(
+            "ERROR: [youtube] jNQXAC9IVRw: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay between video requests to avoid exceeding the rate limit. For more information, refer to  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#this-content-isnt-available-try-again-later",
+        );
+        let err = classify(&stderr, Some(1));
+        assert_eq!(err.code, ErrorCode::BotCheck);
+        assert_eq!(
+            err.message,
+            "Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour."
+        );
+        let captcha = lines(
+            "ERROR: [youtube] x: Video unavailable. YouTube is requiring a captcha challenge before playback",
+        );
+        assert_eq!(classify(&captcha, Some(1)).code, ErrorCode::BotCheck);
     }
 
     #[test]

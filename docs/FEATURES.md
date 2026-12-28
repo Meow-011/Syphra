@@ -282,7 +282,8 @@ Syphra runs three free tools:
   time range, which only FFmpeg cuts) wait for an http:// proxy.
 - **Bot checks.** When YouTube, or another site, asks you to confirm you're not a
   bot, or says it's had too many requests from your connection, Syphra waits and
-  tries again by itself up to three times, after 5, 10 and 20 seconds. A
+  tries again by itself up to three times, after 5, 10 and 20 seconds (not when
+  YouTube has limited the session for up to an hour, which seconds can't fix). A
   countdown shows when, with **Try now** and **Cancel**. If it still doesn't
   work, the message explains why it happens and what helps: a little time,
   cookies from a browser where you're signed in, or fresh cookies if yours were

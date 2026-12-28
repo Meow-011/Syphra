@@ -29,15 +29,27 @@ export function errorInfo(error: SyphraError, cookiesOn = false): ErrorText {
   return errorText[error.code] ?? errorText.unknown;
 }
 
+/** What yt-dlp said about an error: its message and the output behind it. */
+function said(error: SyphraError): string {
+  return `${error.message}\n${error.detail ?? ""}`;
+}
+
+/** A limit that lasts a while, such as YouTube's on a session ("rate-limited by
+ *  YouTube for up to an hour"): trying again within seconds only adds requests. */
+export function isLongRateLimit(error: SyphraError): boolean {
+  return error.code === "botCheck" && /rate.?limited|up to an hour/i.test(said(error));
+}
+
 /** A bot check, or a site's limit on requests: yt-dlp reports both as botCheck,
  *  and waiting or cookies help with either. Says which one it was, and names
  *  YouTube when yt-dlp's output does ("ERROR: [youtube] id: …"). */
 function botCheckText(error: SyphraError, cookiesOn: boolean): ErrorText {
-  const said = `${error.message}\n${error.detail ?? ""}`;
-  const site = /\[youtube[:\]]/i.test(said) ? "YouTube" : null;
+  const text = said(error);
+  const site = /\[youtube[:\]]/i.test(text) ? "YouTube" : null;
   const Site = site ?? "The site";
   const theSite = site ?? "the site";
-  const limited = !/not a bot/i.test(said) && /\b429\b|too many requests/i.test(said);
+  const limited =
+    !/not a bot|captcha/i.test(text) && /\b429\b|too many requests|try again later|rate.?limit/i.test(text);
   return {
     title: limited
       ? `${Site} is getting too many requests from this connection`
@@ -45,12 +57,17 @@ function botCheckText(error: SyphraError, cookiesOn: boolean): ErrorText {
     hint: limited
       ? `${Site} limits how many requests one connection can make, and this one has reached the limit for now. Nothing is wrong with the link itself.`
       : `${Site} asks this now and then when a lot of requests come from one connection, or from an address many people share, such as a VPN. Nothing is wrong with the link itself.`,
-    helps: [
-      "Give it a little time. It usually passes within a few minutes.",
-      cookiesOn
-        ? "Your cookies were sent and it still happened, so they may be out of date. Sign in again in the browser, or export a fresh cookies.txt."
-        : `Turn on cookies from a browser where you're signed in to ${theSite}. Signed-in visits are rarely stopped.`,
-    ],
+    helps: isLongRateLimit(error)
+      ? [
+          "This limit can last up to an hour. Wait a while before trying again.",
+          "Then keep fewer downloads running at once (Settings › General), and take breaks between large batches.",
+        ]
+      : [
+          "Give it a little time. It usually passes within a few minutes.",
+          cookiesOn
+            ? "Your cookies were sent and it still happened, so they may be out of date. Sign in again in the browser, or export a fresh cookies.txt."
+            : `Turn on cookies from a browser where you're signed in to ${theSite}. Signed-in visits are rarely stopped.`,
+        ],
   };
 }
 

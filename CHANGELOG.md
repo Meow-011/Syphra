@@ -14,6 +14,11 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   2.39, from Ubuntu 24.04 on, though the install guide promised 22.04. The Linux
   builds now need glibc 2.35 or newer, such as Ubuntu 22.04 and Debian 12, and
   a release can't go out needing more.
+- **YouTube's limit on requests no longer looks like a removed video.**
+  "This content isn't available, try again later" now says that YouTube is
+  getting too many requests, that the limit can last up to an hour, and what
+  helps, and Syphra doesn't try again within seconds, which only adds requests.
+  A captcha counts as a bot check too.
 
 ### Security
 

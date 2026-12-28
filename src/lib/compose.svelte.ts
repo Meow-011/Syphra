@@ -13,7 +13,7 @@ import type { JobView } from "./bindings/JobView";
 import type { SyphraError } from "./bindings/SyphraError";
 import { disk } from "./disk.svelte";
 import { isActive, jobs } from "./jobs.svelte";
-import { isLiveStatus, plural } from "./messages";
+import { isLiveStatus, isLongRateLimit, plural } from "./messages";
 import { CLIP_PROXY_ERROR, estimatedBytes, fileNumberWidth, formatSummary } from "./options";
 import { shortcut } from "./platform";
 import { settings } from "./settings.svelte";
@@ -175,7 +175,8 @@ class ComposeStore {
         this.fetching = false;
         this.fetchError = toSyphraError(error);
         this.fetchedUrl = target;
-        if (this.fetchError.code !== "botCheck") {
+        // A limit that lasts an hour isn't helped by trying again in seconds.
+        if (this.fetchError.code !== "botCheck" || isLongRateLimit(this.fetchError)) {
           this.autoRetry = null;
         } else if (tries === RETRY_WAITS.length) {
           this.autoRetry = { phase: "gaveUp", of: tries };
