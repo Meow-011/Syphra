@@ -11,6 +11,7 @@ pub mod app_update;
 pub mod deps;
 pub mod error;
 pub mod fsutil;
+pub mod images;
 pub mod job;
 pub mod network;
 pub mod options;

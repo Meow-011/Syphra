@@ -13,6 +13,7 @@
     formatWhen,
   } from "../format";
   import { clock } from "../clock.svelte";
+  import { imageSrc } from "../images";
   import { canOpen, endedAt, holdsKeptDownload, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
@@ -209,6 +210,7 @@
     }
   });
 
+  const thumb = $derived(imageSrc(job.thumbnail));
   let thumbFailed = $state(false);
 </script>
 
@@ -246,8 +248,8 @@
   }}
 >
   <div class="thumb">
-    {#if job.thumbnail && !thumbFailed}
-      <img src={job.thumbnail} alt="" loading="lazy" referrerpolicy="no-referrer" onerror={() => (thumbFailed = true)} />
+    {#if thumb && !thumbFailed}
+      <img src={thumb} alt="" loading="lazy" onerror={() => (thumbFailed = true)} />
     {:else}
       <Icon name={audioOnly ? "music" : "video"} size={20} />
     {/if}

@@ -243,10 +243,11 @@ to.
   use more than one) or **From a cookies.txt file**. On Windows, Firefox or a
   cookies.txt file works best. Use cookies only with your own accounts and
   content.
-- **Proxy.** An http, https, socks4 or socks5 address, used for downloads and for
-  installing tools. Leave it empty if you don't use one. If it needs a password,
-  write it in once, as in `http://name:password@host:port`: Syphra moves the
-  password to your system's keychain and shows the address without it, with
+- **Proxy.** An http, https, socks4 or socks5 address, used for downloads, the
+  pictures in the window and installing tools. Leave it empty if you don't use
+  one. If it needs a password, write it in once, as in
+  `http://name:password@host:port`: Syphra moves the password to your system's
+  keychain and shows the address without it, with
   **Forget the password** beside it. On macOS, the Keychain may ask once after an
   update whether Syphra may use it: choose **Always Allow**. Clips (a time range)
   and live recordings need an http:// proxy: FFmpeg, which cuts clips and

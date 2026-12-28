@@ -218,7 +218,7 @@
         </p>
       {/if}
       <p class="hint">
-        Used for yt-dlp and for tool downloads. Supports http, https, socks4 and socks5. If the proxy needs a password,
+        Used for yt-dlp, the pictures in the window and tool downloads. Supports http, https, socks4 and socks5. If the proxy needs a password,
         write it in once, as in http://name:password@host:port.
         {#if passwordPlace !== "settings"}Syphra then keeps it in {keychain} and shows the address without it.{/if}
         Clips (a time range under More options) and live recordings need an http:// proxy: FFmpeg, which cuts clips and

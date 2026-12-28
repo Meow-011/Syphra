@@ -2,6 +2,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import type { PlaylistSummary } from "../bindings/PlaylistSummary";
   import { formatClock, formatCount } from "../format";
+  import { imageSrc } from "../images";
   import { plural } from "../messages";
   import { fileNumberWidth } from "../options";
   import { settings } from "../settings.svelte";
@@ -119,8 +120,8 @@
           />
           <span class="index num">{entry.index}</span>
           <span class="mini-thumb">
-            {#if entry.thumbnail}
-              <img src={entry.thumbnail} alt="" loading="lazy" referrerpolicy="no-referrer" />
+            {#if imageSrc(entry.thumbnail)}
+              <img src={imageSrc(entry.thumbnail)} alt="" loading="lazy" />
             {/if}
           </span>
           <span class="name">{entry.title}</span>

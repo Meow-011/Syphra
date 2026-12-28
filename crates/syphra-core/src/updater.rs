@@ -169,6 +169,14 @@ pub type HttpClient = reqwest::Client;
 
 /// HTTPS client for GitHub, through the user's proxy if one is set.
 pub fn http_client(proxy: Option<&str>) -> Result<HttpClient, SyphraError> {
+    client_builder(proxy)?
+        .build()
+        .map_err(|e| SyphraError::new(ErrorCode::Network, format!("cannot set up HTTPS: {e}")))
+}
+
+/// What every HTTPS client of Syphra's has: its name, time limits, and the
+/// user's proxy if one is set. The pictures' client (images.rs) starts here too.
+pub(crate) fn client_builder(proxy: Option<&str>) -> Result<reqwest::ClientBuilder, SyphraError> {
     static PROVIDER: Once = Once::new();
     // ring rather than aws-lc-rs: no C/NASM toolchain needed on any OS. Its missing
     // post-quantum key exchange matters little here: only public release files
@@ -186,9 +194,7 @@ pub fn http_client(proxy: Option<&str>) -> Result<HttpClient, SyphraError> {
             .map_err(|e| SyphraError::invalid_options(format!("invalid proxy: {e}")))?;
         builder = builder.proxy(proxy);
     }
-    builder
-        .build()
-        .map_err(|e| SyphraError::new(ErrorCode::Network, format!("cannot set up HTTPS: {e}")))
+    Ok(builder)
 }
 
 pub(crate) fn network_error(context: &str, e: reqwest::Error) -> SyphraError {

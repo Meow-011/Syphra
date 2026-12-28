@@ -3,6 +3,7 @@
   import type { VideoInfo } from "../bindings/VideoInfo";
   import { channelDetails } from "../channels";
   import { clock } from "../clock.svelte";
+  import { imageSrc } from "../images";
   import {
     formatAge,
     formatClock,
@@ -30,11 +31,13 @@
 
   const site = $derived(siteName(video.extractor, video.webpageUrl));
   const youtube = $derived(video.extractor.startsWith("Youtube"));
+  const thumb = $derived(imageSrc(video.thumbnail));
   let thumbFailed = $state(false);
 
   // ---- the channel: picture and badges arrive a moment after the details (YouTube) ----
   let channel = $state<ChannelDetails | null>(null);
   let avatarFailed = $state(false);
+  const avatar = $derived(imageSrc(channel?.avatar));
 
   $effect(() => {
     let current = true;
@@ -111,8 +114,8 @@
 
 <div class="video">
   <div class="thumb">
-    {#if video.thumbnail && !thumbFailed}
-      <img src={video.thumbnail} alt="" referrerpolicy="no-referrer" onerror={() => (thumbFailed = true)} />
+    {#if thumb && !thumbFailed}
+      <img src={thumb} alt="" onerror={() => (thumbFailed = true)} />
     {:else}
       <Icon name={video.hasVideo ? "video" : "music"} size={40} />
     {/if}
@@ -133,8 +136,8 @@
   {#if video.channel}
     <div class="channel">
       <span class="avatar" aria-hidden="true">
-        {#if channel?.avatar && !avatarFailed}
-          <img src={channel.avatar} alt="" referrerpolicy="no-referrer" onerror={() => (avatarFailed = true)} />
+        {#if avatar && !avatarFailed}
+          <img src={avatar} alt="" onerror={() => (avatarFailed = true)} />
         {:else}
           {initial}
         {/if}

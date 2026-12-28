@@ -64,8 +64,10 @@ technical protection, and it never will.
   password, and the keychain keeps it with the address it was given for, so
   it's never sent to a different proxy, not even when the settings change
   outside Syphra.
-- **Nothing goes around the proxy.** FFmpeg, which yt-dlp hands some downloads
-  to, can only use an http:// proxy. With a SOCKS or https:// one, streams go
+- **Nothing goes around the proxy.** Not even the pictures in the window:
+  Syphra fetches them itself, and the window's content security policy lets it
+  load no picture from the web directly. FFmpeg, which yt-dlp hands some
+  downloads to, can only use an http:// proxy. With a SOCKS or https:// one, streams go
   through yt-dlp's own downloader, FFmpeg is given a proxy address where nothing
   answers, so a download it's still handed fails rather than connecting
   directly, and clips and live recordings, which only FFmpeg makes, wait for an
@@ -103,7 +105,7 @@ technical protection, and it never will.
 | Where | When | What is sent |
 |---|---|---|
 | **The site you download from** | When you fetch a link's details and when you download | yt-dlp's ordinary requests for the page and the media. Your cookies only if you turned them on. Through your proxy, if you set one |
-| **The site's image servers** | While the window shows thumbnails and channel pictures | Ordinary image requests from the window. These don't go through the proxy set in Syphra |
+| **The site's image servers** | While the window shows thumbnails and channel pictures | Requests for those pictures, made by Syphra rather than the window, never with cookies. Only `https` pictures are fetched. Through your proxy, if you set one |
 | **YouTube channel pages** | When a YouTube video's details are shown | A request for the channel's page, to read its picture and verified badge, once per channel and never with cookies |
 | **GitHub** | When Syphra checks for a newer version of itself or of the tools (at startup, unless you turn that off, or when you ask), when it installs a tool, and when you choose **Update** | Requests for the latest release information, the tool's files and Syphra's update file. Through your proxy, if you set one |
 | **GitHub's bug report form**, in your browser | Only when you choose **Report a problem** in Settings › Help | Nothing by itself: the form opens with the versions of Syphra and yt-dlp and your system filled in, and only what you submit there is sent. Nothing about your downloads is in it |

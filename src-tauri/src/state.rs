@@ -12,6 +12,7 @@ use syphra_core::{
     JobUpdate, NetworkOptions, OpenFailure, PasswordPlace, PasswordStore, ProxyAuth, Settings,
     Store, SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
     fsutil::random_id,
+    images::Images,
     job, proxy_auth,
     queue::{FinishSink, UpdateSink},
     sync::{lock, read, write},
@@ -77,6 +78,8 @@ pub struct AppState {
     self_update: Mutex<Option<CancellationToken>>,
     /// The history database couldn't be used as it was at startup.
     pub history_problem: Option<HistoryProblem>,
+    /// The window's pictures, fetched through the proxy (images.rs).
+    pub images: Images,
 }
 
 struct CachedProbe {
@@ -283,6 +286,7 @@ impl AppState {
             app_update: Mutex::new(None),
             self_update: Mutex::new(None),
             history_problem,
+            images: Images::new(),
         };
         Ok((state, finished_rx))
     }

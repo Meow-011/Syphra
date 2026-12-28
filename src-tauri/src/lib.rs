@@ -7,6 +7,7 @@
 mod awake;
 mod commands;
 mod desktop;
+mod images;
 mod logging;
 mod report;
 mod secrets;
@@ -125,6 +126,8 @@ pub fn run() {
         // Rust-side only (update.rs): the webview gets no updater permissions.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(desktop::window_state_plugin())
+        // The window's pictures, through the proxy: images.rs.
+        .register_asynchronous_uri_scheme_protocol(images::SCHEME, images::handle)
         .setup(|app| {
             let (data_dir, log_dir) = data_dirs(app)?;
             app.manage(logging::init(&log_dir));
