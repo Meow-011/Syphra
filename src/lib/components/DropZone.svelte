@@ -5,6 +5,7 @@
   import { compose } from "../compose.svelte";
   import { jobs } from "../jobs.svelte";
   import { settings } from "../settings.svelte";
+  import { dialogOpen } from "../window-input";
   import Icon from "./Icon.svelte";
 
   let dragging = $state(false);
@@ -12,9 +13,10 @@
   let depth = 0;
 
   /** A link from outside. A finished download dragged out of the queue is passing
-   *  over its own window, not coming in. */
+   *  over its own window, not coming in. With a dialog open, the link column is
+   *  behind it: nothing is taken. */
   function carriesLink(event: DragEvent): boolean {
-    if (jobs.draggingOut) return false;
+    if (jobs.draggingOut || dialogOpen()) return false;
     const types = event.dataTransfer?.types ?? [];
     return types.includes("text/uri-list") || types.includes("text/plain");
   }
@@ -41,7 +43,7 @@
     depth = 0;
     dragging = false;
     const data = event.dataTransfer;
-    if (!data || !settings.value || jobs.draggingOut) return;
+    if (!data || !settings.value || jobs.draggingOut || dialogOpen()) return;
     // text/uri-list has one link per line; lines starting with "#" are comments.
     const uris = data
       .getData("text/uri-list")

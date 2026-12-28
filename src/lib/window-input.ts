@@ -71,13 +71,20 @@ export function onZoomWheel(event: WheelEvent): void {
   wheelTotal = 0;
 }
 
+/** A window over the app (Settings, or the question before the first download):
+ *  what's behind it waits until it closes. */
+export function dialogOpen(): boolean {
+  return ui.settingsOpen || compose.consentOpen;
+}
+
 /** The webview's own menu is off. Text fields keep the system's (cut, copy, paste);
- *  selected text gets Copy. Queue rows have their own (JobList.svelte). */
+ *  selected text gets Copy. Queue rows have their own (JobList.svelte). In a
+ *  dialog there's none: the menu would open behind it (Ctrl+C still copies). */
 export function onWindowContextMenu(event: MouseEvent): void {
   if (event.defaultPrevented || isEditable(event.target)) return;
   event.preventDefault();
   const text = window.getSelection()?.toString() ?? "";
-  if (!text.trim()) return;
+  if (!text.trim() || dialogOpen()) return;
   contextMenu.show(
     event.clientX,
     event.clientY,
@@ -88,7 +95,7 @@ export function onWindowContextMenu(event: MouseEvent): void {
 
 /** Ctrl+V with nothing editable focused pastes links too. */
 export function onWindowPaste(event: ClipboardEvent): void {
-  if (event.defaultPrevented || isEditable(event.target) || ui.settingsOpen || compose.consentOpen) return;
+  if (event.defaultPrevented || isEditable(event.target) || dialogOpen()) return;
   const text = event.clipboardData?.getData("text") ?? "";
   if (!text.trim() || !settings.value) return;
   event.preventDefault();
