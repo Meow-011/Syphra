@@ -24,10 +24,17 @@
     if (p?.stage === "extracting" || p?.stage === "installing") return `Installing ${name}…`;
     return `Starting to install ${name}…`;
   });
+  /** What screen readers announce: each step once, not every byte count. */
+  const stepText = $derived.by(() => {
+    const state = tools.installing;
+    if (state?.progress?.stage === "downloading") return `Downloading ${toolText[state.tool].name}…`;
+    return progressText;
+  });
 </script>
 
 {#if report && (missing.length || report.ytDlpOutdated)}
-  <div class={["notice", required.length ? "danger" : "warn"]} role="status">
+  <div class={["notice", required.length ? "danger" : "warn"]}>
+    <p class="sr-only" role="status">{stepText}</p>
     <Icon name="alert" size={18} class="icon" />
     <div class="body">
       {#if required.length}
@@ -46,7 +53,7 @@
       {/if}
 
       {#if tools.installing}
-        <p class="progress"><Icon name="refresh" size={14} class="spin" /> {progressText}</p>
+        <p class="progress" aria-hidden="true"><Icon name="refresh" size={14} class="spin" /> {progressText}</p>
       {:else if autoInstallable.length}
         <p class="text">
           Syphra can install {autoInstallable.length === 1 ? "it" : "them"} for you from the official GitHub releases,

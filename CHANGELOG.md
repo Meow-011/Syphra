@@ -37,6 +37,9 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   Resume on a row, or when a download ends, the focus went back to the top of
   the window. It now stays on the row, or moves to the next one when the row is
   gone.
+- **Screen readers hear each step of a tool install once.** While yt-dlp,
+  FFmpeg or Deno downloaded, the notice was read out again with every new byte
+  count, several times a second. Now each step is announced once.
 
 ### Security
 
