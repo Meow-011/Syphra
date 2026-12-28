@@ -48,7 +48,7 @@ tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 
 # Keeping the computer awake while downloading (a power request, see awake.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_System_Power",
   "Win32_System_Registry",

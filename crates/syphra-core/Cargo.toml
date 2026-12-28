@@ -30,7 +30,7 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 # Free space on a drive (`fsutil::folder_space`), and Ctrl+C for a live
 # recording (`process`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
