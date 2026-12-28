@@ -472,7 +472,12 @@ class ComposeStore {
     clearTimeout(this.#addedTimer);
     this.#addedTimer = setTimeout(() => (this.added = false), 1800);
     // Keep the details so another format can be queued; a paste replaces the link.
-    this.input?.select();
+    // Not while someone is busy elsewhere, as they can be when "Download right
+    // away" ends after they've moved on: typing in another box, or going through
+    // the queue.
+    const active = document.activeElement;
+    const elsewhere = active && active !== document.body && active !== this.input && !active.closest(".dock");
+    if (!elsewhere) this.input?.select();
     // Bring the new row into view (it may be far down the queue), scrolling as little as possible.
     const row = ids[0] ? await findRow(ids[0]) : null;
     row?.scrollIntoView({ behavior: "smooth", block: "nearest" });

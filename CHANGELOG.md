@@ -40,6 +40,9 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 - **Screen readers hear each step of a tool install once.** While yt-dlp,
   FFmpeg or Deno downloaded, the notice was read out again with every new byte
   count, several times a second. Now each step is announced once.
+- **"Download right away" leaves the focus alone.** When it queued a link
+  after you had moved on, typing in another box or going through the queue, it
+  pulled the focus back to the link box.
 
 ### Security
 
