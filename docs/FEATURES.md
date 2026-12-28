@@ -13,6 +13,7 @@ says where to click.
 - [Formats](#formats)
 - [More options](#more-options)
 - [Playlists](#playlists)
+- [Live streams and premieres](#live-streams-and-premieres)
 - [The queue](#the-queue)
 - [Finished downloads and history](#finished-downloads-and-history)
 - [Files and folders](#files-and-folders)
@@ -258,7 +259,7 @@ Syphra runs three free tools:
 
 - **A new Syphra.** When Syphra starts, it asks GitHub for its newest published
   release. If that's newer than yours, the status bar says so, for example
-  "Syphra 1.2.0 is available", with **Update**. The × beside it hides the notice
+  "Syphra 2.0.0 is available", with **Update**. The × beside it hides the notice
   until Syphra starts again. Settings › About shows the same, with
   **What's new**, which opens the release notes in your browser, and
   **Check again**.
@@ -275,7 +276,9 @@ Syphra runs three free tools:
   slip in a changed file or an older release.
 - **Nothing installs by itself.** Syphra updates only when you choose
   **Update**. If downloads are running, it asks first: they pause, keeping what
-  they've downloaded, and you resume them once the new version is open.
+  they've downloaded, and continue once the new version is open if "Resume
+  unfinished downloads automatically" is on, or wait for you. A live recording
+  is stopped and saved.
 - **Builds from source** don't update themselves. Their notice says **Get it**
   and opens the release page instead.
 - **Only real releases count.** Drafts and test builds are never announced.
@@ -307,7 +310,8 @@ Syphra runs three free tools:
   password**. Changing the address forgets it. Nothing goes around the proxy:
   FFmpeg, which yt-dlp hands some downloads to, can only use an http:// proxy, so
   with any other kind, streams go through yt-dlp's own downloader, and clips (a
-  time range, which only FFmpeg cuts) wait for an http:// proxy.
+  time range, which only FFmpeg cuts) and live recordings (which only FFmpeg
+  makes) wait for an http:// proxy.
 - **Bot checks.** When YouTube, or another site, asks you to confirm you're not a
   bot, or says it's had too many requests from your connection, Syphra waits and
   tries again by itself up to three times, after 5, 10 and 20 seconds (not when

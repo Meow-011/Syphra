@@ -23,15 +23,15 @@ code is organized is in [Architecture](ARCHITECTURE.md).
 
 ## Requirements
 
-- **Rust** stable, 1.92 or newer
-- **Node.js** 22 or newer
+- **Rust** stable, 1.94 or newer
+- **Node.js** 22.12 or newer
 - The platform tools Tauri needs: on Windows, the Microsoft C++ Build Tools and
   WebView2; on macOS, the Xcode Command Line Tools. See
   [Tauri's prerequisites](https://tauri.app/start/prerequisites/).
 - On Linux, Tauri's libraries. On Ubuntu:
 
   ```sh
-  sudo apt install libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+  sudo apt install build-essential libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
   ```
 
 - Only to write the license file again after changing dependencies:

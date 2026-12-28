@@ -68,7 +68,8 @@ technical protection, and it never will.
   to, can only use an http:// proxy. With a SOCKS or https:// one, streams go
   through yt-dlp's own downloader, FFmpeg is given a proxy address where nothing
   answers, so a download it's still handed fails rather than connecting
-  directly, and clips, which only FFmpeg cuts, aren't offered.
+  directly, and clips and live recordings, which only FFmpeg makes, wait for an
+  http:// proxy.
 - **Links can't become commands.** yt-dlp is started with an argument list, never
   through a shell, always with `--ignore-config`, and with the link after `--`.
   Links that start with `-` are refused.
@@ -105,6 +106,7 @@ technical protection, and it never will.
 | **The site's image servers** | While the window shows thumbnails and channel pictures | Ordinary image requests from the window. These don't go through the proxy set in Syphra |
 | **YouTube channel pages** | When a YouTube video's details are shown | A request for the channel's page, to read its picture and verified badge, once per channel and never with cookies |
 | **GitHub** | When Syphra checks for a newer version of itself or of the tools (at startup, unless you turn that off, or when you ask), when it installs a tool, and when you choose **Update** | Requests for the latest release information, the tool's files and Syphra's update file. Through your proxy, if you set one |
+| **GitHub's bug report form**, in your browser | Only when you choose **Report a problem** in Settings › Help | Nothing by itself: the form opens with the versions of Syphra and yt-dlp and your system filled in, and only what you submit there is sent. Nothing about your downloads is in it |
 | **SponsorBlock** (`sponsor.ajay.app`) | Only for YouTube videos, and only when you choose to mark or remove sponsored segments | The first four characters of a hash of the video's ID, which many videos share, so the service can't tell which video you're downloading |
 
 Nothing about you is sent beyond what any connection reveals, such as your IP
@@ -119,7 +121,7 @@ address. There is no Syphra server: nothing is ever sent to the developers.
 | The proxy address you entered, with any user name in it, and where your `cookies.txt` is | In the settings, as plain text |
 | The proxy's password | In the system's keychain. Only where none can be used, such as a Linux desktop without a Secret Service, does it stay in the proxy address in the settings, as plain text |
 | The tools Syphra installed | `bin/` in the app data folder |
-| Downloads in progress | `jobs/` in the app data folder, removed when each download finishes or is cancelled |
+| Downloads in progress | `jobs/` in the app data folder, removed when each download finishes or is cancelled. One that couldn't be moved into its folder stays there until **Save again** moves it or it's removed |
 
 The clipboard is read only when you press **Paste**, or when you come back to
 Syphra while "Suggest copied links" is on. Only links are taken from it, and

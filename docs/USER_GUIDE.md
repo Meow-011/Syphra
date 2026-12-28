@@ -12,6 +12,7 @@ Mac, use ⌘ instead.
 - [2. Choose what you'll get](#2-choose-what-youll-get)
 - [3. Download](#3-download)
 - [Playlists](#playlists)
+- [Live streams and premieres](#live-streams-and-premieres)
 - [Following the queue](#following-the-queue)
 - [Finished downloads](#finished-downloads)
 - [When a download fails](#when-a-download-fails)
@@ -185,11 +186,13 @@ longer list.
 
 ## Updating Syphra
 
-When a new version is out, the status bar says so, for example "Syphra 1.2.0 is
+When a new version is out, the status bar says so, for example "Syphra 2.0.0 is
 available". Choose **Update**: Syphra downloads the new version, checks its
 signature and installs it, then opens again. While it downloads you can press
 **Cancel**. If downloads are running, Syphra asks first, since they pause while
-it updates; resume them once the new version is open. On Windows the installer
+it updates and a recording is stopped and saved. The downloads continue once the
+new version is open if **Resume unfinished downloads automatically** is on;
+otherwise resume them yourself. On Windows the installer
 shows its progress for a moment, and on Linux a `.deb` or `.rpm` asks for your
 password. If you built Syphra yourself, the notice says **Get it** and opens the
 release page instead.
@@ -241,8 +244,9 @@ to.
   password to your system's keychain and shows the address without it, with
   **Forget the password** beside it. On macOS, the Keychain may ask once after an
   update whether Syphra may use it: choose **Always Allow**. Clips (a time range)
-  need an http:// proxy: FFmpeg, which cuts them, can't use the other kinds, and
-  Syphra won't let it connect around the proxy.
+  and live recordings need an http:// proxy: FFmpeg, which cuts clips and
+  records streams, can't use the other kinds, and Syphra won't let it connect
+  around the proxy.
 
 ### Help, Legal & privacy, About
 

@@ -7,7 +7,7 @@ version = "1.2.0"
 authors = ["Meow-011"]
 license = "GPL-3.0-or-later"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94"
 repository = "https://github.com/Meow-011/Syphra"
 
 [profile.release]
