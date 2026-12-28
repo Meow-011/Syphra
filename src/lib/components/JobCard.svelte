@@ -91,9 +91,21 @@
   let confirmButton = $state<HTMLButtonElement>();
   let row = $state<HTMLElement>();
 
-  // The question takes the focus, so Enter answers it and Esc keeps the download.
+  /** The question has had the focus since it was asked. */
+  let questionFocused = false;
+
+  // The question takes the focus when it's asked, so Enter answers it and Esc
+  // keeps the download. When the row draws it again (running, then paused), it
+  // takes the focus back only if that went with the old one, never from elsewhere.
   $effect(() => {
-    if (confirming) confirmButton?.focus();
+    if (!confirming) {
+      questionFocused = false;
+      return;
+    }
+    if (!confirmButton) return;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (!questionFocused || lost) confirmButton.focus();
+    questionFocused = true;
   });
 
   function keep() {

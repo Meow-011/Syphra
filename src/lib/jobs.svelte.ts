@@ -130,6 +130,9 @@ export interface Undo {
   title: string | null;
 }
 
+/** Where the row can ask before cancelling (JobCard.svelte). */
+const ASKS_BEFORE_CANCEL: ReadonlySet<JobStatus> = new Set(["running", "paused"]);
+
 /** Cancelling deletes what's downloaded so far: worth asking first when there is some.
  *  A paused download may have kept files from an earlier session, so it always asks. */
 function cancelNeedsConfirm(view: JobView): boolean {
@@ -299,7 +302,11 @@ class JobStore {
         if (view.job.status !== "running" && view.job.id in this.stopping) {
           delete this.stopping[view.job.id];
         }
-        if (this.confirmCancel === view.job.id && !isActive(view.job)) this.confirmCancel = null;
+        // The question shows on running and paused rows only: one that finished,
+        // or went back to waiting, has no question left to answer.
+        if (this.confirmCancel === view.job.id && !ASKS_BEFORE_CANCEL.has(view.job.status)) {
+          this.confirmCancel = null;
+        }
         this.announce(view);
         this.place(view);
         this.scheduleCounts();
