@@ -5,10 +5,11 @@
 //! A password typed into the address (`http://name:password@host:port`) moves to
 //! the store when the settings are saved, and one already in the settings moves
 //! when Syphra starts. Where no store can be used, it stays in the address, as it
-//! always did. Changing the proxy's address forgets its password, so it's never
-//! sent to a different proxy.
+//! always did. Changing the proxy's address forgets its password, and the store
+//! keeps it with the address it belongs to, so it's never sent to a different
+//! proxy, even when the settings change without Syphra.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use url::Url;
 
@@ -128,9 +129,28 @@ fn identity(proxy: &str) -> Option<String> {
     Url::parse(&bare).ok().map(String::from)
 }
 
+/// What the credential store holds: the password, with the proxy it belongs to
+/// (its [`identity`]). Syphra 1.2 and earlier kept the password alone.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    proxy: String,
+    password: String,
+}
+
+impl Kept {
+    fn encode(proxy: &str, password: &str) -> String {
+        serde_json::json!({ "proxy": proxy, "password": password }).to_string()
+    }
+
+    fn decode(secret: &str) -> Option<Self> {
+        serde_json::from_str(secret).ok()
+    }
+}
+
 /// Keep `password` in `store`. Where that fails, it stays in the address.
 fn keep(bare: String, full: &str, password: &str, store: &dyn PasswordStore) -> ProxyAuth {
-    match store.set(password) {
+    let owner = identity(&bare).unwrap_or_else(|| bare.clone());
+    match store.set(&Kept::encode(&owner, password)) {
         Ok(()) => ProxyAuth {
             stored: Some(bare),
             effective: Some(full.to_owned()),
@@ -157,7 +177,7 @@ fn delete_kept(current: &ProxyAuth, store: &dyn PasswordStore) {
 
 /// The proxy when Syphra starts: a password in the settings moves to `store` (the
 /// caller saves the new `stored`), and the one in `store` goes into the address
-/// runs use.
+/// runs use, if it belongs to that proxy.
 pub fn load(stored: Option<&str>, store: &dyn PasswordStore) -> ProxyAuth {
     let Some(proxy) = trimmed(stored) else {
         return ProxyAuth::default();
@@ -166,15 +186,44 @@ pub fn load(stored: Option<&str>, store: &dyn PasswordStore) -> ProxyAuth {
         return keep(bare, proxy, &password, store);
     }
     match store.get() {
-        Ok(Some(password)) => ProxyAuth {
-            stored: Some(proxy.to_owned()),
-            effective: Some(join_password(proxy, &password)),
-            place: PasswordPlace::Keychain,
+        Ok(Some(secret)) => match kept_for(proxy, secret, store) {
+            Some(password) => ProxyAuth {
+                stored: Some(proxy.to_owned()),
+                effective: Some(join_password(proxy, &password)),
+                place: PasswordPlace::Keychain,
+            },
+            None => ProxyAuth::plain(Some(proxy)),
         },
         Ok(None) => ProxyAuth::plain(Some(proxy)),
         Err(e) => {
             tracing::warn!(error = %e, "cannot read the proxy's password from the credential store");
             ProxyAuth::plain(Some(proxy))
+        }
+    }
+}
+
+/// The password in `secret`, what `store` holds, if it belongs to `proxy`.
+fn kept_for(proxy: &str, secret: String, store: &dyn PasswordStore) -> Option<String> {
+    let owner = identity(proxy);
+    match Kept::decode(&secret) {
+        Some(kept) if owner.as_deref() == Some(kept.proxy.as_str()) => Some(kept.password),
+        // The settings were changed without Syphra, or forgetting the password
+        // failed: it isn't sent to a proxy it wasn't given for.
+        Some(_) => {
+            tracing::warn!(
+                "the proxy's password in the credential store is for another proxy; not using it"
+            );
+            None
+        }
+        // Kept by Syphra 1.2 or earlier, for the proxy then in the settings,
+        // which is still this one: it's tied to it from now on.
+        None => {
+            if let Some(owner) = owner
+                && let Err(e) = store.set(&Kept::encode(&owner, &secret))
+            {
+                tracing::warn!(error = %e, "could not update the proxy's password in the credential store");
+            }
+            Some(secret)
         }
     }
 }
@@ -248,8 +297,10 @@ mod tests {
             }
         }
 
+        /// The password held, without the proxy it belongs to.
         fn kept(&self) -> Option<String> {
-            self.password.lock().unwrap().clone()
+            let secret = self.password.lock().unwrap().clone()?;
+            Some(Kept::decode(&secret).map_or(secret, |kept| kept.password))
         }
     }
 
@@ -258,7 +309,7 @@ mod tests {
             if self.broken {
                 return Err("no store".into());
             }
-            Ok(self.kept())
+            Ok(self.password.lock().unwrap().clone())
         }
 
         fn set(&self, password: &str) -> Result<(), String> {
@@ -384,6 +435,42 @@ mod tests {
         let auth = save(&none, Some("http://ann:three@host"), &store);
         assert_eq!(save(&auth, Some("  "), &store), ProxyAuth::default());
         assert_eq!(store.kept(), None);
+    }
+
+    #[test]
+    fn a_kept_password_goes_only_to_its_own_proxy() {
+        let store = Memory::default();
+        let auth = save(
+            &ProxyAuth::default(),
+            Some("http://ann:s3cret@host:3128"),
+            &store,
+        );
+        assert_eq!(auth.place, PasswordPlace::Keychain);
+        // The settings changed without Syphra (or forgetting it failed): another
+        // proxy doesn't get the password.
+        let elsewhere = "http://ann@elsewhere:3128";
+        assert_eq!(
+            load(Some(elsewhere), &store),
+            ProxyAuth::plain(Some(elsewhere))
+        );
+        // Its own does, however it's written.
+        assert_eq!(
+            load(Some("HTTP://ann@HOST:3128/"), &store)
+                .effective
+                .as_deref(),
+            Some("HTTP://ann:s3cret@HOST:3128/")
+        );
+
+        // One kept by Syphra 1.2 or earlier, the password alone, belongs to the
+        // proxy in the settings, and is tied to it from then on.
+        let old = Memory::holding("legacy");
+        let auth = load(Some("http://ann@host"), &old);
+        assert_eq!(auth.effective.as_deref(), Some("http://ann:legacy@host"));
+        assert_eq!(old.kept().as_deref(), Some("legacy"));
+        assert_eq!(
+            load(Some("http://ann@other"), &old),
+            ProxyAuth::plain(Some("http://ann@other"))
+        );
     }
 
     #[test]

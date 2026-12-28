@@ -61,7 +61,9 @@ technical protection, and it never will.
   Secret Service on Linux, and the settings keep the address without it. yt-dlp
   gets the proxy through its environment, not its command line, which other
   programs on the computer can read. Changing the proxy address forgets the
-  password, so it's never sent to a different proxy.
+  password, and the keychain keeps it with the address it was given for, so
+  it's never sent to a different proxy, not even when the settings change
+  outside Syphra.
 - **Nothing goes around the proxy.** FFmpeg, which yt-dlp hands some downloads
   to, can only use an http:// proxy. With a SOCKS or https:// one, streams go
   through yt-dlp's own downloader, FFmpeg is given a proxy address where nothing
