@@ -8,7 +8,7 @@
 
 ## Checks
 
-- [ ] `npm run check`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass
+- [ ] `npm run check`, `npm test`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass
 - [ ] Interface text keeps to the [writing and design rules](https://github.com/Meow-011/Syphra/blob/main/docs/DEVELOPMENT.md#writing-and-design-rules): English, plain words, no em dashes
 - [ ] Tried in the app on: <!-- Windows, macOS, Linux -->
 - [ ] If users will notice it: the docs are updated, with a line under **Unreleased** in `CHANGELOG.md`

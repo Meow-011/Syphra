@@ -61,7 +61,7 @@ says how to report one privately.
    flat black and red, without glow, shadows or gradients, and sections sit on
    the page rather than in boxes.
 4. **Run the checks CI runs**, listed in [Commands](docs/DEVELOPMENT.md#commands):
-   `npm run check`, `cargo fmt --all --check`,
+   `npm run check`, `npm test`, `cargo fmt --all --check`,
    `cargo clippy --workspace --all-targets -- -D warnings` and
    `cargo test --workspace`. If you change a Rust type the interface uses,
    commit the TypeScript bindings the tests write again. If you add, remove or

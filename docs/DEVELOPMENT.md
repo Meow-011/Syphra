@@ -11,6 +11,7 @@ code is organized is in [Architecture](ARCHITECTURE.md).
 - [Building from source](#building-from-source)
 - [Commands](#commands)
 - [Trying the engine without the window](#trying-the-engine-without-the-window)
+- [Interface tests](#interface-tests)
 - [Keeping test data apart](#keeping-test-data-apart)
 - [Working from a OneDrive folder](#working-from-a-onedrive-folder)
 - [CI](#ci)
@@ -69,6 +70,7 @@ The installers end up under `target/release/bundle/`. They aren't signed; see
 |---|---|
 | `npm run tauri dev` | Runs the app in development mode, reloading the interface as you edit |
 | `npm run check` | Type-checks the interface (svelte-check) |
+| `npm test` | Tests the interface (see [Interface tests](#interface-tests)) |
 | `npm run build` | Builds the interface into `dist/` |
 | `cargo test -p syphra-core` | Tests the engine, and writes the TypeScript bindings again |
 | `npm run bindings` | Writes only the TypeScript bindings again |
@@ -95,6 +97,28 @@ folder.
 
 Set `RUST_LOG=syphra_core=debug` to see every line yt-dlp prints. The same
 variable sets the level of the app's log files.
+
+## Interface tests
+
+`npm test` runs [Vitest](https://vitest.dev/) twice over:
+
+- **`*.test.ts`**: plain TypeScript (formatting, options, error texts) in Node.
+- **`*.browser.test.ts`**: components rendered in a real browser and driven
+  through [Playwright](https://playwright.dev/). Its clicks and key presses are
+  input events like a person's, not `element.click()` calls from a script, so
+  they catch what scripted clicks miss. A checkbox whose click handler called
+  `preventDefault()` looked right to a scripted click and wrong to a real one;
+  `PlaylistPicker.browser.test.ts` keeps it fixed.
+
+Install the browser once before the first run:
+
+```sh
+npx playwright install --only-shell chromium
+```
+
+CI runs the browser tests in WebKit as well, since Syphra's window is WebKit on
+macOS and Linux. To do the same locally, run `npx playwright install webkit`
+and set `SYPHRA_TEST_WEBKIT=1`.
 
 ## Keeping test data apart
 
@@ -128,11 +152,12 @@ target-dir = "C:/Users/<your user name>/AppData/Local/syphra-dev/target"
 request that changes more than the documentation, on Linux, Windows and macOS:
 
 1. Type-checks the interface and builds it.
-2. Checks Rust formatting (`cargo fmt --check`).
-3. Runs Clippy with warnings as errors.
-4. Runs every test.
-5. Checks that the TypeScript bindings match the Rust code.
-6. Checks that `THIRD-PARTY-LICENSES.txt` covers the libraries in the lock files.
+2. Runs the interface tests, in Chromium and WebKit (Linux only).
+3. Checks Rust formatting (`cargo fmt --check`).
+4. Runs Clippy with warnings as errors.
+5. Runs every Rust test.
+6. Checks that the TypeScript bindings match the Rust code.
+7. Checks that `THIRD-PARTY-LICENSES.txt` covers the libraries in the lock files.
 
 Changes to Markdown files, `docs/` and `img/` alone don't start it.
 

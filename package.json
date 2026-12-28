@@ -16,6 +16,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
     "tauri": "tauri",
     "bindings": "cargo test -p syphra-core export_bindings",
     "licenses": "node scripts/third-party-licenses.mjs"
@@ -25,10 +26,14 @@
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tauri-apps/cli": "^2.13.1",
     "@tsconfig/svelte": "^5.0.9",
+    "@vitest/browser-playwright": "^5.1.2",
+    "playwright": "^1.66.1",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "vitest-browser-svelte": "^3.1.0"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans-thai": "^6.0.0",

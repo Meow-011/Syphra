@@ -16,3 +16,6 @@ desktop.ini
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# test runs (Vitest screenshots of failures)
+.vitest/

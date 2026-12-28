@@ -54,6 +54,16 @@ jobs:
       - name: Type-check the frontend
         run: npm run check
 
+      # Real clicks in Chromium and in WebKit, the engine of Syphra's window on
+      # macOS and Linux (vitest.config.ts adds WebKit when CI is set).
+      - name: Install the browsers for the frontend tests
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps --only-shell chromium webkit
+
+      - name: Frontend tests
+        if: runner.os == 'Linux'
+        run: npm test
+
       # tauri::generate_context! embeds dist/, so it must exist before cargo builds the app.
       - name: Build the frontend
         run: npm run build
