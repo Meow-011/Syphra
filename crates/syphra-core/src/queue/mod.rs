@@ -586,8 +586,10 @@ impl JobManager {
         })
     }
 
-    /// App exit: stop scheduling and pause running jobs, keeping their partial
-    /// files so they continue next time. Live recordings are ended and saved
+    /// App exit: stop scheduling and stop running jobs, keeping their partial
+    /// files. They are stored as waiting, so the next start continues them, or
+    /// pauses them, as "Resume unfinished downloads automatically" says
+    /// ([`restore`](Self::restore)). Live recordings are ended and saved
     /// instead: a stream can't be picked up where it was. Synchronous: the
     /// process is about to end.
     pub fn shutdown(&self) {
@@ -603,7 +605,7 @@ impl JobManager {
             live.stop.stop(StopReason::Pause);
             paused.push(id.clone());
             if let Ok(Some(mut job)) = self.inner.store.get_job(id) {
-                job.status = JobStatus::Paused;
+                job.status = JobStatus::Queued;
                 job.updated_at = now;
                 let _ = self.inner.store.save_job(&job);
             }
@@ -615,8 +617,16 @@ impl JobManager {
     /// still running stop where they are, even a recording being moved into its
     /// folder, and keep their files for next time.
     pub fn abandon(&self) {
-        for live in self.lock().live.values() {
+        let mut state = self.lock();
+        let mut stopped = Vec::new();
+        for (id, live) in &state.live {
             live.stop.stop(StopReason::Abandon);
+            stopped.push(id.clone());
+        }
+        for id in stopped {
+            if !state.paused_for_exit.contains(&id) {
+                state.paused_for_exit.push(id);
+            }
         }
     }
 
@@ -903,7 +913,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn closing_saves_recordings_and_pauses_the_rest() {
+    async fn closing_saves_recordings_and_stops_the_rest() {
         let (m, _updates, _finishes, _max, _tmp) = setup_full(2);
         let ids = ids(m
             .enqueue(vec![live_job("rec"), live_job("wait"), new_job("a")])
@@ -912,8 +922,9 @@ mod tests {
         m.shutdown();
         wait_for(|| m.running_count() == 0).await;
         assert_eq!(status(&m, &ids[0]), JobStatus::Completed);
-        assert_eq!(status(&m, &ids[1]), JobStatus::Paused);
-        assert_eq!(status(&m, &ids[2]), JobStatus::Paused);
+        // Stored as waiting, for the next start to continue or pause.
+        assert_eq!(status(&m, &ids[1]), JobStatus::Queued);
+        assert_eq!(status(&m, &ids[2]), JobStatus::Queued);
         // Not closing after all: what was paused goes on; the recording stays saved.
         m.reopen();
         wait_for(|| {
@@ -1177,8 +1188,9 @@ mod tests {
         let long = m.enqueue(vec![new_job("long")]).unwrap()[0].id.clone();
         wait_for(|| status(&m, &long) == JobStatus::Running).await;
         m.shutdown();
-        assert_eq!(status(&m, &long), JobStatus::Paused);
+        assert_eq!(status(&m, &long), JobStatus::Queued);
         wait_for(|| m.running_count() == 0).await;
+        assert_eq!(status(&m, &long), JobStatus::Queued);
         // Nothing starts while the app is on its way out.
         let waiting = m.enqueue(vec![new_job("ok")]).unwrap()[0].id.clone();
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1206,6 +1218,25 @@ mod tests {
         assert_eq!(status(&m, &long), JobStatus::Paused);
         assert!(m.owns_dir(&long));
         assert!(!m.owns_dir(&id));
+    }
+
+    #[tokio::test]
+    async fn downloads_stopped_by_closing_continue_as_the_setting_says() {
+        for resume in [false, true] {
+            let (m, _updates, _max_running, _tmp) = setup(1);
+            let id = m.enqueue(vec![new_job("long")]).unwrap()[0].id.clone();
+            wait_for(|| status(&m, &id) == JobStatus::Running).await;
+            m.shutdown();
+            wait_for(|| m.running_count() == 0).await;
+            // What the next start does with the same history.
+            assert_eq!(m.restore(resume).unwrap(), 1);
+            let expected = if resume {
+                JobStatus::Queued
+            } else {
+                JobStatus::Paused
+            };
+            assert_eq!(status(&m, &id), expected, "resume: {resume}");
+        }
     }
 
     #[tokio::test]

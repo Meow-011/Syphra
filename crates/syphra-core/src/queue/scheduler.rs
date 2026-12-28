@@ -125,9 +125,15 @@ impl JobManager {
         let view = {
             let mut state = self.lock();
             let last = state.live.remove(id).and_then(|l| l.progress);
+            // Stopped by closing Syphra: stored as waiting, as `shutdown` left it,
+            // so the next start continues it if the settings say so.
+            let exiting = state.shutting_down && state.paused_for_exit.iter().any(|p| p == id);
             match self.inner.store.get_job(id) {
                 Ok(Some(mut job)) => {
                     apply_outcome(&mut job, outcome, now_ms());
+                    if exiting && job.status == JobStatus::Paused {
+                        job.status = JobStatus::Queued;
+                    }
                     let mut progress = None;
                     if !finished && let Some(p) = last {
                         state.paused_at.insert(id.to_owned(), p.clone());
