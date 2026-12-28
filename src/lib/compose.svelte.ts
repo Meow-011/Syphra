@@ -14,7 +14,7 @@ import type { SyphraError } from "./bindings/SyphraError";
 import { disk } from "./disk.svelte";
 import { isActive, jobs } from "./jobs.svelte";
 import { isLiveStatus, plural } from "./messages";
-import { estimatedBytes, fileNumberWidth, formatSummary } from "./options";
+import { CLIP_PROXY_ERROR, estimatedBytes, fileNumberWidth, formatSummary } from "./options";
 import { shortcut } from "./platform";
 import { settings } from "./settings.svelte";
 import { tools } from "./tools.svelte";
@@ -113,6 +113,7 @@ class ComposeStore {
       if (!this.info) return this.fetching ? "Fetching details…" : "Couldn't fetch details";
       if (this.isLive) return "Live streams aren't supported yet";
       if (this.playlist && this.selectedCount === 0) return "Select at least one video";
+      if (this.trimError === CLIP_PROXY_ERROR) return "Clips need an http:// proxy";
       if (this.trimError) return "Fix the time range first";
     }
     if (!settings.destDir) return "Choose a download folder first";

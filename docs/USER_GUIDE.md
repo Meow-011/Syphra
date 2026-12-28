@@ -223,7 +223,9 @@ to.
   write it in once, as in `http://name:password@host:port`: Syphra moves the
   password to your system's keychain and shows the address without it, with
   **Forget the password** beside it. On macOS, the Keychain may ask once after an
-  update whether Syphra may use it: choose **Always Allow**.
+  update whether Syphra may use it: choose **Always Allow**. Clips (a time range)
+  need an http:// proxy: FFmpeg, which cuts them, can't use the other kinds, and
+  Syphra won't let it connect around the proxy.
 
 ### Help, Legal & privacy, About
 

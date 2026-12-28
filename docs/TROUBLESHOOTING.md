@@ -34,6 +34,7 @@ yt-dlp's own message.
 | **"This video is for channel members only"** | It needs a member's account | Use cookies from a browser signed in to an account that is a member |
 | **"Couldn't read the browser's cookies"** | On Windows, recent Chrome, Edge and other Chromium browsers encrypt cookies in a way yt-dlp can't read, and some browsers lock them while they're open | Close the browser and try again. If that doesn't help, switch to **Firefox**, or export a `cookies.txt` file with a browser extension and choose **From a cookies.txt file** |
 | **"Couldn't connect through the proxy"** | The proxy address is wrong, or the proxy is down | Check the address in Settings › Network & cookies, or clear it if you don't use a proxy |
+| **"Clips need an http:// proxy"** | Clips are cut by FFmpeg, which can only use an http:// proxy. Through a SOCKS or https:// proxy it would connect to the site directly, so Syphra doesn't let it | Download the whole video, or use an http:// proxy in Settings › Network & cookies |
 | **"This video isn't available in your country"** | The uploader has limited where the video can be watched | Nothing in Syphra can change that. If you normally reach the site through a proxy, check it in Network & cookies |
 
 ## Links and videos

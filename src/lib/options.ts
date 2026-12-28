@@ -72,6 +72,18 @@ export function formatSummary(options: DownloadOptions, video: VideoInfo | null)
   return parts.join(" · ");
 }
 
+/** Whether FFmpeg, which cuts clips, can use the proxy (true without one). It
+ *  reads only http:// proxies; through any other it would reach the site
+ *  directly, so Syphra won't cut clips then (`ffmpeg_can_use_proxy` in Rust). */
+export function ffmpegCanUseProxy(proxy: string | null | undefined): boolean {
+  const p = proxy?.trim();
+  return !p || p.startsWith("http://");
+}
+
+/** Shown under the time range, and blocks Download, when the proxy rules clips out. */
+export const CLIP_PROXY_ERROR =
+  "Clips are cut by FFmpeg, which only works with http:// proxies. Download the whole video, or switch to an http:// proxy in Settings › Network & cookies.";
+
 /** How many digits a playlist's file numbers get, from its last number: "01" or
  *  "001" and so on. At most five, what Rust accepts (MAX_FILE_NUMBER_WIDTH in
  *  options.rs); more and the whole playlist would be refused. */

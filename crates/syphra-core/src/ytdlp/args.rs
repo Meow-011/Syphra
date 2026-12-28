@@ -141,6 +141,20 @@ pub struct JobPaths<'a> {
     pub temp_dir: &'a Path,
 }
 
+/// What the network settings add to one download run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NetworkArgs<'a> {
+    /// Cookie arguments for this run (`network::cookie_args`).
+    pub cookies: &'a [OsString],
+    /// The proxy is one FFmpeg can't use (`NetworkOptions::ffmpeg_can_use_proxy`).
+    pub ffmpeg_cant_use_proxy: bool,
+}
+
+/// A proxy for FFmpeg where nothing answers (port 9, discard), when the real one
+/// is of a kind it can't use: a download handed to FFmpeg then fails instead of
+/// connecting to the site directly.
+const NO_FFMPEG_PROXY: &str = "http://127.0.0.1:9";
+
 /// Options every invocation gets, so behaviour doesn't depend on the user's setup.
 fn base_args(tools: &Toolchain) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
@@ -275,11 +289,11 @@ pub fn download_args(
     playlist_item: Option<u32>,
     options: &DownloadOptions,
     prefs: DownloadPrefs,
-    network: &[OsString],
+    network: NetworkArgs<'_>,
     paths: JobPaths<'_>,
 ) -> Vec<OsString> {
     let mut args = base_args(tools);
-    args.extend_from_slice(network);
+    args.extend_from_slice(network.cookies);
     if let (Source::Url(_), Some(item)) = (source, playlist_item) {
         // Later options win over base_args' --no-playlist.
         args.extend([
@@ -297,14 +311,24 @@ pub fn download_args(
             "0.25",
             "--match-filters",
             "!is_live",
-            // When ffmpeg does the downloading (time ranges, some streams) it has no
-            // network timeout of its own, and a server that stops answering would
-            // hang the job forever. Give up after 30 s without data instead.
-            "--downloader-args",
-            "ffmpeg_i:-rw_timeout 30000000",
         ]
         .map(OsString::from),
     );
+    // When ffmpeg does the downloading (time ranges, some streams) it has no
+    // network timeout of its own, and a server that stops answering would hang
+    // the job forever. Give up after 30 s without data instead.
+    let mut ffmpeg_input = String::from("ffmpeg_i:-rw_timeout 30000000");
+    if network.ffmpeg_cant_use_proxy {
+        // FFmpeg would go around a SOCKS or https:// proxy. Streams go to
+        // yt-dlp's own downloader, which uses it, and what still reaches FFmpeg
+        // (a stream feature the native downloader lacks) fails at a dead proxy
+        // instead. Time ranges, which only FFmpeg cuts, are refused before
+        // this, in job.rs.
+        args.extend(["--downloader", "dash,m3u8:native"].map(OsString::from));
+        ffmpeg_input.push_str(" -http_proxy ");
+        ffmpeg_input.push_str(NO_FFMPEG_PROXY);
+    }
+    args.extend([OsString::from("--downloader-args"), ffmpeg_input.into()]);
 
     let mut home = OsString::from("home:");
     home.push(paths.out_dir);
@@ -499,7 +523,10 @@ mod tests {
                 None,
                 &DownloadOptions::default(),
                 DownloadPrefs::default(),
-                &network,
+                NetworkArgs {
+                    cookies: &network,
+                    ..NetworkArgs::default()
+                },
                 paths(),
             ),
         ] {
@@ -517,7 +544,7 @@ mod tests {
             None,
             &DownloadOptions::default(),
             DownloadPrefs::default(),
-            &[],
+            NetworkArgs::default(),
             paths(),
         ));
         // The default video preset embeds a cover, so it needs a container for one.
@@ -533,7 +560,7 @@ mod tests {
             Some(3),
             &DownloadOptions::default(),
             DownloadPrefs::default(),
-            &[],
+            NetworkArgs::default(),
             paths(),
         ));
         let no = args.iter().position(|a| a == "--no-playlist").unwrap();
@@ -541,6 +568,43 @@ mod tests {
         assert!(yes > no, "the later option wins");
         assert!(has_pair(&args, "--playlist-items", "3"));
         assert_eq!(args.last().map(String::as_str), Some(url.as_str()));
+    }
+
+    #[test]
+    fn ffmpeg_never_goes_around_the_proxy() {
+        let url = Url::parse("https://example.com/v").unwrap();
+        let run = |ffmpeg_cant_use_proxy| {
+            strings(&download_args(
+                &tools(),
+                Source::Url(&url),
+                None,
+                &DownloadOptions::default(),
+                DownloadPrefs::default(),
+                NetworkArgs {
+                    cookies: &[],
+                    ffmpeg_cant_use_proxy,
+                },
+                paths(),
+            ))
+        };
+        let usable = run(false);
+        assert!(has_pair(
+            &usable,
+            "--downloader-args",
+            "ffmpeg_i:-rw_timeout 30000000"
+        ));
+        assert!(!usable.contains(&"--downloader".to_owned()));
+
+        let socks = run(true);
+        assert!(has_pair(&socks, "--downloader", "dash,m3u8:native"));
+        // One --downloader-args: a second ffmpeg_i would replace the first.
+        let ffmpeg: Vec<_> = socks.iter().filter(|a| *a == "--downloader-args").collect();
+        assert_eq!(ffmpeg.len(), 1);
+        assert!(has_pair(
+            &socks,
+            "--downloader-args",
+            "ffmpeg_i:-rw_timeout 30000000 -http_proxy http://127.0.0.1:9"
+        ));
     }
 
     #[test]
@@ -555,7 +619,7 @@ mod tests {
             Some(2),
             &options,
             DownloadPrefs::default(),
-            &[],
+            NetworkArgs::default(),
             paths(),
         ));
         assert_eq!(args[args.len() - 2], "--load-info-json");
@@ -591,7 +655,7 @@ mod tests {
             None,
             &options,
             DownloadPrefs::default(),
-            &[],
+            NetworkArgs::default(),
             paths(),
         ));
         assert!(has_pair(
@@ -629,7 +693,7 @@ mod tests {
             None,
             &clip,
             DownloadPrefs::default(),
-            &[],
+            NetworkArgs::default(),
             paths(),
         ));
         assert!(has_pair(&args, "--download-sections", "*83.5-120"));
@@ -649,7 +713,7 @@ mod tests {
                 None,
                 options,
                 prefs,
-                &[],
+                NetworkArgs::default(),
                 paths(),
             ))
         };
@@ -718,7 +782,7 @@ mod tests {
             None,
             options,
             prefs,
-            &[],
+            NetworkArgs::default(),
             paths(),
         ))
     }

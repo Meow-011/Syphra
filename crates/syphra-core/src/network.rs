@@ -153,6 +153,15 @@ impl NetworkOptions {
             .map(str::trim)
             .filter(|p| !p.is_empty())
     }
+
+    /// Whether FFmpeg can use the proxy; true when there's none. yt-dlp hands
+    /// FFmpeg the downloads it can't do itself (time ranges above all), and
+    /// FFmpeg reads only an `http_proxy` that starts with `http://`, for http
+    /// and https sites alike. Through any other kind of proxy, it would connect
+    /// to the site directly.
+    pub fn ffmpeg_can_use_proxy(&self) -> bool {
+        self.proxy_url().is_none_or(|p| p.starts_with("http://"))
+    }
 }
 
 fn parse_proxy(text: &str) -> Result<Url, SyphraError> {
@@ -269,6 +278,24 @@ mod tests {
         ] {
             net.proxy = Some(bad.into());
             assert!(net.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_http_proxies_reach_ffmpeg() {
+        let mut net = NetworkOptions::default();
+        assert!(net.ffmpeg_can_use_proxy());
+        for (proxy, usable) in [
+            (" http://10.0.0.1:8080", true),
+            ("http://user:pw@proxy:3128", true),
+            ("https://p.example", false),
+            ("socks5://127.0.0.1:9050", false),
+            ("socks4a://host:1080", false),
+            // FFmpeg compares the scheme as written.
+            ("HTTP://10.0.0.1:8080", false),
+        ] {
+            net.proxy = Some(proxy.into());
+            assert_eq!(net.ffmpeg_can_use_proxy(), usable, "{proxy}");
         }
     }
 

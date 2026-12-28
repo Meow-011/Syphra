@@ -21,7 +21,8 @@
     languageName,
     presetOptions,
   } from "../messages";
-  import { pickFor, sizeText, trimShare, trimText } from "../options";
+  import { CLIP_PROXY_ERROR, ffmpegCanUseProxy, pickFor, sizeText, trimShare, trimText } from "../options";
+  import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
   import PresetPicker from "./PresetPicker.svelte";
   import ResolutionSelect, { type Choice } from "./ResolutionSelect.svelte";
@@ -162,7 +163,8 @@
     const start = parseClock(startText);
     const end = parseClock(endText);
     let error: string | null = null;
-    if (start == null || end == null) error = "Enter times as minutes:seconds, like 1:30 or 1:02:03";
+    if (!ffmpegCanUseProxy(settings.value?.network.proxy)) error = CLIP_PROXY_ERROR;
+    else if (start == null || end == null) error = "Enter times as minutes:seconds, like 1:30 or 1:02:03";
     else if (end - start < 1) error = "The end must be at least 1 second after the start";
     else if (video?.duration && end > video.duration + 1) {
       error = `This video is ${formatClock(video.duration)} long`;

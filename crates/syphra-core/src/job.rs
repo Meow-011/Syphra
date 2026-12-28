@@ -182,6 +182,13 @@ async fn run_in_dir(
     if let Err(e) = spec.options.validate() {
         return JobOutcome::Failed(e);
     }
+    // Only FFmpeg cuts time ranges, and through this proxy it would connect to
+    // the site directly (see download_args). The window says so before queuing.
+    if spec.options.trim.is_some() && !spec.network.ffmpeg_can_use_proxy() {
+        return JobOutcome::Failed(SyphraError::invalid_options(
+            "clips are cut by FFmpeg, which can only use an http:// proxy: download the whole video, or switch to an http:// proxy",
+        ));
+    }
     if let Err(e) = tokio::fs::create_dir_all(spec.dest_dir).await {
         return JobOutcome::Failed(SyphraError::io("cannot create the destination folder", e));
     }
@@ -307,13 +314,17 @@ impl Attempt<'_> {
         }
         let cookies: Vec<OsString> =
             network::cookie_args(self.spec.network, use_cookies, self.job_dir).await?;
+        let network = ytdlp::args::NetworkArgs {
+            cookies: &cookies,
+            ffmpeg_cant_use_proxy: !self.spec.network.ffmpeg_can_use_proxy(),
+        };
         let args = ytdlp::args::download_args(
             self.tools,
             source,
             self.spec.playlist_item,
             self.spec.options,
             self.spec.prefs,
-            &cookies,
+            network,
             self.paths,
         );
         tracing::debug!(job = self.spec.job_id, args = ?ytdlp::args::redact_for_log(&args), "starting yt-dlp");

@@ -276,7 +276,10 @@ Syphra runs three free tools:
   (`http://name:password@host:port`) is kept in the system's keychain (Windows
   Credential Manager, the macOS Keychain or the Secret Service on Linux), not in
   Syphra's settings, and Settings shows where it is, with **Forget the
-  password**. Changing the address forgets it.
+  password**. Changing the address forgets it. Nothing goes around the proxy:
+  FFmpeg, which yt-dlp hands some downloads to, can only use an http:// proxy, so
+  with any other kind, streams go through yt-dlp's own downloader, and clips (a
+  time range, which only FFmpeg cuts) wait for an http:// proxy.
 - **Bot checks.** When YouTube, or another site, asks you to confirm you're not a
   bot, or says it's had too many requests from your connection, Syphra waits and
   tries again by itself up to three times, after 5, 10 and 20 seconds. A

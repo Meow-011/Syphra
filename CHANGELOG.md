@@ -23,6 +23,12 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   **Copy details** on the clipboard. Syphra now hides such lines, and any user
   name and password in a web address, such as a proxy's, before they're shown
   or logged.
+- **Nothing goes around a SOCKS or https:// proxy.** FFmpeg, which yt-dlp
+  hands clips and some streams to, can only use an http:// proxy, and through
+  any other kind it connected to the site directly. Streams now go through
+  yt-dlp's own downloader, which uses the proxy, whatever still reaches FFmpeg
+  fails instead of going around it, and clips wait for an http:// proxy:
+  the time range says so, and Settings › Network & cookies explains why.
 
 ## [1.1.0] - 2026-12-27
 

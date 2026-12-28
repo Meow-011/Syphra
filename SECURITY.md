@@ -62,6 +62,11 @@ technical protection, and it never will.
   gets the proxy through its environment, not its command line, which other
   programs on the computer can read. Changing the proxy address forgets the
   password, so it's never sent to a different proxy.
+- **Nothing goes around the proxy.** FFmpeg, which yt-dlp hands some downloads
+  to, can only use an http:// proxy. With a SOCKS or https:// one, streams go
+  through yt-dlp's own downloader, FFmpeg is given a proxy address where nothing
+  answers, so a download it's still handed fails rather than connecting
+  directly, and clips, which only FFmpeg cuts, aren't offered.
 - **Links can't become commands.** yt-dlp is started with an argument list, never
   through a shell, always with `--ignore-config`, and with the link after `--`.
   Links that start with `-` are refused.

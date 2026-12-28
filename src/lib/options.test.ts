@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { DownloadOptions } from "./bindings/DownloadOptions";
-import { extrasTags, fileNumberWidth, isYouTubeLink, trimShare, trimText } from "./options";
+import { extrasTags, ffmpegCanUseProxy, fileNumberWidth, isYouTubeLink, trimShare, trimText } from "./options";
 
 const plain: DownloadOptions = {
   preset: "compatible",
@@ -33,6 +33,15 @@ test("file numbers get two to five digits", () => {
   expect(fileNumberWidth(7)).toBe(2);
   expect(fileNumberWidth(120)).toBe(3);
   expect(fileNumberWidth(123_456)).toBe(5);
+});
+
+test("clips need no proxy or an http:// one, as in Rust", () => {
+  for (const proxy of [null, undefined, "", "  ", "http://10.0.0.1:8080", " http://u:p@proxy:3128 "]) {
+    expect(ffmpegCanUseProxy(proxy), String(proxy)).toBe(true);
+  }
+  for (const proxy of ["https://p.example", "socks5://127.0.0.1:9050", "socks4a://h:1080", "HTTP://h:1"]) {
+    expect(ffmpegCanUseProxy(proxy), proxy).toBe(false);
+  }
 });
 
 test("only YouTube links count for SponsorBlock", () => {

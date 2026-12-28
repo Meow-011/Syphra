@@ -205,6 +205,8 @@
         Used for yt-dlp and for tool downloads. Supports http, https, socks4 and socks5. If the proxy needs a password,
         write it in once, as in http://name:password@host:port.
         {#if passwordPlace !== "settings"}Syphra then keeps it in {keychain} and shows the address without it.{/if}
+        Clips (a time range under More options) need an http:// proxy: FFmpeg, which cuts them, can't use the other kinds,
+        and Syphra won't let it go around the proxy.
       </p>
     </section>
   </div>
