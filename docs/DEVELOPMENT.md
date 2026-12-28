@@ -169,14 +169,19 @@ about crates already in use come out at any time. A vulnerability fails it;
 warnings about unmaintained or yanked crates don't. `.cargo/audit.toml` lists
 the advisories ignored on purpose, each with its reason and when to take it out.
 
+CodeQL, in GitHub's default setup, looks over the Rust, the TypeScript and the
+workflows for security problems on every push to `main`, on pull requests and
+once a week. What it finds is under **Security › Code scanning**.
+
 ### Actions
 
 Every action the workflows use is pinned to a commit, with its version in a
 comment (`actions/checkout@<commit> # <version>`): a tag can be moved to other
-code, a commit can't. Dependabot (`.github/dependabot.yml`) proposes newer
-versions once a month, all in one pull request; look at what changed before
-merging it. Checkouts don't keep the token (`persist-credentials: false`), since
-nothing in the workflows pushes.
+code, a commit can't. The repository's settings hold every workflow to it: one
+that names an action by a tag or a branch fails. Dependabot
+(`.github/dependabot.yml`) proposes newer versions once a month, all in one
+pull request; look at what changed before merging it. Checkouts don't keep the
+token (`persist-credentials: false`), since nothing in the workflows pushes.
 
 ### Third-party licenses
 
@@ -270,6 +275,14 @@ To make a release:
    changelog, try the installers, and publish it. If you change the draft
    through GitHub's API, always send its `tag_name` too: without it, GitHub may
    move the release to an `untagged-…` tag when it's published.
+
+Once pushed, a version tag can't be moved or deleted, and `main` can't be
+force-pushed or deleted: two rulesets in the repository's settings (**Rules ›
+Rulesets**) refuse it, with no one exempt, so what a version names can't be
+swapped after its release. If a tag's build fails, fix the cause and release
+the next version. To redo a tag no published release uses, set **Protect
+release tags** to **Disabled** for the moment, and back to **Active** straight
+after.
 
 Use plain numbers for versions, like `1.1.1` or `1.2.0`. The Windows `.msi`
 installer can't carry a pre-release label such as `1.0.0-beta.1`, and the build
