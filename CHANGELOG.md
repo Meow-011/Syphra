@@ -6,6 +6,12 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+### Added
+
+- **Report a problem**, in Settings › Help, opens GitHub's bug report form in
+  your browser with the versions of Syphra and yt-dlp and your system already
+  filled in. Nothing about your downloads goes in.
+
 ### Changed
 
 - **A smaller app.** The logo and the pictures in the window take about

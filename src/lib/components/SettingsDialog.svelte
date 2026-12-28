@@ -5,6 +5,7 @@
   import { app } from "../app.svelte";
   import type { SyphraError } from "../bindings/SyphraError";
   import { settings } from "../settings.svelte";
+  import { tools } from "../tools.svelte";
   import { type SettingsTab, ui } from "../ui.svelte";
   import AboutPanel from "./AboutPanel.svelte";
   import ErrorBox from "./ErrorBox.svelte";
@@ -60,6 +61,10 @@
     const dir = app.info?.logDir;
     if (dir) void attempt(() => api.openFolder(dir));
   }
+
+  function reportProblem() {
+    void attempt(() => api.openBugReport(tools.report?.ytDlp.version ?? null));
+  }
 </script>
 
 <dialog
@@ -100,7 +105,7 @@
       {/if}
 
       {#if ui.settingsTab === "help"}
-        <HelpPanel onOpenLogs={openLogs} />
+        <HelpPanel onOpenLogs={openLogs} onReport={reportProblem} />
       {:else if ui.settingsTab === "legal"}
         <LegalPanel />
       {:else if !settings.value}

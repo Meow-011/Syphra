@@ -8,6 +8,7 @@ mod awake;
 mod commands;
 mod desktop;
 mod logging;
+mod report;
 mod secrets;
 mod state;
 mod tray;
@@ -183,6 +184,7 @@ pub fn run() {
             commands::system::open_repository,
             commands::system::open_releases_page,
             commands::system::open_sponsor_page,
+            commands::system::open_bug_report,
         ]);
     // Cmd+Q asks first too, as closing the window does.
     #[cfg(target_os = "macos")]

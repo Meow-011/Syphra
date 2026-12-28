@@ -250,3 +250,20 @@ pub async fn open_releases_page() -> CmdResult<()> {
 pub async fn open_sponsor_page() -> CmdResult<()> {
     open_in_browser(SPONSOR_PAGE.to_owned()).await
 }
+
+/// Open GitHub's bug report form, filled in with Syphra's version, yt-dlp's (as
+/// the window last saw it) and the system. The address is made here, from a
+/// fixed one.
+#[tauri::command]
+pub async fn open_bug_report(yt_dlp_version: Option<String>) -> CmdResult<()> {
+    let system = tauri::async_runtime::spawn_blocking(crate::report::system_name)
+        .await
+        .ok()
+        .flatten();
+    let url = syphra_core::report::bug_report_url(&syphra_core::report::ReportFacts {
+        version: env!("CARGO_PKG_VERSION"),
+        yt_dlp: yt_dlp_version.as_deref(),
+        system: system.as_deref(),
+    });
+    open_in_browser(url).await
+}

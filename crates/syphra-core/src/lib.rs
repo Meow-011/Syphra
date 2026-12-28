@@ -18,6 +18,7 @@ pub mod preset;
 pub mod process;
 pub mod proxy_auth;
 pub mod queue;
+pub mod report;
 pub mod settings;
 pub mod store;
 pub mod sync;

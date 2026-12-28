@@ -230,7 +230,9 @@ to.
 ### Help, Legal & privacy, About
 
 - **Help** has the short version of this guide, the formats, every shortcut, and
-  troubleshooting, with a button that opens the logs folder.
+  troubleshooting, with buttons that open the logs folder and **Report a
+  problem**. That one opens GitHub's form in your browser with the versions of
+  Syphra and yt-dlp and your system filled in.
 - **Legal & privacy** has the terms of use, a note on copyright, the privacy
   policy, Syphra's own license (the GNU GPL, in full), and the licenses of the
   software Syphra uses, with the full license of every library built into it.

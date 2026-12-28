@@ -89,6 +89,11 @@
         “Suggest copied links” is on. Only links are taken from it, and nothing is stored or logged.
       </li>
       <li>
+        <strong>Report a problem</strong>, in Help, opens GitHub's bug report form in your browser. To fill it in, the
+        versions of Syphra and yt-dlp and your system's name and version go to GitHub in the form's address. Nothing
+        else does, and nothing is reported unless you submit the form.
+      </li>
+      <li>
         <strong>Logs</strong> record what the app did, such as the names and folders of finished files and errors, to
         help with troubleshooting. They never contain cookies, passwords or proxy credentials. Up to seven daily log
         files are kept.

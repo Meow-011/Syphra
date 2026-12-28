@@ -106,6 +106,8 @@ export const api = {
   openReleasesPage: () => invoke<void>("open_releases_page"),
   /** The developer's GitHub Sponsors page, in the default browser. */
   openSponsorPage: () => invoke<void>("open_sponsor_page"),
+  /** GitHub's bug report form, with the versions and the system filled in, in the default browser. */
+  openBugReport: (ytDlpVersion: string | null) => invoke<void>("open_bug_report", { ytDlpVersion }),
 };
 
 /** Commands reject with a SyphraError; anything else (IPC failure, bug) is wrapped. */

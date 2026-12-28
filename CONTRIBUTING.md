@@ -23,8 +23,9 @@ are all welcome. Everyone taking part follows the
 2. **Look for it** in [Troubleshooting](docs/TROUBLESHOOTING.md) and the
    [open issues](https://github.com/Meow-011/Syphra/issues).
 3. **Report it** with the
-   [problem form](https://github.com/Meow-011/Syphra/issues/new?template=bug_report.yml).
-   It asks for:
+   [problem form](https://github.com/Meow-011/Syphra/issues/new?template=bug_report.yml),
+   or with **Report a problem** in Settings › Help, which opens the form with
+   the versions and your system filled in. It asks for:
    - the versions of Syphra and yt-dlp, both in the status bar at the bottom of
      the window;
    - your system, and how you installed Syphra;

@@ -314,6 +314,9 @@ Syphra runs three free tools:
   options… and more, also from the keyboard with Shift+F10. Elsewhere the
   browser's own menu is gone, except in text fields and on selected text, which
   you can copy.
+- **Report a problem** in Settings › Help opens GitHub's bug report form in your
+  browser, with the versions of Syphra and yt-dlp and the system ("Windows 11
+  24H2 (build 26100), x86_64") filled in. Nothing about your downloads goes in.
 
 ## Look and accessibility
 

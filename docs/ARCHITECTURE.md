@@ -151,6 +151,7 @@ crates/syphra-core/       The engine, not tied to the window
   src/job.rs                Runs one download from start to finish
   src/updater.rs            Installs and updates tools from GitHub, checking SHA-256
   src/app_update.rs         Whether GitHub has a newer Syphra (only read; installing is src-tauri's update.rs)
+  src/report.rs             The bug report form's address, filled in with versions and the system only
   src/deps.rs               Finds yt-dlp, FFmpeg and Deno, checks versions, and keeps updates away from running jobs
   src/network.rs            Cookies as yt-dlp arguments, the proxy as its environment
   src/proxy_auth.rs         The proxy's password: out of the settings, into the keychain
@@ -179,12 +180,13 @@ src-tauri/                The Tauri shell
   src/tray.rs               The tray icon while finishing in the background, and quitting when the queue is done
   src/awake.rs              Keeping the computer awake while downloads run
   src/update.rs             Syphra updating itself: finding, downloading and checking the signed update file, then installing it
+  src/report.rs             The system's name and version, for Report a problem
   capabilities/             The window's permissions (core:default only)
 src/                      The interface (Svelte 5)
   App.svelte                The layout: top bar, link column, queue and status bar
   app.css                   Colors, sizes, scrollbars, the theme's basic parts, and the Settings forms
   assets/brand/             Logos, the empty-queue picture, and the hearts of the tools status button
-  lib/*.svelte.ts           Stores: the link column (compose), app info, settings, tools, the queue, link lists (batch), menus, free space (disk), window state (ui)
+  lib/*.svelte.ts           Stores: the link column (compose), app info, settings, tools, the queue, link lists (batch), menus, free space (disk), window state (ui), the clock for relative times
   lib/api.ts                Typed wrappers for every Rust command
   lib/channels.ts           Channel pictures, fetched once per channel
   lib/options.ts            Size estimates, option summaries, playlist number widths

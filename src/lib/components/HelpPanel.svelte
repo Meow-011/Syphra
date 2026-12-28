@@ -5,7 +5,7 @@
   import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
 
-  let { onOpenLogs }: { onOpenLogs: () => void } = $props();
+  let { onOpenLogs, onReport }: { onOpenLogs: () => void; onReport: () => void } = $props();
 
   const mod = $derived(modKey());
 </script>
@@ -200,10 +200,18 @@
         <strong>Still stuck?</strong> The log files record what happened. They never contain cookies or passwords, but
         they do show file names and folders, so look them over before you attach them when asking for help.
       </li>
+      <li>
+        <strong>Found a bug?</strong> Report a problem opens the form on GitHub in your browser, with the versions of
+        Syphra and yt-dlp and your system already filled in. Nothing else is filled in, and the report goes out only
+        when you submit it there.
+      </li>
     </ul>
     <div class="actions">
       <button type="button" class="btn btn-xs" onclick={onOpenLogs} disabled={!app.info}>
         <Icon name="folderOpen" size={14} /> Open logs folder
+      </button>
+      <button type="button" class="btn btn-xs" onclick={onReport} title="Opens in your browser">
+        <Icon name="external" size={14} /> Report a problem
       </button>
     </div>
   </section>
@@ -227,5 +235,7 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 </style>
