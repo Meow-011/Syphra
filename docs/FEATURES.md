@@ -336,9 +336,10 @@ Syphra runs three free tools:
 - **DRM.** Protected videos can't be downloaded, and Syphra doesn't try to get
   around protection. That won't change.
 - **Live streams**, and premieres that haven't started, aren't supported yet.
-- **Signed installers and updating itself.** The installers aren't signed yet,
-  and a new version of Syphra is installed by hand, though Syphra tells you when
-  one is out. yt-dlp, FFmpeg and Deno do update from inside the app.
+- **Signed installers.** The installers aren't code-signed yet, so Windows and
+  macOS warn the first time one is opened. [Install](INSTALL.md#before-you-open-it)
+  says what to do. Updates of Syphra itself are signed and checked, though: see
+  [Updates](#updates).
 - **Your own file name pattern.** There are three ready-made styles for now.
 - **A paused download's size after a restart.** It isn't shown again until the
   download carries on.

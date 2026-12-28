@@ -49,11 +49,12 @@ We agree to restrict the following behaviors in our community. Instances, threat
 
 Tensions can occur between community members even when they are trying their best to collaborate. Not every conflict represents a code of conduct violation, and this Code of Conduct reinforces encouraged behaviors and norms that can help avoid conflicts and minimize harm.
 
-When an incident does occur, it is important to report it promptly. To report a possible violation, open the three-dot menu on the issue, pull request or
-comment, choose **Report content**, then **Report to repository admins**. Only
-the maintainers see the report. If what happened isn't on GitHub, open an issue
+When an incident does occur, it is important to report it promptly. To report a possible violation, open an issue
 that says only *"Conduct report, requesting a private channel"*, with no
-details, and you'll be given one.
+details, and you'll be given one. Only the maintainers see what you send there.
+For spam, harassment and anything else against GitHub's own rules, you can also
+choose **Report content** in the three-dot menu of the comment, issue or pull
+request, which goes to GitHub's staff rather than to the maintainers.
 
 Syphra's Community Moderators are its maintainers, at the moment
 [Meow-011](https://github.com/Meow-011).
