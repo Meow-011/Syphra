@@ -121,6 +121,7 @@ impl JobManager {
     /// Record how a run ended, report an end to the finish sink, and free the slot.
     async fn finish(&self, id: &str, outcome: JobOutcome) {
         let finished = !matches!(outcome, JobOutcome::Paused);
+        let keeps_files = outcome.keeps_files();
         let view = {
             let mut state = self.lock();
             let last = state.live.remove(id).and_then(|l| l.progress);
@@ -144,7 +145,7 @@ impl JobManager {
                 }
             }
         };
-        if finished {
+        if !keeps_files {
             // Normally done by the job itself; this covers a crashed task.
             self.drop_job_dir(id).await;
         }

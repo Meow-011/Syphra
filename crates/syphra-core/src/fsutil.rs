@@ -4,6 +4,7 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -38,6 +39,20 @@ fn numbered(stem: &str, n: u32, rest: &str) -> String {
 
 /// How many numbered names (" (1)", " (2)"...) are tried before giving up.
 const MAX_NUMBERED: u32 = 10_000;
+
+/// Asked while a download is moved into its folder, between the chapter files
+/// and between the pieces of a copy onto another drive: `true` stops the move,
+/// and what it made so far is taken back.
+pub type Interrupt = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// An [`Interrupt`] that never stops anything.
+pub fn uninterrupted() -> Interrupt {
+    Arc::new(|| false)
+}
+
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "stopped while saving")
+}
 
 /// What a finished download left in its job folder, to be saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,25 +112,35 @@ impl Placed {
 /// (`name`, else `name (1)`...) with the thumbnail as `cover.<ext>` and the
 /// subtitles under their own names; the whole file is not saved then.
 ///
-/// The main file, or any chapter file, failing to move fails the whole move; a
-/// sidecar that can't be moved is skipped.
-pub async fn place_download(files: &DownloadFiles, dest_dir: &Path) -> io::Result<Placed> {
+/// The main file, or any chapter file, failing to move fails the whole move, as
+/// does `interrupt` saying stop; a sidecar that can't be moved is skipped. A move
+/// that fails leaves the files where they were, to be moved again.
+pub async fn place_download(
+    files: &DownloadFiles,
+    dest_dir: &Path,
+    interrupt: &Interrupt,
+) -> io::Result<Placed> {
     tokio::fs::create_dir_all(dest_dir).await?;
     if let Some(dir) = &files.chapters_dir {
         match files_in(dir).await {
             Ok(chapters) if !chapters.is_empty() => {
-                return place_chapters(dir, &chapters, &files.sidecars, dest_dir).await;
+                return place_chapters(dir, &chapters, &files.sidecars, dest_dir, interrupt).await;
             }
             Ok(_) => {}
             // The whole file is saved instead.
             Err(e) => tracing::warn!(error = %e, "cannot read the chapter files"),
         }
     }
-    place_group(&files.main, &files.sidecars, dest_dir).await
+    place_group(&files.main, &files.sidecars, dest_dir, interrupt).await
 }
 
 /// The main file and its sidecars, under one free stem.
-async fn place_group(main: &Path, sidecars: &[Sidecar], dest_dir: &Path) -> io::Result<Placed> {
+async fn place_group(
+    main: &Path,
+    sidecars: &[Sidecar],
+    dest_dir: &Path,
+    interrupt: &Interrupt,
+) -> io::Result<Placed> {
     let main_name = name_of(main)?;
     let (stem, main_rest) = split_stem(&main_name);
     // Each file's name after the shared stem: ".mp4", ".en.srt", ".jpg".
@@ -137,7 +162,7 @@ async fn place_group(main: &Path, sidecars: &[Sidecar], dest_dir: &Path) -> io::
     let (targets, n) = reserve_group(dest_dir, stem, &rests).await?;
 
     // The main file first: without it the others mean nothing.
-    if let Err(e) = place(main, &targets[0]).await {
+    if let Err(e) = place(main, &targets[0], interrupt).await {
         remove_files(&targets).await;
         return Err(e);
     }
@@ -149,8 +174,10 @@ async fn place_group(main: &Path, sidecars: &[Sidecar], dest_dir: &Path) -> io::
         subtitle_files: 0,
         thumbnail_file: false,
     };
+    // Small, and the download is saved by now: they aren't stopped.
+    let small = uninterrupted();
     for (sidecar, target) in members.into_iter().zip(&targets[1..]) {
-        match place(&sidecar.path, target).await {
+        match place(&sidecar.path, target, &small).await {
             Ok(()) => placed.add_sidecar(sidecar.kind, size_of(target).await),
             Err(e) => {
                 tracing::warn!(file = %target.display(), error = %e, "could not save a file beside the download");
@@ -210,9 +237,9 @@ async fn reserve(path: &Path) -> io::Result<()> {
 }
 
 /// Move `src` to `dst`, which must be free.
-async fn move_to_free(src: &Path, dst: &Path) -> io::Result<()> {
+async fn move_to_free(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::Result<()> {
     reserve(dst).await?;
-    if let Err(e) = place(src, dst).await {
+    if let Err(e) = place(src, dst, interrupt).await {
         let _ = tokio::fs::remove_file(dst).await;
         return Err(e);
     }
@@ -226,7 +253,12 @@ async fn place_chapters(
     chapters: &[PathBuf],
     sidecars: &[Sidecar],
     dest_dir: &Path,
+    interrupt: &Interrupt,
 ) -> io::Result<Placed> {
+    let names = chapters
+        .iter()
+        .map(|c| name_of(c))
+        .collect::<io::Result<Vec<String>>>()?;
     let (folder, n) = create_free_dir(dest_dir, &name_of(chapters_dir)?).await?;
     let mut placed = Placed {
         path: folder.clone(),
@@ -236,18 +268,24 @@ async fn place_chapters(
         subtitle_files: 0,
         thumbnail_file: false,
     };
-    let mut moved = Vec::with_capacity(chapters.len());
-    for src in chapters {
-        let target = folder.join(name_of(src)?);
-        if let Err(e) = move_to_free(src, &target).await {
-            // Leave nothing half done: take back what was moved (the folder is
-            // ours, made a moment ago) and fail as a whole file would.
-            remove_files(&moved).await;
+    let mut moved: Vec<(&Path, PathBuf)> = Vec::with_capacity(chapters.len());
+    for (src, name) in chapters.iter().zip(names) {
+        let target = folder.join(name);
+        let result = if interrupt() {
+            Err(stopped())
+        } else {
+            move_to_free(src, &target, interrupt).await
+        };
+        if let Err(e) = result {
+            // Leave nothing half done: put back what was moved, so the download
+            // is whole where it was, and fail as a whole file would. The folder
+            // is ours, made a moment ago.
+            put_back(&moved).await;
             let _ = tokio::fs::remove_dir(&folder).await;
             return Err(e);
         }
         placed.bytes += size_of(&target).await;
-        moved.push(target);
+        moved.push((src, target));
     }
     placed.chapters = Some(u32::try_from(moved.len()).unwrap_or(u32::MAX));
 
@@ -260,7 +298,7 @@ async fn place_chapters(
             SidecarKind::Subtitle => name_of(&sidecar.path)?,
         };
         let target = folder.join(name);
-        match move_to_free(&sidecar.path, &target).await {
+        match move_to_free(&sidecar.path, &target, &uninterrupted()).await {
             Ok(()) => placed.add_sidecar(sidecar.kind, size_of(&target).await),
             Err(e) => {
                 tracing::warn!(file = %target.display(), error = %e, "could not save a file beside the chapters");
@@ -315,39 +353,47 @@ async fn remove_files(paths: &[PathBuf]) {
     }
 }
 
-async fn place(src: &Path, dst: &Path) -> io::Result<()> {
+/// Move files back where they came from (each moved from `.0` to `.1`). One that
+/// can't go back stays where it is: it is never deleted.
+async fn put_back(moved: &[(&Path, PathBuf)]) {
+    let whole = uninterrupted();
+    for (from, to) in moved.iter().rev() {
+        if let Err(e) = place(to, from, &whole).await {
+            tracing::warn!(file = %to.display(), error = %e, "could not put a file back; it stays where it was moved");
+        }
+    }
+}
+
+async fn place(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::Result<()> {
     // Same volume: rename. Retry briefly, as antivirus scanners on Windows often
     // hold a freshly written file for a moment.
     for attempt in 1..=5u64 {
         match tokio::fs::rename(src, dst).await {
             Ok(()) => return Ok(()),
             Err(e) if is_cross_device(&e) => break,
+            // Nothing to move, or nowhere to put it: a copy can't help either.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(e),
             Err(e) if attempt == 5 => {
                 tracing::warn!(error = %e, "rename kept failing; falling back to copy");
             }
             Err(_) => tokio::time::sleep(Duration::from_millis(150 * attempt)).await,
         }
     }
-    copy_into_place(src, dst).await
+    copy_into_place(src, dst, interrupt).await
 }
 
 /// Move `src` onto another volume: copy it beside `dst` under a scratch name,
 /// flush it, then rename it over `dst`'s placeholder and delete the source. The
 /// file's own name never shows a partial copy, not even if Syphra, or the
 /// computer, stops halfway; at worst a `.syphra-….part` file is left beside it.
-async fn copy_into_place(src: &Path, dst: &Path) -> io::Result<()> {
+/// A copy `interrupt` stops leaves nothing but the placeholder.
+async fn copy_into_place(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::Result<()> {
     let part = dst.with_file_name(format!(".syphra-{}.part", random_id(12)));
     let copied = async {
-        tokio::fs::copy(src, &part).await?;
-        // Durable before it takes the name. Best effort: a scanner briefly
-        // holding the new file shouldn't fail a copy that worked.
-        let synced = match tokio::fs::OpenOptions::new().write(true).open(&part).await {
-            Ok(file) => file.sync_all().await,
-            Err(e) => Err(e),
-        };
-        if let Err(e) = synced {
-            tracing::warn!(error = %e, "could not flush the copied file");
-        }
+        let (from, to, interrupt) = (src.to_owned(), part.clone(), interrupt.clone());
+        tokio::task::spawn_blocking(move || copy_file(&from, &to, &*interrupt))
+            .await
+            .map_err(io::Error::other)??;
         rename_retry(&part, dst).await
     }
     .await;
@@ -356,6 +402,47 @@ async fn copy_into_place(src: &Path, dst: &Path) -> io::Result<()> {
         return Err(e);
     }
     let _ = tokio::fs::remove_file(src).await;
+    Ok(())
+}
+
+/// How much of a file a copy onto another drive reads at a time: between these
+/// pieces it can be stopped.
+const COPY_PIECE: usize = 1 << 20;
+
+/// Copy `src` into the new file `to` piece by piece, asking `interrupt` before
+/// each, then flush it and give it `src`'s modification time, as a move keeps it.
+fn copy_file(
+    src: &Path,
+    to: &Path,
+    interrupt: &(dyn Fn() -> bool + Send + Sync),
+) -> io::Result<()> {
+    use std::io::{Read, Write};
+    let mut from = std::fs::File::open(src)?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    let mut piece = vec![0; COPY_PIECE];
+    loop {
+        if interrupt() {
+            return Err(stopped());
+        }
+        let n = match from.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        out.write_all(&piece[..n])?;
+    }
+    // Durable before it takes the name. Best effort: a scanner briefly holding
+    // the new file shouldn't fail a copy that worked.
+    if let Err(e) = out.sync_all() {
+        tracing::warn!(error = %e, "could not flush the copied file");
+    }
+    if let Ok(modified) = from.metadata().and_then(|m| m.modified()) {
+        let _ = out.set_modified(modified);
+    }
     Ok(())
 }
 
@@ -793,7 +880,9 @@ mod tests {
             chapters_dir: None,
             sidecars: Vec::new(),
         };
-        let placed = place_download(&files, &dest).await.unwrap();
+        let placed = place_download(&files, &dest, &uninterrupted())
+            .await
+            .unwrap();
 
         assert_eq!(placed.path.file_name().unwrap(), "v (1).mp4");
         assert!(placed.renamed);
@@ -814,7 +903,7 @@ mod tests {
         let dst = dest.join("v.mp4");
         reserve(&dst).await.unwrap();
 
-        copy_into_place(&src, &dst).await.unwrap();
+        copy_into_place(&src, &dst, &uninterrupted()).await.unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"the whole video");
         assert!(!src.exists());
         assert_eq!(names(&dest), ["v.mp4"], "no scratch copy is left");
@@ -823,9 +912,92 @@ mod tests {
         let dst = dest.join("w.mp4");
         reserve(&dst).await.unwrap();
         let missing = tmp.path().join("gone.mp4");
-        assert!(copy_into_place(&missing, &dst).await.is_err());
+        assert!(
+            copy_into_place(&missing, &dst, &uninterrupted())
+                .await
+                .is_err()
+        );
         assert_eq!(std::fs::read(&dst).unwrap(), b"");
         assert_eq!(names(&dest), ["v.mp4", "w.mp4"]);
+    }
+
+    #[tokio::test]
+    async fn a_stopped_copy_leaves_the_file_where_it_was() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let src = tmp.path().join("v.mp4");
+        std::fs::write(&src, vec![7u8; COPY_PIECE * 3 + 5]).unwrap();
+        let dst = dest.join("v.mp4");
+        reserve(&dst).await.unwrap();
+
+        // Stopped after the second piece.
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stop: Interrupt = {
+            let asked = asked.clone();
+            Arc::new(move || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2)
+        };
+        let err = copy_into_place(&src, &dst, &stop).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(
+            std::fs::metadata(&src).unwrap().len(),
+            COPY_PIECE as u64 * 3 + 5
+        );
+        assert_eq!(names(&dest), ["v.mp4"], "no scratch copy is left");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"", "the placeholder only");
+
+        // Not stopped, it copies every piece, and keeps the file's date.
+        let date = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&src)
+            .unwrap()
+            .set_modified(date)
+            .unwrap();
+        copy_into_place(&src, &dst, &uninterrupted()).await.unwrap();
+        let copied = std::fs::metadata(&dst).unwrap();
+        assert_eq!(copied.len(), COPY_PIECE as u64 * 3 + 5);
+        assert_eq!(copied.modified().unwrap(), date);
+        assert!(!src.exists());
+    }
+
+    #[tokio::test]
+    async fn chapters_moved_before_a_failure_are_put_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapters = tmp.path().join("out").join("Talk");
+        write_files(&chapters, &[("01.mp4", "one"), ("02.mp4", "two")]);
+        let dest = tmp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let list = [
+            chapters.join("01.mp4"),
+            chapters.join("02.mp4"),
+            chapters.join("03.mp4"),
+        ];
+
+        // The third is missing: the two moved go back, and the folder goes.
+        let err = place_chapters(&chapters, &list, &[], &dest, &uninterrupted())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(names(&chapters), ["01.mp4", "02.mp4"]);
+        assert_eq!(
+            std::fs::read_to_string(chapters.join("02.mp4")).unwrap(),
+            "two"
+        );
+        assert!(names(&dest).is_empty());
+
+        // Stopped after the first one: the same.
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stop: Interrupt = {
+            let asked = asked.clone();
+            Arc::new(move || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1)
+        };
+        let err = place_chapters(&chapters, &list[..2], &[], &dest, &stop)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(names(&chapters), ["01.mp4", "02.mp4"]);
+        assert!(names(&dest).is_empty());
     }
 
     #[test]
@@ -895,7 +1067,9 @@ mod tests {
                 chapters_dir: None,
                 main,
             };
-            let placed = place_download(&files, &dest).await.unwrap();
+            let placed = place_download(&files, &dest, &uninterrupted())
+                .await
+                .unwrap();
 
             let stem = if taken.is_some() { "v (1)" } else { "v" };
             assert_eq!(
@@ -952,7 +1126,9 @@ mod tests {
             main: main.clone(),
         };
         let dest = tmp.path().join("dest");
-        let placed = place_download(&files, &dest).await.unwrap();
+        let placed = place_download(&files, &dest, &uninterrupted())
+            .await
+            .unwrap();
         let folder = dest.join("Talk [x]");
         assert_eq!(
             placed,
@@ -985,7 +1161,9 @@ mod tests {
             chapters_dir: Some(chapters.clone()),
             sidecars: Vec::new(),
         };
-        let placed = place_download(&again, &dest).await.unwrap();
+        let placed = place_download(&again, &dest, &uninterrupted())
+            .await
+            .unwrap();
         assert_eq!(placed.path, dest.join("Talk [x] (1)"));
         assert!(placed.renamed);
         assert_eq!(
@@ -997,7 +1175,9 @@ mod tests {
         let blocked = tmp.path().join("blocked");
         write_files(&blocked, &[("Talk [x]", "a file, not a folder")]);
         write_files(&chapters, &[("01 - Intro.mp4", "intro")]);
-        let placed = place_download(&again, &blocked).await.unwrap();
+        let placed = place_download(&again, &blocked, &uninterrupted())
+            .await
+            .unwrap();
         assert_eq!(placed.path, blocked.join("Talk [x] (1)"));
     }
 
@@ -1015,7 +1195,9 @@ mod tests {
             sidecars: Vec::new(),
         };
         let dest = tmp.path().join("dest");
-        let placed = place_download(&files, &dest).await.unwrap();
+        let placed = place_download(&files, &dest, &uninterrupted())
+            .await
+            .unwrap();
         assert_eq!((placed.path, placed.chapters), (dest.join("v.mp4"), None));
     }
 

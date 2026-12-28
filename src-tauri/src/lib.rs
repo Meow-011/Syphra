@@ -30,6 +30,9 @@ const EXIT_GRACE: Duration = Duration::from_secs(3);
 /// yt-dlp turns the recording into an MP4 (seconds for an hour of video). One
 /// cut short is saved as it is next time.
 const RECORDING_SAVE_GRACE: Duration = Duration::from_secs(60);
+/// How long the downloads still running after that get to stop where they are
+/// and tidy up (a copy onto another drive takes back what it wrote).
+const ABANDON_GRACE: Duration = Duration::from_secs(2);
 /// How long the log's background writer gets to catch up before Windows' update
 /// installer takes over, which ends the process without flushing it.
 const LOG_CATCH_UP: Duration = Duration::from_millis(150);
@@ -69,9 +72,22 @@ fn pause_downloads(app: &AppHandle) {
             EXIT_GRACE
         };
         state.manager.shutdown();
-        let deadline = Instant::now() + grace;
-        while state.manager.running_count() > 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(50));
+        let wait = |grace: Duration| {
+            let deadline = Instant::now() + grace;
+            while state.manager.running_count() > 0 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        wait(grace);
+        if state.manager.running_count() > 0 {
+            // Out of time, as with a long recording still being copied onto
+            // another drive: it stops cleanly and is saved next time instead.
+            tracing::warn!(
+                running = state.manager.running_count(),
+                "downloads still running at exit; stopping them"
+            );
+            state.manager.abandon();
+            wait(ABANDON_GRACE);
         }
     }
 }
@@ -192,6 +208,7 @@ pub fn run() {
             commands::system::pick_folder,
             commands::system::pick_cookie_file,
             commands::system::reveal_path,
+            commands::system::reveal_kept_download,
             commands::system::open_job_file,
             commands::system::drag_job_file,
             commands::system::folder_space,

@@ -32,6 +32,8 @@ pub struct Finished {
     pub ok: bool,
     /// A live recording, not a download.
     pub recording: bool,
+    /// Downloaded, but not moved into its folder: Syphra keeps it to save again.
+    pub kept: bool,
 }
 
 /// How long a probe's metadata may be reused: as long as a job reuses its copy.
@@ -241,6 +243,7 @@ impl AppState {
                     title: job.title.clone(),
                     ok: job.status == JobStatus::Completed,
                     recording: job.options.is_live(),
+                    kept: job.holds_kept_download(),
                 });
             }
         });

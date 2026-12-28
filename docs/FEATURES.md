@@ -167,6 +167,10 @@ Fetching runs in the background, so the window stays usable while it works.
 - **Retry** a failed download, or choose **Retry failed** from the ⋯ menu to
   retry them all. The same menu pauses or resumes everything, clears finished
   downloads and opens the download folder.
+- **Nothing lost when the folder can't take it.** If a finished download can't
+  be moved into its folder (the drive is full, unplugged or read-only), Syphra
+  keeps the file. **Save again** moves it once the folder is ready, without
+  downloading it again, and **Show file** finds it, to copy it yourself.
 - **Live progress.** Percent, speed and time left, with video and audio counted
   together as one download.
 - **Speed limit** (optional). A cap in MB/s for each download, to leave room for

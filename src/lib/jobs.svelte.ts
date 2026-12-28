@@ -80,6 +80,12 @@ export function isRecording(view: JobView): boolean {
   return view.job.status === "running" && isLiveJob(view.job) && view.progress?.recordedSecs != null;
 }
 
+/** Downloaded, but not moved into its folder: Syphra keeps it, and its next run
+ *  (Save again) only moves it. */
+export function holdsKeptDownload(job: JobRecord): boolean {
+  return job.status === "failed" && job.error?.code === "notSaved";
+}
+
 /** Finished, and its file is still there to open. */
 export function canOpen(view: JobView): boolean {
   return view.job.status === "completed" && view.fileExists !== false;
@@ -357,7 +363,8 @@ class JobStore {
       this.say(`Download finished: ${title}`);
       // It took up space: the free space shown is out of date.
       void disk.refresh(true);
-    } else if (status === "failed") this.say(`Download failed: ${title}`);
+    } else if (holdsKeptDownload(view.job)) this.say(`Downloaded, but not moved into its folder: ${title}`);
+    else if (status === "failed") this.say(`Download failed: ${title}`);
   }
 
   private say(text: string): void {
@@ -503,6 +510,11 @@ class JobStore {
   reveal(view: JobView): Promise<boolean> {
     const path = view.job.filePath;
     return path ? this.runOn(view, () => api.revealPath(path)) : Promise.resolve(false);
+  }
+
+  /** Where Syphra keeps a download it couldn't move into its folder. */
+  revealKept(view: JobView): Promise<boolean> {
+    return this.runOn(view, () => api.revealKeptDownload(view.job.id));
   }
 
   /** A finished download's file is being dragged out of the window: the window

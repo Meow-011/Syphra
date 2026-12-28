@@ -4,7 +4,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{error::SyphraError, options::DownloadOptions};
+use crate::{
+    error::{ErrorCode, SyphraError},
+    options::DownloadOptions,
+};
 
 /// Most jobs one page lists. The UI's copy: the queue notes in `jobs.svelte.ts`
 /// ("listed up to 500").
@@ -88,6 +91,18 @@ pub struct JobRecord {
     pub finished_at: Option<f64>,
     /// When the job last joined the queue; the queue runs oldest first.
     pub queued_at: f64,
+}
+
+impl JobRecord {
+    /// Downloaded, but not moved into its folder: its files wait in the job's
+    /// folder, and its next run moves them.
+    pub fn holds_kept_download(&self) -> bool {
+        self.status == JobStatus::Failed
+            && self
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == ErrorCode::NotSaved)
+    }
 }
 
 /// What a completed download saved, beyond its path and size.

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use syphra_core::{ErrorCode, JobStatus, SyphraError, fsutil};
+use syphra_core::{ErrorCode, JobStatus, SyphraError, fsutil, job};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tokio::sync::oneshot;
@@ -77,6 +77,20 @@ pub async fn reveal_path(path: String) -> CmdResult<()> {
     if !path.exists() {
         return Err(missing_file());
     }
+    run_blocking(move || tauri_plugin_opener::reveal_item_in_dir(&path)).await
+}
+
+/// Show a download that couldn't be moved into its folder, selected in the file
+/// manager where Syphra keeps it, so it can be copied elsewhere by hand. Only the
+/// files that job's folder lists, never a path from the page.
+#[tauri::command]
+pub async fn reveal_kept_download(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    if !state.manager.get(&id)?.holds_kept_download() {
+        return Err(SyphraError::invalid_state(
+            "this download isn't waiting to be saved",
+        ));
+    }
+    let path = job::kept_download_path(&state.jobs_dir, &id).ok_or_else(missing_file)?;
     run_blocking(move || tauri_plugin_opener::reveal_item_in_dir(&path)).await
 }
 

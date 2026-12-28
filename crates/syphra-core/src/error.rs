@@ -35,6 +35,10 @@ pub enum ErrorCode {
     Network,
     DiskFull,
     FileSystem,
+    /// The download finished but couldn't be moved into its folder (the drive
+    /// is full, gone or read-only). Its files are kept, for the job's next run
+    /// to move instead of downloading again.
+    NotSaved,
     /// The history database could not be read or written.
     Storage,
     Timeout,

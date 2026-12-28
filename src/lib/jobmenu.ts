@@ -3,7 +3,7 @@
 import type { JobView } from "./bindings/JobView";
 import { compose } from "./compose.svelte";
 import type { MenuItem } from "./contextmenu.svelte";
-import { canOpen, isActive, isLiveJob, isRecording, jobs } from "./jobs.svelte";
+import { canOpen, holdsKeptDownload, isActive, isLiveJob, isRecording, jobs } from "./jobs.svelte";
 import { copyText, shortcut } from "./platform";
 
 /** The text selected inside `row`, if any. */
@@ -59,6 +59,11 @@ export function jobMenu(view: JobView, row: HTMLElement, remove: () => void): Me
       add({ label: "Resume", icon: "play", keys: "Space", group: true, run: () => jobs.resume(view) });
       break;
     default:
+      if (holdsKeptDownload(job)) {
+        add({ label: "Save again", icon: "retry", group: true, run: () => jobs.retry(view) });
+        add({ label: "Show file", icon: "folder", run: () => jobs.revealKept(view) });
+        break;
+      }
       add({ label: "Retry", icon: "retry", group: true, run: () => jobs.retry(view) });
   }
   add({ label: "Copy link", icon: "link", group: true, run: () => jobs.copyLink(view) });

@@ -91,6 +91,7 @@ export const api = {
   pickFolder: (current: string | null) => invoke<string | null>("pick_folder", { current }),
   pickCookieFile: () => invoke<string | null>("pick_cookie_file"),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+  revealKeptDownload: (id: string) => invoke<void>("reveal_kept_download", { id }),
   /** Play a finished download in the default player (video and audio files only),
    *  or open its folder when it was saved as one file per chapter. */
   openJobFile: (id: string) => invoke<void>("open_job_file", { id }),

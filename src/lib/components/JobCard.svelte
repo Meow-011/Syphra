@@ -13,7 +13,7 @@
     formatWhen,
   } from "../format";
   import { clock } from "../clock.svelte";
-  import { canOpen, endedAt, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
+  import { canOpen, endedAt, holdsKeptDownload, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
     heightShort,
@@ -61,6 +61,8 @@
   const startsAt = $derived(live && !recording && !saving ? (job.options.live?.startsAt ?? null) : null);
   const fileName = $derived(job.filePath?.split(/[\\/]/).pop() ?? "");
   const missingFile = $derived(job.status === "completed" && view.fileExists === false);
+  /** Downloaded, but not moved into its folder: Save again moves it. */
+  const kept = $derived(holdsKeptDownload(job));
   const confirming = $derived(jobs.confirmCancel === job.id);
   const rowError = $derived(jobs.rowErrors[job.id]);
   const placeText = $derived(
@@ -71,6 +73,7 @@
   const fix = $derived.by((): { label: string; icon: IconName; run: () => void } | null => {
     const code = job.status === "failed" ? job.error?.code : undefined;
     if (!code) return null;
+    if (code === "notSaved") return { label: "Show file", icon: "folder", run: () => jobs.revealKept(view) };
     const cookiesOff = settings.value?.network.cookieMode === "off";
     // A bot check that cookies didn't stop may need fresher ones, so it keeps the button.
     if ((COOKIE_ERRORS.includes(code) && cookiesOff) || code === "botCheck" || code === "cookiesUnavailable") {
@@ -362,14 +365,14 @@
       {:else}
         <button type="button" class="btn btn-sm" onclick={() => jobs.retry(view)}>
           <Icon name="retry" size={13} />
-          {job.status === "completed" ? "Download again" : "Retry"}
+          {job.status === "completed" ? "Download again" : kept ? "Save again" : "Retry"}
         </button>
       {/if}
       <button
         type="button"
         class="btn btn-ghost btn-icon"
         onclick={() => jobs.remove(view)}
-        title="Remove from the list (the file stays)"
+        title={kept ? "Remove from the list and delete the file Syphra kept" : "Remove from the list (the file stays)"}
         aria-label="Remove from the list"
       >
         <Icon name="trash" size={16} />

@@ -290,6 +290,17 @@ fn notification_text(batch: &[Finished]) -> (String, String) {
     };
     // Past the single-download cases a batch has two or more of each count it names.
     match (batch, ok, failed) {
+        ([one], _, _) if one.kept => {
+            let what = if one.recording {
+                "Recording"
+            } else {
+                "Download"
+            };
+            (
+                format!("{what} not moved into its folder"),
+                one.title.clone(),
+            )
+        }
         ([one], _, _) if one.recording && one.ok => {
             ("Recording saved".to_owned(), one.title.clone())
         }
@@ -423,6 +434,7 @@ mod tests {
             title: title.to_owned(),
             ok,
             recording: false,
+            kept: false,
         }
     }
 
@@ -438,6 +450,14 @@ mod tests {
             ("Recording saved", "Stream")
         );
         assert_eq!(notification_text(&[rec(false)]).0, "Recording failed");
+        let kept = Finished {
+            kept: true,
+            ..rec(false)
+        };
+        assert_eq!(
+            notification_text(&[kept]).0,
+            "Recording not moved into its folder"
+        );
         assert_eq!(
             notification_text(&[rec(true), job("A", true)]).0,
             "2 downloads finished"

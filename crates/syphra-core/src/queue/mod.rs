@@ -211,14 +211,15 @@ impl JobManager {
         Ok(count)
     }
 
-    /// Whether `<jobs_root>/<name>` belongs to a job that may still need it.
+    /// Whether `<jobs_root>/<name>` belongs to a job that may still need it: an
+    /// unfinished one, or one whose download wasn't moved into its folder.
     pub fn owns_dir(&self, name: &str) -> bool {
         if self.lock().live.contains_key(name) {
             return true;
         }
         matches!(
             self.inner.store.get_job(name),
-            Ok(Some(job)) if JobStatus::UNFINISHED.contains(&job.status)
+            Ok(Some(job)) if JobStatus::UNFINISHED.contains(&job.status) || job.holds_kept_download()
         )
     }
 
@@ -442,8 +443,10 @@ impl JobManager {
     /// Delete jobs from the history. Running and queued jobs are skipped (cancel
     /// them first); a paused job's partial files are deleted with it. Downloaded
     /// files are never touched. For a while the jobs can be put back with
-    /// [`Self::restore_removed`].
+    /// [`Self::restore_removed`]. A download that wasn't moved into its folder
+    /// stays until the next start's sweep, so that brings it back whole.
     pub async fn remove(&self, ids: &[String]) -> Result<Vec<String>, SyphraError> {
+        let mut kept = HashSet::new();
         let removable: Vec<String> = {
             let mut state = self.lock();
             let records: Vec<JobRecord> = ids
@@ -459,6 +462,12 @@ impl JobManager {
                 })
                 .collect();
             let removable: Vec<String> = records.iter().map(|job| job.id.clone()).collect();
+            kept.extend(
+                records
+                    .iter()
+                    .filter(|job| job.holds_kept_download())
+                    .map(|job| job.id.clone()),
+            );
             self.inner.store.delete_jobs(&removable)?;
             for id in &removable {
                 state.paused_at.remove(id);
@@ -467,7 +476,7 @@ impl JobManager {
             state.trash.keep(records);
             removable
         };
-        for id in &removable {
+        for id in removable.iter().filter(|id| !kept.contains(*id)) {
             self.drop_job_dir(id).await;
         }
         if !removable.is_empty() {
@@ -522,13 +531,15 @@ impl JobManager {
             .collect())
     }
 
-    /// Delete every completed, failed and cancelled job from the history.
+    /// Delete every completed, failed and cancelled job from the history, but
+    /// those whose download still has to be moved into its folder.
     pub async fn clear_finished(&self) -> Result<Vec<String>, SyphraError> {
         let ids: Vec<String> = self
             .inner
             .store
             .jobs_with_status(&JobStatus::FINISHED)?
             .into_iter()
+            .filter(|j| !j.holds_kept_download())
             .map(|j| j.id)
             .collect();
         self.remove(&ids).await
@@ -598,6 +609,15 @@ impl JobManager {
             }
         }
         state.paused_for_exit = paused;
+    }
+
+    /// Closing can't wait any longer, after [`shutdown`](Self::shutdown): jobs
+    /// still running stop where they are, even a recording being moved into its
+    /// folder, and keep their files for next time.
+    pub fn abandon(&self) {
+        for live in self.lock().live.values() {
+            live.stop.stop(StopReason::Abandon);
+        }
     }
 
     /// The exit [`shutdown`](Self::shutdown) made ready for didn't come, as when
@@ -729,6 +749,13 @@ mod tests {
                         })
                     }
                     "fail" => JobOutcome::Failed(SyphraError::new(ErrorCode::Network, "boom")),
+                    // Downloaded, but its folder's drive is full.
+                    "unsaved" => {
+                        let out = ctx.jobs_root.join(&job.id).join("out");
+                        std::fs::create_dir_all(&out).unwrap();
+                        std::fs::write(out.join("x.mp4"), b"video").unwrap();
+                        JobOutcome::Failed(SyphraError::new(ErrorCode::NotSaved, "drive full"))
+                    }
                     title => {
                         if title == "rec" {
                             (ctx.progress)(ProgressSnapshot {
@@ -1179,5 +1206,30 @@ mod tests {
         assert_eq!(status(&m, &long), JobStatus::Paused);
         assert!(m.owns_dir(&long));
         assert!(!m.owns_dir(&id));
+    }
+
+    #[tokio::test]
+    async fn a_download_not_moved_into_its_folder_keeps_its_files() {
+        let (m, _updates, _max_running, tmp) = setup(1);
+        let id = m.enqueue(vec![new_job("unsaved")]).unwrap()[0].id.clone();
+        wait_for(|| status(&m, &id) == JobStatus::Failed).await;
+        wait_for(|| m.running_count() == 0).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let file = tmp.path().join(&id).join("out").join("x.mp4");
+        assert!(file.is_file(), "kept to save again");
+        assert!(m.owns_dir(&id), "the startup sweep leaves it");
+
+        // Clearing the list leaves it: it still has to be saved.
+        assert!(m.clear_finished().await.unwrap().is_empty());
+        // Removed, it goes from the list but its files wait, so Undo brings it
+        // back whole; the next start's sweep deletes them otherwise.
+        assert_eq!(
+            m.remove(std::slice::from_ref(&id)).await.unwrap(),
+            std::slice::from_ref(&id)
+        );
+        assert!(file.is_file());
+        assert!(!m.owns_dir(&id));
+        m.restore_removed(std::slice::from_ref(&id)).unwrap();
+        assert!(m.owns_dir(&id));
     }
 }

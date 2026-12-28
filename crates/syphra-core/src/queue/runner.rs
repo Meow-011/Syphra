@@ -48,6 +48,19 @@ impl Runner for YtDlpRunner {
         let network = sync::read(&self.network).clone();
         let prefs = *sync::read(&self.prefs);
         Box::pin(async move {
+            // A download that was made but not moved into its folder is only
+            // moved: no tools are needed for that.
+            if job::has_kept_download(&ctx.jobs_root, &job.id) {
+                let dest_dir = Path::new(&job.dest_dir);
+                return job::save_kept_download(
+                    &ctx.jobs_root,
+                    &job.id,
+                    dest_dir,
+                    ctx.stop,
+                    &*ctx.progress,
+                )
+                .await;
+            }
             // Waits while a tool update is in progress; a pause or cancel still works.
             let acquired = tokio::select! {
                 acquired = tools.acquire() => acquired,

@@ -152,6 +152,10 @@ const errorText: Record<Exclude<ErrorCode, "botCheck">, ErrorText> = {
     title: "Couldn't read or write a file",
     hint: "Check that the download folder exists and that you can save files there.",
   },
+  notSaved: {
+    title: "Downloaded, but couldn't be moved into its folder",
+    hint: "Syphra keeps the file. Make room on that drive, or check that the folder is there and you can save files in it, then choose Save again. Show file finds it, to copy it somewhere yourself.",
+  },
   storage: {
     title: "Couldn't save the download history",
     hint: "The app's database has a problem. Try restarting Syphra.",
