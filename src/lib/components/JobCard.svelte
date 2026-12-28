@@ -11,6 +11,7 @@
     formatSpeed,
     formatWhen,
   } from "../format";
+  import { clock } from "../clock.svelte";
   import { canOpen, endedAt, isActive, jobs } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
@@ -153,7 +154,7 @@
     progress != null && ["downloadingVideo", "downloadingAudio", "downloading"].includes(progress.stage),
   );
   const percent = $derived(progress?.percent ?? null);
-  const when = $derived(formatWhen(endedAt(job)));
+  const when = $derived(formatWhen(endedAt(job), clock.now));
 
   let thumbFailed = $state(false);
 </script>

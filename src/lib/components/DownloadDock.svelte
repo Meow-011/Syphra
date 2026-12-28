@@ -3,6 +3,7 @@
   // downloaded, and the Download button, with a note about an earlier download
   // or a download that won't fit.
   import { batch } from "../batch.svelte";
+  import { clock } from "../clock.svelte";
   import { compose } from "../compose.svelte";
   import { formatBytes, formatDateTime, formatWhen } from "../format";
   import { endedAt, isActive } from "../jobs.svelte";
@@ -22,7 +23,7 @@
         {:else}
           You downloaded this video
           <span title={formatDateTime(endedAt(job))}
-            >{formatWhen(endedAt(job))}</span
+            >{formatWhen(endedAt(job), clock.now)}</span
           >.
         {/if}
       </span>

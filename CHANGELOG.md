@@ -31,6 +31,8 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   version. Now only a damaged file is moved aside. Otherwise the file is left
   as it is, Syphra opens with a list that lasts until it closes, and the status
   bar says why. Opening it also waits for a file another program holds briefly.
+- **"Just now" moves on.** Times such as "just now" and "5 minutes ago" in the
+  queue now change while the window stays open.
 
 ### Security
 
