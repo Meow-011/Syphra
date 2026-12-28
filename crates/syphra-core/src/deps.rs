@@ -143,6 +143,16 @@ impl ToolBox {
     pub fn try_exclusive(&self) -> Option<OwnedRwLockWriteGuard<()>> {
         self.in_use.clone().try_write_owned().ok()
     }
+
+    /// Delete what tool updates left behind ([`crate::updater::sweep_leftovers`]),
+    /// unless the tools are in use or being replaced right now: then it waits for
+    /// another start.
+    pub async fn sweep_leftovers(&self) -> usize {
+        let Some(_exclusive) = self.try_exclusive() else {
+            return 0;
+        };
+        crate::updater::sweep_leftovers(&self.bin_dir).await
+    }
 }
 
 /// Find every tool, query versions concurrently, and build a [`Toolchain`] if usable.

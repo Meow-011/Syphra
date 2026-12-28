@@ -370,6 +370,35 @@ fn is_newer(tool: Tool, installed: &str, release: &Release, asset: Option<&Asset
     }
 }
 
+/// Delete what tool updates left in `bin_dir`: the staging folder of an install
+/// Syphra was closed during, and old copies that couldn't be deleted (a scanner
+/// held them, say). Returns how many went. The caller must hold exclusive use of
+/// the tools, so no install is under way (see `ToolBox::sweep_leftovers`).
+pub async fn sweep_leftovers(bin_dir: &Path) -> usize {
+    let Ok(mut entries) = tokio::fs::read_dir(bin_dir).await else {
+        return 0;
+    };
+    let mut removed = 0;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with(".staging-") || name.starts_with(".old-")) {
+            continue;
+        }
+        let path = entry.path();
+        let gone = match entry.file_type().await {
+            Ok(kind) if kind.is_dir() => fsutil::remove_dir_all_retry(&path).await,
+            _ => tokio::fs::remove_file(&path).await,
+        };
+        match gone {
+            Ok(()) => removed += 1,
+            Err(e) => {
+                tracing::warn!(error = %e, path = %path.display(), "could not delete what a tool update left")
+            }
+        }
+    }
+    removed
+}
+
 /// Download, verify and install the latest release of `tool` into `bin_dir`.
 /// The caller must hold exclusive use of the tools (see `ToolBox::try_exclusive`).
 pub async fn install(
@@ -872,6 +901,26 @@ mod tests {
         // A copy from Homebrew is left alone.
         assert!(!is_newer(Tool::Ffmpeg, "7.1.1", &r, asset));
         assert_eq!(latest_label(Tool::Ffmpeg, &r, asset), "8.1.4-1");
+    }
+
+    #[tokio::test]
+    async fn leftovers_of_updates_are_swept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(bin.join(".staging-1a2b3c4d").join("unpacked")).unwrap();
+        std::fs::write(bin.join(".staging-1a2b3c4d").join("yt-dlp.zip"), b"zip").unwrap();
+        std::fs::create_dir_all(bin.join(".old-yt-dlp-0f0f0f0f")).unwrap();
+        std::fs::write(bin.join(".old-deno.exe-12345678"), b"old").unwrap();
+        std::fs::create_dir_all(bin.join("yt-dlp")).unwrap();
+        std::fs::write(bin.join(MANIFEST), b"{}").unwrap();
+        assert_eq!(sweep_leftovers(&bin).await, 3);
+        let mut left: Vec<String> = std::fs::read_dir(&bin)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, [MANIFEST, "yt-dlp"]);
+        assert_eq!(sweep_leftovers(&tmp.path().join("none")).await, 0);
     }
 
     #[tokio::test]

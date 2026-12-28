@@ -165,6 +165,10 @@ pub fn run() {
                 if removed > 0 {
                     tracing::info!(removed, "removed leftover job folders");
                 }
+                let removed = state.tools.sweep_leftovers().await;
+                if removed > 0 {
+                    tracing::info!(removed, "removed what tool updates left behind");
+                }
             });
             Ok(())
         })
