@@ -132,6 +132,11 @@ const LIVE_WAIT: &str = "60-600";
 /// own comes as `key=value` lines on yt-dlp's standard output (read by
 /// `progress::parse_recording`).
 const LIVE_PROGRESS: &str = "ffmpeg_o:-progress pipe:1 -nostats";
+/// yt-dlp hands live HLS and DASH streams to FFmpeg itself, but downloads a live
+/// stream sent as one plain HTTP response (internet radio, HTTP-FLV) on its own,
+/// with no recording progress and no way to end it and save. FFmpeg takes those
+/// too.
+const LIVE_OVER_HTTP: &str = "http:ffmpeg";
 
 /// Where a download takes its metadata from.
 #[derive(Debug, Clone, Copy)]
@@ -335,6 +340,8 @@ pub fn download_args(
             [
                 "--wait-for-video",
                 LIVE_WAIT,
+                "--downloader",
+                LIVE_OVER_HTTP,
                 "--downloader-args",
                 LIVE_PROGRESS,
             ]
@@ -624,6 +631,8 @@ mod tests {
             "--downloader-args",
             "ffmpeg_o:-progress pipe:1 -nostats"
         ));
+        assert!(has_pair(&live, "--downloader", "http:ffmpeg"));
+        assert!(!download.contains(&"http:ffmpeg".to_owned()));
         // FFmpeg's input timeout stays, under its own name.
         assert!(live.iter().any(|a| a.starts_with("ffmpeg_i:-rw_timeout")));
         // No live chat recorded as "subtitles", no SponsorBlock lookup.

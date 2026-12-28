@@ -808,8 +808,9 @@ impl Attempt<'_> {
     }
 
     /// Save the recording yt-dlp left behind without its last steps: the `.part`
-    /// FFmpeg was writing (an MPEG-TS stream every player reads, so named `.ts`),
-    /// or the file it had become. The cover and details may be missing from it.
+    /// FFmpeg was writing, named for what it holds (an HLS stream is recorded as
+    /// MPEG-TS, which every player reads: `.ts`), or the file it had become. The
+    /// cover and details may be missing from it.
     async fn save_recording_as_is(&self) -> JobOutcome {
         let Some(found) = recording_left_behind(&[self.paths.temp_dir, self.paths.out_dir]) else {
             return JobOutcome::Failed(SyphraError::new(
@@ -817,9 +818,9 @@ impl Attempt<'_> {
                 "the recording left no file to save",
             ));
         };
-        let main = match as_transport_stream(&found) {
-            Some(ts) => match tokio::fs::rename(&found, &ts).await {
-                Ok(()) => ts,
+        let main = match as_saved_recording(&found) {
+            Some(named) => match tokio::fs::rename(&found, &named).await {
+                Ok(()) => named,
                 Err(e) => {
                     return JobOutcome::Failed(SyphraError::io("could not save the recording", e));
                 }
@@ -854,22 +855,59 @@ fn recording_left_behind(dirs: &[&Path]) -> Option<PathBuf> {
         .filter_map(|entry| {
             let path = entry.path();
             let meta = entry.metadata().ok()?;
-            let media = fsutil::is_media_file(&path) || as_transport_stream(&path).is_some();
+            let media = fsutil::is_media_file(&path) || finished_name(&path).is_some();
             (meta.is_file() && media && meta.len() > 0).then_some((meta.len(), path))
         })
         .max_by_key(|(len, _)| *len)
         .map(|(_, path)| path)
 }
 
-/// `v.mp4.part` → `v.ts`: what FFmpeg writes while it records is MPEG-TS,
-/// whatever the name it will get.
-fn as_transport_stream(path: &Path) -> Option<PathBuf> {
+/// `v.mp4.part` → `v.mp4`: the name a recording FFmpeg is writing will get.
+fn finished_name(path: &Path) -> Option<&Path> {
     let name = path.file_name()?.to_str()?;
     let finished = Path::new(name.strip_suffix(".part")?);
-    if !fsutil::is_media_file(finished) {
-        return None;
-    }
-    Some(path.with_file_name(finished.with_extension("ts")))
+    fsutil::is_media_file(finished).then_some(finished)
+}
+
+/// The name to save a cut-off recording (`v.mp4.part`) under, by what it holds:
+/// FFmpeg records an HLS stream as MPEG-TS whatever its final name (`v.ts`), and
+/// others in their own format (`v.flv`, `v.mp3`). Else the name it would have had.
+fn as_saved_recording(path: &Path) -> Option<PathBuf> {
+    let finished = finished_name(path)?;
+    let ext = container_of(path).or_else(|| finished.extension()?.to_str())?;
+    Some(path.with_file_name(finished.with_extension(ext)))
+}
+
+/// The kind of media file `path` holds, by its first bytes, as an extension.
+fn container_of(path: &Path) -> Option<&'static str> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(189);
+    std::fs::File::open(path)
+        .ok()?
+        .take(189)
+        .read_to_end(&mut head)
+        .ok()?;
+    let at = |i: usize, bytes: &[u8]| head.get(i..i + bytes.len()) == Some(bytes);
+    Some(
+        if at(0, &[0x47]) && head.get(188).is_none_or(|b| *b == 0x47) {
+            "ts"
+        } else if at(0, b"FLV") {
+            "flv"
+        } else if at(4, b"ftyp") {
+            "mp4"
+        } else if at(0, b"OggS") {
+            "ogg"
+        } else if at(0, &[0x1A, 0x45, 0xDF, 0xA3]) {
+            "mkv"
+        } else if at(0, b"ID3") {
+            "mp3"
+        } else if head.len() >= 2 && head[0] == 0xFF && head[1] & 0xE0 == 0xE0 {
+            // An audio frame: AAC's ADTS has no layer, MPEG audio (MP3) has one.
+            if head[1] & 0x06 == 0 { "aac" } else { "mp3" }
+        } else {
+            return None;
+        },
+    )
 }
 
 #[derive(Default)]
@@ -944,22 +982,38 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_off_recording_is_saved_as_mpeg_ts() {
+    fn a_cut_off_recording_is_saved_as_what_it_holds() {
         let dir = tempfile::tempdir().unwrap();
         let (tmp, out) = (dir.path().join("tmp"), dir.path().join("out"));
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::create_dir_all(&out).unwrap();
         assert_eq!(recording_left_behind(&[&tmp, &out]), None);
-        std::fs::write(tmp.join("Ep. 3 [x].mp4.part"), vec![0u8; 4000]).unwrap();
+        // MPEG-TS: a sync byte every 188 bytes.
+        let mut ts = vec![0u8; 4000];
+        (ts[0], ts[188]) = (0x47, 0x47);
+        std::fs::write(tmp.join("Ep. 3 [x].mp4.part"), ts).unwrap();
         std::fs::write(tmp.join("Ep. 3 [x].mp4.part-Frag7"), vec![0u8; 9000]).unwrap();
         std::fs::write(tmp.join("Ep. 3 [x].info.json"), vec![0u8; 9000]).unwrap();
         std::fs::write(out.join("Ep. 3 [x].jpg"), vec![0u8; 9000]).unwrap();
         let found = recording_left_behind(&[&tmp, &out]).unwrap();
         assert_eq!(found, tmp.join("Ep. 3 [x].mp4.part"));
-        assert_eq!(as_transport_stream(&found), Some(tmp.join("Ep. 3 [x].ts")));
+        assert_eq!(as_saved_recording(&found), Some(tmp.join("Ep. 3 [x].ts")));
         // A finished file keeps its name; anything else isn't a recording.
-        assert_eq!(as_transport_stream(&out.join("Ep. 3 [x].mp4")), None);
-        assert_eq!(as_transport_stream(&out.join("notes.txt.part")), None);
+        assert_eq!(as_saved_recording(&out.join("Ep. 3 [x].mp4")), None);
+        assert_eq!(as_saved_recording(&out.join("notes.txt.part")), None);
+        // Streams sent over plain HTTP are recorded in their own format.
+        for (name, head, saved) in [
+            ("Radio.mp3.part", &b"ID3\x04\0"[..], "Radio.mp3"),
+            ("Radio.aac.part", &[0xFF, 0xF1, 0x50][..], "Radio.aac"),
+            ("Show.mp4.part", &b"FLV\x01\x05"[..], "Show.flv"),
+            ("Show.webm.part", &[0x1A, 0x45, 0xDF, 0xA3][..], "Show.mkv"),
+            ("Odd.mp4.part", &b"????"[..], "Odd.mp4"),
+        ] {
+            let part = out.join(name);
+            std::fs::write(&part, head).unwrap();
+            assert_eq!(as_saved_recording(&part), Some(out.join(saved)), "{name}");
+            std::fs::remove_file(part).unwrap();
+        }
         std::fs::write(out.join("Ep. 3 [x].mp4"), vec![0u8; 5000]).unwrap();
         assert_eq!(
             recording_left_behind(&[&tmp, &out]),
