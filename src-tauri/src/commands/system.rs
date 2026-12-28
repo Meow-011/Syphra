@@ -226,6 +226,22 @@ pub async fn folder_space(
         .map_err(internal)
 }
 
+/// Before a live recording: whether the download folder can take it, and what
+/// to warn about (see `fsutil::recording_place`). Makes the folder, as the
+/// recording would, and a file in it, deleted at once.
+#[tauri::command]
+pub async fn check_recording_place(
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<fsutil::RecordingPlace> {
+    let jobs_dir = state.jobs_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        fsutil::recording_place(Path::new(&path), &jobs_dir)
+    })
+    .await
+    .map_err(internal)
+}
+
 /// Open a folder in the file manager. Folders only: opening a file would launch it.
 #[tauri::command]
 pub async fn open_folder(path: String) -> CmdResult<()> {

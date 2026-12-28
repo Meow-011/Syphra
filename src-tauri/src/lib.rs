@@ -217,6 +217,7 @@ pub fn run() {
             commands::system::open_job_file,
             commands::system::drag_job_file,
             commands::system::folder_space,
+            commands::system::check_recording_place,
             commands::system::open_folder,
             commands::system::open_github,
             commands::system::open_repository,

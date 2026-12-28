@@ -140,8 +140,14 @@ Fetching runs in the background, so the window stays usable while it works.
 - **Stop when you like.** **Stop** ends the recording and saves what it holds,
   as a normal file in the format you chose. A recording also ends by itself
   when the stream does. If a recording is cut off, by a dropped connection or
-  the computer turning off, what it had is saved as a `.ts` file, which most
-  players open.
+  the computer turning off, what it had is saved as it is, named for what it
+  holds: most often a `.ts` file, which most players open.
+- **The folder is tried first.** A recording is written to Syphra's own folder
+  as it goes and moved into the download folder when it ends, maybe hours
+  later. So before it starts, Syphra makes a file in the download folder and
+  deletes it again: if that fails, **Record** waits for another folder. A note
+  also says when the folder is on a removable or network drive, or when there's
+  less than 4 GB free where the recording goes.
 - **Whole streams only.** A recording can't be trimmed, and has no subtitles,
   chapters or SponsorBlock segments, since none exist for a stream yet. It
   can't pause either: a stream can't be picked up where it was.

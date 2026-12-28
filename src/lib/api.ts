@@ -8,6 +8,7 @@ import type { DependencyReport } from "./bindings/DependencyReport";
 import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { FetchResponse } from "./bindings/FetchResponse";
 import type { FolderSpace } from "./bindings/FolderSpace";
+import type { RecordingPlace } from "./bindings/RecordingPlace";
 import type { InstalledTool } from "./bindings/InstalledTool";
 import type { InstallProgress } from "./bindings/InstallProgress";
 import type { JobPage } from "./bindings/JobPage";
@@ -100,6 +101,8 @@ export const api = {
   dragJobFile: (id: string) => invoke<void>("drag_job_file", { id }),
   /** Whether a download folder can be used, and the free space for it. */
   folderSpace: (path: string) => invoke<FolderSpace>("folder_space", { path }),
+  /** Makes the folder, and a file in it that's deleted at once. */
+  checkRecordingPlace: (path: string) => invoke<RecordingPlace>("check_recording_place", { path }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   /** The author's GitHub page, in the default browser. */
   openGithub: () => invoke<void>("open_github"),

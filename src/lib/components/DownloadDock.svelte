@@ -10,28 +10,39 @@
   import { shortcut } from "../platform";
   import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
+
+  /** The earlier download of this video, if any. */
+  const previous = $derived(batch.active ? null : (compose.previous?.job ?? null));
+  /** Where this won't fit, if anywhere. */
+  const short = $derived(compose.estimate != null && !compose.blockReason ? compose.shortfall : null);
+
+  // A recording is moved into the folder only when it ends, maybe hours later:
+  // try the folder now, for each stream and each folder chosen.
+  $effect(() => {
+    const dir = settings.destDir;
+    void compose.video;
+    if (compose.isRecording && !batch.active && dir) void compose.checkRecordingPlace(dir);
+  });
 </script>
 
 <div class="dock">
-  {#if compose.previous && !batch.active}
-    {@const job = compose.previous.job}
+  {#if previous}
     <p class="seen">
       <Icon name="info" size={14} />
       <span class="seen-text">
-        {#if isActive(job)}
+        {#if isActive(previous)}
           This video is already in the queue.
         {:else}
           You downloaded this video
-          <span title={formatDateTime(endedAt(job))}
-            >{formatWhen(endedAt(job), clock.now)}</span
+          <span title={formatDateTime(endedAt(previous))}
+            >{formatWhen(endedAt(previous), clock.now)}</span
           >.
         {/if}
       </span>
       <button type="button" class="text-link seen-link" onclick={() => compose.showPrevious()}>Show</button>
     </p>
   {/if}
-  {#if compose.shortfall && compose.estimate != null && !compose.blockReason}
-    {@const short = compose.shortfall}
+  {#if short && compose.estimate != null}
     <!-- Only a warning: the size is the site's estimate, and space can be freed meanwhile. -->
     <p class="short num" role="status">
       <Icon name="alert" size={14} />
@@ -44,6 +55,12 @@
           drive has {formatBytes(short.free)} free.
         {/if}
       </span>
+    </p>
+  {/if}
+  {#if compose.recordingNote}
+    <p class="short" role="status">
+      <Icon name="alert" size={14} />
+      <span>{compose.recordingNote}</span>
     </p>
   {/if}
   <div class="actions-row">

@@ -11,7 +11,9 @@ import type { FetchResponse } from "./bindings/FetchResponse";
 import type { JobRecord } from "./bindings/JobRecord";
 import type { JobView } from "./bindings/JobView";
 import type { SyphraError } from "./bindings/SyphraError";
+import type { RecordingPlace } from "./bindings/RecordingPlace";
 import { disk } from "./disk.svelte";
+import { formatBytes } from "./format";
 import { isActive, jobs } from "./jobs.svelte";
 import { canRecord, isLiveStatus, isLongRateLimit, plural } from "./messages";
 import { CLIP_PROXY_ERROR, estimatedBytes, ffmpegCanUseProxy, fileNumberWidth, formatSummary } from "./options";
@@ -24,6 +26,10 @@ import { ui } from "./ui.svelte";
  *  logs most fetches it stopped worked again within half a minute), so the fetch
  *  is tried again by itself: up to three times, waiting longer each time. In seconds. */
 const RETRY_WAITS = [5, 10, 20];
+
+/** Less room than this for a recording is pointed out: about two hours of a
+ *  1080p stream. */
+const LOW_FOR_RECORDING = 4 * 1024 ** 3;
 
 /** Trying again by itself after a bot check: waiting for try `attempt` of `of`,
  *  that try under way, or all of them done without getting past the check. */
@@ -91,6 +97,29 @@ class ComposeStore {
   isLive = $derived(isLiveStatus(this.video?.liveStatus));
   /** Live now or not started yet: Download records it instead. */
   isRecording = $derived(canRecord(this.video?.liveStatus));
+  /** For a recording, the download folder looked at, and which folder that was. */
+  recordingPlace = $state<{ dir: string; place: RecordingPlace } | null>(null);
+  /** What to know about the download folder before recording, if anything. */
+  recordingNote = $derived.by(() => {
+    const place = this.isRecording && !batch.active ? this.placeNow : null;
+    if (!place) return null;
+    if (!place.writable) {
+      return "Syphra couldn't make a file in the download folder, so a recording couldn't be saved there. Choose another folder.";
+    }
+    if (place.scratchFree != null && place.scratchFree < LOW_FOR_RECORDING) {
+      return `A recording is written as it goes to a drive with ${formatBytes(place.scratchFree)} free, so a long one may not fit.`;
+    }
+    if (!place.sameDrive && place.free != null && place.free < LOW_FOR_RECORDING) {
+      return `The download folder's drive has ${formatBytes(place.free)} free, so a long recording may not fit when it's moved there.`;
+    }
+    if (place.drive === "removable") {
+      return "The download folder is on a removable drive. The recording is moved there when it ends, so keep the drive plugged in until then.";
+    }
+    if (place.drive === "network") {
+      return "The download folder is on a network drive. The recording is moved there when it ends, so keep it connected until then.";
+    }
+    return null;
+  });
   /** A YouTube video opened from a playlist: that playlist's own page. */
   playlistUrl = $derived(this.video ? playlistLink(this.fetchedUrl) : null);
   selectedCount = $derived(
@@ -129,8 +158,28 @@ class ComposeStore {
     if (this.langError) return "Fix the subtitle languages first";
     if (!settings.destDir) return "Choose a download folder first";
     if (disk.unreachable) return "Can't reach the download folder";
+    if (this.isRecording && !batch.active && this.placeNow?.writable === false) {
+      return "Can't save to the download folder";
+    }
     return null;
   });
+
+  /** The look at the download folder, if it's about the folder chosen now. */
+  get placeNow(): RecordingPlace | null {
+    return this.recordingPlace?.dir === settings.destDir ? this.recordingPlace.place : null;
+  }
+
+  /** Before a recording: try the download folder, which a recording is only
+   *  written to when it ends, maybe hours later. */
+  async checkRecordingPlace(dir: string): Promise<void> {
+    let place: RecordingPlace | null = null;
+    try {
+      place = await api.checkRecordingPlace(dir);
+    } catch {
+      // Only a hint, like the free space: the recording is kept if it can't be moved.
+    }
+    if (settings.destDir === dir) this.recordingPlace = place ? { dir, place } : null;
+  }
 
   downloadLabel = $derived.by(() => {
     if (batch.active) {

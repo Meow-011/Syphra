@@ -112,6 +112,11 @@ scheduled stream says when it starts.
 
 A recording can't pause. Closing Syphra stops it and saves it.
 
+A recording is moved into your download folder only when it ends, so Syphra tries
+the folder first. If a file can't be made there, **Record** waits for you to
+choose another folder, and a note says when the folder is on a removable or
+network drive, or when space is low.
+
 ## Following the queue
 
 The queue on the right lists running downloads first, then waiting ones in the
