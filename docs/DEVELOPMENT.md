@@ -209,7 +209,8 @@ in four steps:
 2. **Build,** on each runner below, with no secrets:
    `tauri build --no-bundle -- --locked` builds the program from exactly the
    crates in `Cargo.lock`, and `tauri bundle` makes the installers.
-3. **Sign,** for a tag only: signs the update files (see [Updates](#updates)).
+3. **Sign,** for a tag only, once the maintainer approves it: signs the update
+   files (see [Updates](#updates)).
 4. **Draft release,** for a tag only: writes `latest.json` and makes a draft
    release with every file.
 
@@ -245,7 +246,12 @@ To make a release:
    git push origin main v1.1.1
    ```
 
-5. The tag makes a **draft** release with every installer, the macOS update
+5. **Approve the signing.** The run waits before **Sign** until a reviewer of
+   the `release` environment approves it, so nothing is signed with the update
+   key without the maintainer seeing it. Open the run in the **Actions** tab
+   (GitHub also sends an email), choose **Review deployments**, tick `release`
+   and choose **Approve and deploy**. A run left waiting fails after 30 days.
+6. The tag makes a **draft** release with every installer, the macOS update
    file and `latest.json` attached. Paste the version's notes from the
    changelog, try the installers, and publish it. If you change the draft
    through GitHub's API, always send its `tag_name` too: without it, GitHub may
@@ -275,7 +281,8 @@ signed with Syphra's update key:
 - **The keys.** The public key is in `src-tauri/tauri.conf.json`
   (`plugins.updater.pubkey`). The private key, which has no password, is the
   secret `TAURI_SIGNING_PRIVATE_KEY` of the repository's `release` environment
-  (Settings › Environments), which only `v*` tags can use; the maintainer keeps
+  (Settings › Environments), which only `v*` tags can use, and only once its
+  required reviewer, the maintainer, approves the run; the maintainer keeps
   the only other copy, offline. Keep it out of the repository's own secrets,
   which every workflow on every branch can read. Guard it: if it's lost, installed copies can no longer
   update themselves, and everyone has to install a release with a new public key

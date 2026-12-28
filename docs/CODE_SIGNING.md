@@ -21,6 +21,9 @@ this page will say so once they are. The macOS installers aren't notarized.
   on someone's own computer.
 - A release starts as a draft. Its installers are tried first, then it's
   published by hand.
+- The files Syphra's self-update installs are signed with its update key in a
+  job of their own, which builds nothing and runs only for a version tag, once
+  an approver allows it.
 - Only Syphra's own program and its installers are signed. The tools Syphra
   installs (yt-dlp, FFmpeg and Deno) come from those projects' own releases, and
   Syphra checks each one with SHA-256 before using it.

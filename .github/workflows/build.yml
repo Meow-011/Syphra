@@ -147,8 +147,9 @@ jobs:
           if-no-files-found: error
 
   # The updater's key is a secret of the "release" environment, which only v* tags
-  # can use (Settings › Environments). This job runs no dependency's build or
-  # install scripts, only the Tauri CLI's signer, and hands on the signatures.
+  # can use, and only once its reviewer approves the run (Settings › Environments).
+  # This job runs no dependency's build or install scripts, only the Tauri CLI's
+  # signer, and hands on the signatures.
   sign:
     name: Sign the update files
     if: startsWith(github.ref, 'refs/tags/v')
