@@ -114,7 +114,12 @@ fn classify_text(text: &str) -> ErrorCode {
         "unable to connect to proxy",
         "tunnel connection failed",
         "proxy connection",
-        "socks",
+        // Not "socks" alone: that's in titles and links too ("Wool socks").
+        "socks4",
+        "socks5",
+        "sockshttp",
+        "socks server",
+        "socks proxy",
     ]) {
         ErrorCode::Proxy
     } else if any(&[
@@ -400,6 +405,14 @@ mod tests {
             (
                 "ERROR: Unable to download webpage: ('Unable to connect to proxy', ConnectionRefusedError(10061))",
                 ErrorCode::Proxy,
+            ),
+            (
+                "ERROR: Unable to download webpage: Socks5Error: [Errno 1] general SOCKS server failure",
+                ErrorCode::Proxy,
+            ),
+            (
+                "ERROR: [youtube] abc: Video unavailable: Wool socks review is private",
+                ErrorCode::Unavailable,
             ),
             (
                 "ERROR: [vimeo] 123: This video requires login. Use --cookies-from-browser or --cookies for the authentication.",
