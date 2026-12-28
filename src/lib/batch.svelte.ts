@@ -7,6 +7,7 @@ import type { DownloadOptions } from "./bindings/DownloadOptions";
 import type { SyphraError } from "./bindings/SyphraError";
 import { jobs } from "./jobs.svelte";
 import { isLiveStatus } from "./messages";
+import { tools } from "./tools.svelte";
 
 export type BatchState = "pending" | "fetching" | "queued" | "failed" | "playlist" | "live" | "ended";
 
@@ -85,7 +86,7 @@ class BatchStore {
         item.state = "fetching";
         item.error = null;
         try {
-          const info = await api.fetchInfo(item.url);
+          const info = await tools.lookingUp(() => api.fetchInfo(item.url));
           if (info.result.kind === "playlist") {
             item.title = info.result.data.title;
             item.state = "playlist";

@@ -6,6 +6,7 @@ import type { SyphraError } from "./bindings/SyphraError";
 import type { Tool } from "./bindings/Tool";
 import type { ToolStatus } from "./bindings/ToolStatus";
 import type { ToolUpdate } from "./bindings/ToolUpdate";
+import { jobs } from "./jobs.svelte";
 
 export interface InstallState {
   tool: Tool;
@@ -26,6 +27,30 @@ class ToolsStore {
 
   installing = $state<InstallState | null>(null);
   installError = $state<{ tool: Tool; error: SyphraError } | null>(null);
+
+  /** Lookups under way (a link's details, a channel's picture). They run the
+   *  tools, which can't be replaced meanwhile. */
+  lookups = $state(0);
+
+  /** Why no tool can be installed or updated right now: downloads or lookups
+   *  are running it (Windows can't replace a running program). */
+  busy = $derived(
+    jobs.counts.running > 0
+      ? "Pause the running downloads first"
+      : this.lookups > 0
+        ? "Wait for the link being fetched"
+        : null,
+  );
+
+  /** Run `lookup`, counted in `lookups` while it runs. */
+  async lookingUp<T>(lookup: () => Promise<T>): Promise<T> {
+    this.lookups++;
+    try {
+      return await lookup();
+    } finally {
+      this.lookups--;
+    }
+  }
 
   status(tool: Tool): ToolStatus | null {
     if (!this.report) return null;

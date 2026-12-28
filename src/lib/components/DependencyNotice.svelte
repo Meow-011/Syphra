@@ -77,7 +77,13 @@
             Install {autoInstallable.map((t) => toolText[t].name).join(", ")}
           </button>
         {:else if report.ytDlpOutdated && !missing.length && !tools.installing}
-          <button type="button" class="btn btn-primary btn-sm" onclick={() => tools.install("ytDlp")}>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            onclick={() => tools.install("ytDlp")}
+            disabled={tools.busy != null}
+            title={tools.busy ?? ""}
+          >
             <Icon name="arrowUp" size={14} /> Update yt-dlp
           </button>
         {/if}

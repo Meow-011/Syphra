@@ -44,6 +44,8 @@
   </ul>
   {#if jobs.counts.running > 0}
     <p class="note muted">Tools can be updated while no download is running. You can pause downloads first.</p>
+  {:else if tools.lookups > 0}
+    <p class="note muted">Tools can be updated once the link being fetched is done.</p>
   {/if}
 </div>
 

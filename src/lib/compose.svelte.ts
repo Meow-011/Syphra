@@ -177,7 +177,7 @@ class ComposeStore {
       this.fetching = true;
       let response: FetchResponse;
       try {
-        response = await api.fetchInfo(target);
+        response = await tools.lookingUp(() => api.fetchInfo(target));
       } catch (error) {
         if (seq !== this.#seq) return;
         this.fetching = false;

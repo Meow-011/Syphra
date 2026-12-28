@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { Tool } from "../bindings/Tool";
   import { formatBytes } from "../format";
-  import { jobs } from "../jobs.svelte";
   import { toolText } from "../messages";
   import { tools } from "../tools.svelte";
   import ErrorBox from "./ErrorBox.svelte";
@@ -14,7 +13,6 @@
   const update = $derived(tools.update(tool));
   const installing = $derived(tools.installing?.tool === tool);
   const missing = $derived(tools.missing.includes(tool));
-  const busyJobs = $derived(jobs.counts.running > 0);
   const source = $derived(!status?.found ? "not found" : status.source === "app" ? "installed by Syphra" : "system");
 
   const stage = $derived.by(() => {
@@ -94,8 +92,8 @@
         type="button"
         class={["btn btn-xs", { "btn-primary": missing || update?.updateAvailable }]}
         onclick={() => tools.install(tool)}
-        disabled={tools.installing != null || busyJobs}
-        title={busyJobs ? "Pause the running downloads first" : ""}
+        disabled={tools.installing != null || tools.busy != null}
+        title={tools.busy ?? ""}
       >
         <Icon name={missing ? "download" : "arrowUp"} size={14} />
         {missing ? "Install" : update?.updateAvailable ? "Update" : "Reinstall"}

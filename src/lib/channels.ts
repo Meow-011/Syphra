@@ -3,6 +3,7 @@
 import { api } from "./api";
 import type { ChannelDetails } from "./bindings/ChannelDetails";
 import type { VideoInfo } from "./bindings/VideoInfo";
+import { tools } from "./tools.svelte";
 
 const cache = new Map<string, Promise<ChannelDetails | null>>();
 
@@ -24,7 +25,7 @@ export function channelDetails(video: VideoInfo): Promise<ChannelDetails | null>
   if (!page) return Promise.resolve(null);
   let pending = cache.get(page);
   if (!pending) {
-    pending = api.fetchChannel(page).catch(() => {
+    pending = tools.lookingUp(() => api.fetchChannel(page)).catch(() => {
       cache.delete(page); // try again next time
       return null;
     });
