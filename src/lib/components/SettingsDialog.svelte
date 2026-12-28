@@ -41,10 +41,21 @@
     }
   });
 
-  // Each tab starts at its top, not where the previous one was scrolled to.
+  // Each tab starts at its top, not where the previous one was scrolled to, and
+  // without the error of something done in the previous one.
   $effect(() => {
     void ui.settingsTab;
+    localError = null;
     if (content) content.scrollTop = 0;
+  });
+
+  // Errors show at the top of the tab: one that appears is scrolled to, from
+  // wherever the button that failed was.
+  let errorShown = false;
+  $effect(() => {
+    const shown = Boolean(localError || settings.error);
+    if (shown && !errorShown && content) content.scrollTop = 0;
+    errorShown = shown;
   });
 
   /** Run an action from a tab; its error shows at the top of the dialog. */
