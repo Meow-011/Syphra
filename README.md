@@ -33,6 +33,8 @@ from YouTube, Vimeo, SoundCloud, the Internet Archive and the many other sites
 holds before anything is downloaded, keeps a queue that survives restarts, and
 sets up yt-dlp, FFmpeg and Deno for you. No account, no ads and no tracking.
 
+*(Honestly, I made Syphra for myself. If it turns out useful to you too, that makes me happy.)*
+
 ## What it does
 
 ### 🔗 See what you'll get first
