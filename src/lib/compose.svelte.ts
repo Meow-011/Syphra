@@ -53,6 +53,8 @@ class ComposeStore {
   /** Changes when `options` is replaced as a whole, so the options panel starts over. */
   optionsKey = $state(0);
   trimError = $state<string | null>(null);
+  /** What's wrong with the subtitle languages written in the options panel. */
+  langError = $state<string | null>(null);
   folderError = $state<SyphraError | null>(null);
   enqueuing = $state(false);
   /** Briefly true after a download was queued, to confirm it on the button. */
@@ -123,6 +125,8 @@ class ComposeStore {
       if (this.trimError === CLIP_PROXY_ERROR) return "Clips need an http:// proxy";
       if (this.trimError) return "Fix the time range first";
     }
+    // Rather than downloading without the subtitles asked for.
+    if (this.langError) return "Fix the subtitle languages first";
     if (!settings.destDir) return "Choose a download folder first";
     if (disk.unreachable) return "Can't reach the download folder";
     return null;

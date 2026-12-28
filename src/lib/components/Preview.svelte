@@ -118,6 +118,7 @@
           bind:this={optionsPanel}
           bind:options={compose.options}
           bind:trimError={compose.trimError}
+          bind:langError={compose.langError}
           video={compose.video}
           allowTrim={!compose.playlist && !batch.active}
           live={compose.isLive}

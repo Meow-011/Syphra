@@ -33,6 +33,7 @@
     allowTrim = true,
     live = false,
     trimError = $bindable(null),
+    langError = $bindable(null),
   }: {
     options: DownloadOptions;
     /** The fetched video, for its real resolutions, sizes, length and subtitle languages. */
@@ -44,6 +45,8 @@
     live?: boolean;
     /** Why the time range is invalid, or null. */
     trimError?: string | null;
+    /** What's wrong with the subtitle languages written, or null. */
+    langError?: string | null;
   } = $props();
 
   const id = $props.id();
@@ -195,7 +198,12 @@
         .filter(Boolean),
     ),
   ]);
-  const badLang = $derived(langs.find((l) => !LANG.test(l)) ?? (langs.length > 10 ? "…" : null));
+  /** What's wrong with the languages written, if anything (Rust takes up to 10). */
+  const langProblem = $derived.by(() => {
+    const bad = langs.find((l) => !LANG.test(l));
+    if (bad) return `Invalid language code: ${bad} (use codes like en, ja or zh-Hans, separated by commas)`;
+    return langs.length > 10 ? `Up to 10 languages, not ${langs.length}` : null;
+  });
   const subsBlocked = $derived(
     live
       ? "Not for a live recording"
@@ -210,7 +218,13 @@
   );
 
   $effect(() => {
-    options.subtitleLangs = subsOn && !badLang ? langs : [];
+    options.subtitleLangs = subsOn && !langProblem ? langs : [];
+  });
+
+  // A bad code holds Download back (compose.blockReason): the subtitles asked
+  // for aren't left out without a word.
+  $effect(() => {
+    langError = subsOn && !subsBlocked ? langProblem : null;
   });
 
   function toggleLang(lang: string) {
@@ -367,7 +381,16 @@
         {:else if subsOn}
           <div class="sub langs">
             <label for="{id}-langs">Languages</label>
-            <input id="{id}-langs" class="input" type="text" bind:value={langsText} placeholder="en, ja" spellcheck="false" />
+            <input
+              id="{id}-langs"
+              class="input"
+              type="text"
+              bind:value={langsText}
+              placeholder="en, ja"
+              spellcheck="false"
+              aria-invalid={langProblem ? "true" : undefined}
+              aria-describedby={langProblem ? `${id}-langs-problem` : undefined}
+            />
             <label class="check">
               <input type="checkbox" bind:checked={options.autoSubtitles} />
               <span>Use automatic captions when there are no regular ones</span>
@@ -380,10 +403,10 @@
               <span class="muted">Next to the video, for players and editors that read subtitle files.</span>
             </span>
           </label>
-          {#if badLang}
-            <p class="sub invalid">
+          {#if langProblem}
+            <p class="sub invalid" id="{id}-langs-problem">
               <Icon name="alert" size={13} />
-              Invalid language code: {badLang} (use codes like en, ja or zh-Hans, separated by commas, up to 10)
+              {langProblem}
             </p>
           {/if}
           {#if offered.length}
