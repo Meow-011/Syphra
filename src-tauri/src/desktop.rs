@@ -88,19 +88,24 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>>
     Ok(menu)
 }
 
-/// Quit from the application menu (Cmd+Q) does what closing the window does. With
-/// the window hidden already, finishing downloads in the background, it quits,
-/// as the icon's Quit does.
+/// Quit from the application menu (Cmd+Q) does what closing the window does,
+/// even with the window minimized to the Dock. With the window hidden already,
+/// finishing downloads in the background, it quits, as the icon's Quit does.
 #[cfg(target_os = "macos")]
 pub fn on_app_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
     if event.id() != QUIT_ITEM {
         return;
     }
-    let shown = app
+    // A minimized window isn't "visible" either: what tells is the background.
+    let window = app
         .get_webview_window(MAIN_WINDOW)
-        .filter(|w| w.is_visible().unwrap_or(false));
-    match shown {
+        .filter(|_| !crate::tray::in_background(app));
+    match window {
         Some(window) => {
+            // The question closing asks while downloads run needs the window.
+            if app.state::<AppState>().manager.running_count() > 0 {
+                show_main_window(app);
+            }
             if let Err(e) = window.close() {
                 tracing::warn!(error = %e, "could not close the window");
                 app.exit(0);

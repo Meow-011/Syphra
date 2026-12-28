@@ -106,6 +106,13 @@ pub fn enter(window: &Window) -> bool {
     true
 }
 
+/// The window is hidden, finishing downloads in the background.
+#[cfg(target_os = "macos")]
+pub fn in_background(app: &AppHandle) -> bool {
+    app.try_state::<Background>()
+        .is_some_and(|background| background.active.load(Ordering::SeqCst))
+}
+
 /// Back from the background: the window is being shown (desktop.rs), so the icon goes.
 pub fn leave(app: &AppHandle) {
     let Some(background) = app.try_state::<Background>() else {
