@@ -90,6 +90,11 @@ impl Live {
 }
 
 impl State {
+    /// Live recordings under way.
+    fn recording_count(&self) -> usize {
+        self.live.values().filter(|l| l.has_recorded()).count()
+    }
+
     /// The latest progress of a running job, or where a paused one stopped.
     fn progress_of(&self, id: &str) -> Option<ProgressSnapshot> {
         self.live
@@ -229,11 +234,7 @@ impl JobManager {
 
     /// Live recordings under way (not those still waiting for their stream).
     pub fn recording_count(&self) -> usize {
-        self.lock()
-            .live
-            .values()
-            .filter(|l| l.has_recorded())
-            .count()
+        self.lock().recording_count()
     }
 
     pub fn activity(&self) -> Activity {
@@ -570,8 +571,9 @@ impl JobManager {
 
     pub fn list(&self, query: &JobQuery) -> Result<JobPage, SyphraError> {
         let (jobs, has_more) = self.inner.store.list_jobs(query)?;
-        let counts = self.inner.store.count_by_status()?;
+        let mut counts = self.inner.store.count_by_status()?;
         let state = self.lock();
+        counts.recording = u32::try_from(state.recording_count()).unwrap_or(u32::MAX);
         let jobs = jobs
             .into_iter()
             .map(|job| {
@@ -881,6 +883,15 @@ mod tests {
         assert_eq!(status(&m, &ids[1]), JobStatus::Queued);
         assert_eq!(m.activity().recordings, 2);
         assert!(!m.is_idle() && !m.downloads_idle());
+        // The counts the window gets say so too, whatever list it shows.
+        let counts = m
+            .list(&JobQuery {
+                filter: crate::store::StatusFilter::Completed,
+                ..JobQuery::default()
+            })
+            .unwrap()
+            .counts;
+        assert_eq!((counts.running, counts.recording), (3, 1));
 
         // Pausing everything leaves the recording going; the one still waiting
         // for its stream pauses like a download.

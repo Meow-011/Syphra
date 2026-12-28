@@ -2,7 +2,7 @@
   import { app } from "../app.svelte";
   import { formatSpeed } from "../format";
   import { isLiveJob, isRecording, jobs } from "../jobs.svelte";
-  import { historyProblemText, plural } from "../messages";
+  import { historyProblemText, plural, updateCost } from "../messages";
   import { shortcut } from "../platform";
   import { tools } from "../tools.svelte";
   import { ui } from "../ui.svelte";
@@ -19,9 +19,9 @@
 
   const activity = $derived.by(() => {
     const { running: now, queued, paused } = jobs.counts;
-    // Of the running ones listed: live recordings under way, and ones still
+    // Live recordings under way, and of the running ones listed, ones still
     // waiting for their stream to start (they count as waiting).
-    const recording = running.filter(isRecording).length;
+    const recording = jobs.recordingCount;
     const forStream = running.filter((v) => isLiveJob(v.job) && !isRecording(v)).length;
     const downloading = Math.max(0, now - recording - forStream);
     const waiting = queued + forStream;
@@ -35,17 +35,8 @@
     return parts.length ? parts.join(" · ") : "No downloads running";
   });
 
-  /** What updating would do to what's running: downloads pause, recordings are
-   *  stopped and saved. */
-  const updateCost = $derived.by(() => {
-    const recording = running.filter(isRecording).length;
-    const others = Math.max(0, jobs.counts.running - recording);
-    const parts = [
-      recording ? `${recording} ${plural(recording, "recording")} will stop and be saved` : null,
-      others ? `${others} ${plural(others, "download")} will pause` : null,
-    ].filter(Boolean);
-    return `${parts.join(", and ")} while Syphra updates`;
-  });
+  /** What updating would do to what's running. */
+  const cost = $derived(updateCost(jobs.counts.running, jobs.recordingCount));
 
   const ytDlp = $derived.by(() => {
     const status = tools.report?.ytDlp;
@@ -91,7 +82,7 @@
             {#if undoCount === 1 && jobs.undo.title}
               Removed “{jobs.undo.title}”
             {:else}
-              Removed <span class="num">{undoCount}</span> downloads
+              Removed <span class="num">{undoCount}</span> {plural(undoCount, "download")}
             {/if}
           </span>
           <button type="button" class="text-link link undo" onclick={() => jobs.undoRemove()} title={shortcut("Z")}>
@@ -107,7 +98,7 @@
       <p class="update">
         {#if app.updateStep === "confirm"}
           <Icon name="arrowUp" size={13} />
-          <span class="update-text num">{updateCost}</span>
+          <span class="update-text num">{cost}</span>
           <button type="button" class="text-link link strong" onclick={() => app.installUpdate()}>Update now</button>
           <button type="button" class="text-link link" onclick={() => app.cancelUpdate()}>Not now</button>
         {:else if app.updateStep === "working"}

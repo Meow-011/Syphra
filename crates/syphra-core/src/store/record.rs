@@ -196,6 +196,9 @@ pub struct StatusCounts {
     pub active: u32,
     pub queued: u32,
     pub running: u32,
+    /// Of the running ones, live recordings under way (not ones still waiting
+    /// for their stream). Not from the history: the queue fills it in.
+    pub recording: u32,
     pub paused: u32,
     pub completed: u32,
     pub failed: u32,

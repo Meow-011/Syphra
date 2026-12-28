@@ -6,7 +6,7 @@
   import { api } from "../api";
   import { app } from "../app.svelte";
   import { jobs } from "../jobs.svelte";
-  import { plural } from "../messages";
+  import { updateCost } from "../messages";
   import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
 
@@ -29,9 +29,7 @@
         <p class="hint">{info ? `${info.os} · ${info.arch}` : ""}</p>
         <p class="update-line text-2">
           {#if app.update && app.updateStep === "confirm"}
-            <span class="num">{jobs.counts.running}</span>
-            {plural(jobs.counts.running, "download")}
-            {jobs.counts.running === 1 ? "is" : "are"} running and will pause while Syphra updates.
+            <span class="num">{updateCost(jobs.counts.running, jobs.recordingCount)}</span>
             <button type="button" class="text-link strong" onclick={() => app.installUpdate()}>Update now</button>
             <button type="button" class="text-link" onclick={() => app.cancelUpdate()}>Not now</button>
           {:else if app.update && app.updateStep === "working"}

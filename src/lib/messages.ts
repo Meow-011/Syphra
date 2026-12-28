@@ -203,6 +203,17 @@ export function plural(count: number, one: string, other = `${one}s`): string {
   return count === 1 ? one : other;
 }
 
+/** What updating does to the `running` jobs, `recording` of them live
+ *  recordings: downloads pause, recordings are stopped and saved. */
+export function updateCost(running: number, recording: number): string {
+  const others = Math.max(0, running - recording);
+  const parts = [
+    recording ? `${recording} ${plural(recording, "recording")} will stop and be saved` : null,
+    others ? `${others} ${plural(others, "download")} will pause` : null,
+  ].filter(Boolean);
+  return `${parts.join(", and ")} while Syphra updates.`;
+}
+
 /** yt-dlp extractor keys whose display name differs from the key. */
 const SITE_NAMES: Record<string, string> = {
   Youtube: "YouTube",

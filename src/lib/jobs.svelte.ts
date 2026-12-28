@@ -27,6 +27,7 @@ const EMPTY_COUNTS: StatusCounts = {
   active: 0,
   queued: 0,
   running: 0,
+  recording: 0,
   paused: 0,
   completed: 0,
   failed: 0,
@@ -152,6 +153,11 @@ class JobStore {
   /** Everything listed, queue first. */
   items = $derived([...this.active, ...this.finished]);
   counts = $state<StatusCounts>({ ...EMPTY_COUNTS });
+  /** Live recordings under way: from the counts, which cover every job, or the
+   *  rows listed, which know a moment sooner. */
+  recordingCount = $derived(
+    Math.min(this.counts.running, Math.max(this.counts.recording, this.active.filter(isRecording).length)),
+  );
   filter = $state<StatusFilter>("all");
   search = $state("");
   loading = $state(false);
@@ -188,6 +194,8 @@ class JobStore {
   /** The last status seen of each job, to tell when one has just finished. */
   #statuses = new Map<string, JobStatus>();
   #countsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Jobs seen recording, so the counts are asked for again once when one starts. */
+  #recording = new Set<string>();
   #undoTimer: ReturnType<typeof setTimeout> | undefined;
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -292,15 +300,22 @@ class JobStore {
   private apply(update: JobUpdate): void {
     switch (update.type) {
       case "progress": {
-        const item = this.active.find((v) => v.job.id === update.data.id);
-        if (item && item.job.status === "running") item.progress = update.data.progress;
+        const { id, progress } = update.data;
+        // A recording that has started: the counts know it, whatever list shows.
+        if (progress.recordedSecs != null && !this.#recording.has(id)) {
+          this.#recording.add(id);
+          this.scheduleCounts();
+        }
+        const item = this.active.find((v) => v.job.id === id);
+        if (item && item.job.status === "running") item.progress = progress;
         break;
       }
       case "upsert": {
         const view = update.data;
         this.#pending?.set(view.job.id, view);
-        if (view.job.status !== "running" && view.job.id in this.stopping) {
-          delete this.stopping[view.job.id];
+        if (view.job.status !== "running") {
+          if (view.job.id in this.stopping) delete this.stopping[view.job.id];
+          this.#recording.delete(view.job.id);
         }
         // The question shows on running and paused rows only: one that finished,
         // or went back to waiting, has no question left to answer.
@@ -317,6 +332,7 @@ class JobStore {
         for (const id of gone) {
           this.#pending?.set(id, null);
           this.#statuses.delete(id);
+          this.#recording.delete(id);
         }
         this.drop(gone);
         this.scheduleCounts();
@@ -366,12 +382,14 @@ class JobStore {
     const before = this.#statuses.get(id);
     this.#statuses.set(id, status);
     if (before !== "running") return;
+    const live = isLiveJob(view.job);
     if (status === "completed") {
-      this.say(`Download finished: ${title}`);
+      this.say(`${live ? "Recording saved" : "Download finished"}: ${title}`);
       // It took up space: the free space shown is out of date.
       void disk.refresh(true);
-    } else if (holdsKeptDownload(view.job)) this.say(`Downloaded, but not moved into its folder: ${title}`);
-    else if (status === "failed") this.say(`Download failed: ${title}`);
+    } else if (holdsKeptDownload(view.job)) {
+      this.say(`${live ? "Recorded" : "Downloaded"}, but not moved into its folder: ${title}`);
+    } else if (status === "failed") this.say(`${live ? "Recording" : "Download"} failed: ${title}`);
   }
 
   private say(text: string): void {

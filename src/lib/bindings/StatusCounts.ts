@@ -4,4 +4,9 @@ export type StatusCounts = { all: number,
 /**
  * Queued, running and paused together (the "active" filter).
  */
-active: number, queued: number, running: number, paused: number, completed: number, failed: number, cancelled: number, };
+active: number, queued: number, running: number, 
+/**
+ * Of the running ones, live recordings under way (not ones still waiting
+ * for their stream). Not from the history: the queue fills it in.
+ */
+recording: number, paused: number, completed: number, failed: number, cancelled: number, };
