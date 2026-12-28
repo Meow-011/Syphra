@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-28
+
+Syphra can now record live streams and premieres, and this version fixes a
+number of problems, among them Linux builds that didn't start on Ubuntu 22.04 or
+Debian 12. Coming from 1.1.0, press **Update** in Syphra. Coming from 1.0.0, or
+on a Linux system where 1.0 and 1.1 didn't start, install it from the release
+page once.
+
 ### Added
 
 - **Live streams and premieres.** A stream that's live can be recorded, and
@@ -91,11 +99,12 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   fails instead of going around it, and clips wait for an http:// proxy:
   the time range says so, and Settings › Network & cookies explains why.
 - **The update key stays away from the build.** The key that signs Syphra's
-  updates is now read only by a release's own signing step, after the build:
-  the steps that build Syphra, and run its dependencies' build scripts, never
-  get it. Releases are built only from code that passes every check, the
-  build's third-party steps are pinned to exact versions, and a weekly check
-  looks for known vulnerabilities in the Rust libraries Syphra uses.
+  updates is now read only by a release's own signing step, which runs after
+  the build and waits for the maintainer's approval: the steps that build
+  Syphra, and run its dependencies' build scripts, never get it. Releases are
+  built only from code that passes every check, the build's third-party steps
+  are pinned to exact versions, and a weekly check looks for known
+  vulnerabilities in the Rust libraries Syphra uses.
 
 ## [1.1.0] - 2026-12-27
 
@@ -168,6 +177,7 @@ License, version 3 or later.
   announcements for screen readers.
 - Installers for Windows, macOS and Linux.
 
-[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Meow-011/Syphra/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Meow-011/Syphra/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Meow-011/Syphra/releases/tag/v1.0.0
