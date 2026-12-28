@@ -87,7 +87,7 @@ fn data_dirs(app: &tauri::App) -> tauri::Result<(PathBuf, PathBuf)> {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Registered first. A second launch focuses the running window instead:
         // two instances would share one queue and sweep each other's job folders.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -183,13 +183,25 @@ pub fn run() {
             commands::system::open_repository,
             commands::system::open_releases_page,
             commands::system::open_sponsor_page,
-        ])
+        ]);
+    // Cmd+Q asks first too, as closing the window does.
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(desktop::app_menu)
+        .on_menu_event(desktop::on_app_menu);
+    let app = builder
         .build(tauri::generate_context!())
         .expect("failed to start Syphra");
 
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            shutdown(app);
-        }
+    app.run(|app, event| match event {
+        RunEvent::Exit => shutdown(app),
+        // A click on the Dock icon brings back a window that's hidden, finishing
+        // downloads in the background, or minimized.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => desktop::show_main_window(app),
+        _ => {}
     });
 }

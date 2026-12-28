@@ -45,14 +45,68 @@ pub fn start(app: &AppHandle, finished: UnboundedReceiver<Finished>) {
     tauri::async_runtime::spawn(finish_notifications(app.clone(), finished));
 }
 
-/// Bring the window to the front: from a notification, a second launch, or the
-/// tray icon while downloads finish in the background (which then ends).
+/// Bring the window to the front: from a notification, a second launch, the
+/// Dock icon on macOS, or the tray icon while downloads finish in the background
+/// (which then ends).
 pub fn show_main_window(app: &AppHandle) {
     crate::tray::leave(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+    }
+}
+
+// ---- macOS: Cmd+Q ----
+
+/// The id of the application menu's own Quit item.
+#[cfg(target_os = "macos")]
+const QUIT_ITEM: &str = "syphra-quit";
+
+/// Tauri's standard menu, whose Edit menu makes copy and paste work in the page,
+/// with Syphra's own Quit item in place of the system's: that one ends Syphra at
+/// once, without the question closing the window asks while downloads run, and
+/// without "Finish downloads in the background".
+#[cfg(target_os = "macos")]
+pub fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+    let menu = Menu::default(app)?;
+    // The application menu comes first, and ends with Quit.
+    if let Some(MenuItemKind::Submenu(first)) = menu.items()?.into_iter().next() {
+        let items = first.items()?;
+        if let Some(MenuItemKind::Predefined(_)) = items.last() {
+            first.remove_at(items.len() - 1)?;
+            first.append(&MenuItem::with_id(
+                app,
+                QUIT_ITEM,
+                "Quit Syphra",
+                true,
+                Some("CmdOrCtrl+Q"),
+            )?)?;
+        }
+    }
+    Ok(menu)
+}
+
+/// Quit from the application menu (Cmd+Q) does what closing the window does. With
+/// the window hidden already, finishing downloads in the background, it quits,
+/// as the icon's Quit does.
+#[cfg(target_os = "macos")]
+pub fn on_app_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
+    if event.id() != QUIT_ITEM {
+        return;
+    }
+    let shown = app
+        .get_webview_window(MAIN_WINDOW)
+        .filter(|w| w.is_visible().unwrap_or(false));
+    match shown {
+        Some(window) => {
+            if let Err(e) = window.close() {
+                tracing::warn!(error = %e, "could not close the window");
+                app.exit(0);
+            }
+        }
+        None => app.exit(0),
     }
 }
 

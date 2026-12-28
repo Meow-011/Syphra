@@ -51,6 +51,14 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   because its permission prompt was declined, Syphra stayed open but hidden,
   with downloads paused and the queue stopped. Now the window stays, says what
   went wrong, and the downloads carry on.
+- **Cmd+Q on a Mac does what closing the window does.** It quit at once, even
+  with downloads running: no question first, and no finishing them in the
+  background when that's turned on. With the window already hidden, it quits.
+- **Clicking Syphra in the Dock brings its window back** when it's hidden,
+  finishing downloads in the background, or minimized.
+- **Update only in an installed Syphra on a Mac.** A copy built from source and
+  run from its build folder offered Update, which can only replace an installed
+  app.
 
 ### Security
 

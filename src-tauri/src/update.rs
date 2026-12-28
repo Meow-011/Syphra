@@ -10,7 +10,11 @@
 //! passed off as a new one. Windows' installer then replaces Syphra and opens it
 //! again; elsewhere the files are replaced and Syphra restarts.
 
-use std::time::{Duration, Instant};
+use std::{
+    ffi::OsStr,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use syphra_core::{ErrorCode, InstallProgress, SyphraError};
 use tauri::{
@@ -29,17 +33,29 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 /// Whether this copy was installed from a package that releases have an update
 /// file for. Builds from source get new versions from the release page.
 pub fn can_install() -> bool {
-    matches!(
-        bundle_type(),
+    match bundle_type() {
         Some(
             BundleType::Nsis
-                | BundleType::Msi
-                | BundleType::App
-                | BundleType::AppImage
-                | BundleType::Deb
-                | BundleType::Rpm
-        )
-    )
+            | BundleType::Msi
+            | BundleType::AppImage
+            | BundleType::Deb
+            | BundleType::Rpm,
+        ) => true,
+        // Tauri says App for every macOS build, one run from source included.
+        Some(BundleType::App) => std::env::current_exe().is_ok_and(|exe| in_app_bundle(&exe)),
+        _ => false,
+    }
+}
+
+/// A program inside an app bundle: `…/Syphra.app/Contents/MacOS/syphra`.
+fn in_app_bundle(exe: &Path) -> bool {
+    let mut dirs = exe.ancestors().skip(1);
+    let (Some(macos), Some(contents), Some(app)) = (dirs.next(), dirs.next(), dirs.next()) else {
+        return false;
+    };
+    macos.file_name() == Some(OsStr::new("MacOS"))
+        && contents.file_name() == Some(OsStr::new("Contents"))
+        && app.extension() == Some(OsStr::new("app"))
 }
 
 /// The newer version's update file for this kind of install, from the latest
@@ -150,4 +166,21 @@ fn updater_error(e: UpdaterError) -> SyphraError {
     };
     tracing::warn!(error = %e, "updating Syphra failed");
     SyphraError::new(code, format!("updating Syphra failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_program_inside_an_app_bundle_counts() {
+        assert!(in_app_bundle(Path::new(
+            "/Applications/Syphra.app/Contents/MacOS/syphra"
+        )));
+        assert!(!in_app_bundle(Path::new(
+            "/Users/me/Syphra/target/release/syphra"
+        )));
+        assert!(!in_app_bundle(Path::new("/Contents/MacOS/syphra")));
+        assert!(!in_app_bundle(Path::new("syphra")));
+    }
 }
