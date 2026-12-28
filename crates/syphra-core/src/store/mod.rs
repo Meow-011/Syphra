@@ -62,30 +62,78 @@ pub struct Store {
     conn: Mutex<Connection>,
 }
 
+/// Why [`Store::open`] failed, which decides what the app does with the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenFailure {
+    /// The file is damaged, or isn't a database at all (SQLite's "corrupt" and
+    /// "not a database"): it can be moved aside and a new one started.
+    Damaged,
+    /// Written by a newer Syphra, which still needs it as it is.
+    Newer,
+    /// Anything else, such as another program holding the file, no permission
+    /// or a full disk. The file itself may well be fine.
+    Other,
+}
+
+/// [`Store::open`]'s error, and why it happened.
+#[derive(Debug)]
+pub struct OpenError {
+    pub error: SyphraError,
+    pub failure: OpenFailure,
+}
+
+impl From<rusqlite::Error> for OpenError {
+    fn from(e: rusqlite::Error) -> Self {
+        let failure = match e.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase) => {
+                OpenFailure::Damaged
+            }
+            _ => OpenFailure::Other,
+        };
+        Self {
+            error: e.into(),
+            failure,
+        }
+    }
+}
+
+impl From<OpenError> for SyphraError {
+    fn from(e: OpenError) -> Self {
+        e.error
+    }
+}
+
 impl Store {
-    pub fn open(path: &Path) -> Result<Self, SyphraError> {
+    pub fn open(path: &Path) -> Result<Self, OpenError> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| SyphraError::io("cannot create the data folder", e))?;
+            std::fs::create_dir_all(dir).map_err(|e| OpenError {
+                error: SyphraError::io("cannot create the data folder", e),
+                failure: OpenFailure::Other,
+            })?;
         }
         let conn = Connection::open(path)?;
+        // Before anything touches the file: another program holding it for a
+        // moment (a backup, a virus scanner) is waited for, not taken for damage.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::init(conn)
     }
 
     pub fn open_in_memory() -> Result<Self, SyphraError> {
-        Self::init(Connection::open_in_memory()?)
+        Ok(Self::init(Connection::open_in_memory()?)?)
     }
 
-    fn init(mut conn: Connection) -> Result<Self, SyphraError> {
+    fn init(mut conn: Connection) -> Result<Self, OpenError> {
         let version = user_version(&conn)?;
         if version > SCHEMA_VERSION {
-            return Err(SyphraError::new(
-                ErrorCode::Storage,
-                "the history database was created by a newer Syphra",
-            ));
+            return Err(OpenError {
+                error: SyphraError::new(
+                    ErrorCode::Storage,
+                    "the history database was created by a newer Syphra",
+                ),
+                failure: OpenFailure::Newer,
+            });
         }
         if version < 1 {
             conn.execute_batch(SCHEMA_V1)?;
@@ -752,6 +800,39 @@ mod tests {
                 .unwrap();
         }
         let err = Store::open(&path).err().unwrap();
-        assert_eq!(err.code, ErrorCode::Storage);
+        assert_eq!(err.error.code, ErrorCode::Storage);
+        assert_eq!(err.failure, OpenFailure::Newer);
+    }
+
+    #[test]
+    fn only_a_damaged_file_counts_as_damaged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("syphra.db");
+        std::fs::write(&path, b"this is not a database, just some text").unwrap();
+        let err = Store::open(&path).err().unwrap();
+        assert_eq!(err.failure, OpenFailure::Damaged, "{:?}", err.error);
+
+        // A folder where the file should be can't be opened, but isn't damage.
+        let dir = tmp.path().join("folder.db");
+        std::fs::create_dir(&dir).unwrap();
+        let err = Store::open(&dir).err().unwrap();
+        assert_eq!(err.failure, OpenFailure::Other, "{:?}", err.error);
+    }
+
+    #[test]
+    fn a_busy_file_is_waited_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("syphra.db");
+        // Not in WAL mode yet, so opening it has to wait for the whole file:
+        // another program is writing to it for a moment.
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch(SCHEMA_V1).unwrap();
+        other.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            other.execute_batch("COMMIT;").unwrap();
+        });
+        assert!(Store::open(&path).is_ok());
+        release.join().unwrap();
     }
 }

@@ -51,6 +51,7 @@ pub async fn app_info(state: State<'_, AppState>) -> CmdResult<AppInfo> {
         bin_dir: state.tools.bin_dir().display().to_string(),
         os: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
+        history_problem: state.history_problem.clone(),
     })
 }
 

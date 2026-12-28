@@ -2,7 +2,7 @@
   import { app } from "../app.svelte";
   import { formatSpeed } from "../format";
   import { jobs } from "../jobs.svelte";
-  import { plural } from "../messages";
+  import { historyProblemText, plural } from "../messages";
   import { shortcut } from "../platform";
   import { tools } from "../tools.svelte";
   import { ui } from "../ui.svelte";
@@ -32,6 +32,11 @@
     const status = tools.report?.ytDlp;
     if (!status) return null;
     return status.found && status.version ? `yt-dlp ${status.version}` : "yt-dlp not installed";
+  });
+
+  const history = $derived.by(() => {
+    const problem = app.info?.historyProblem;
+    return problem && !app.historyHidden ? historyProblemText(problem) : null;
   });
 
   const version = $derived(app.info?.version);
@@ -104,8 +109,23 @@
         {/if}
       </p>
     {:else if !jobs.undo && !jobs.notice}
-      <!-- A newer Syphra takes the versions' place until it's put away. -->
-      {#if app.update && app.installError && !app.updateHidden}
+      <!-- A problem with the history first, then a newer Syphra, take the
+           versions' place until they're put away. -->
+      {#if history}
+        <p class="update">
+          <Icon name="alert" size={13} />
+          <span class="update-text" title={history.more}>{history.text}</span>
+          <button
+            type="button"
+            class="hide"
+            onclick={() => (app.historyHidden = true)}
+            aria-label="Hide until Syphra starts again"
+            title="Hide until Syphra starts again"
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </p>
+      {:else if app.update && app.installError && !app.updateHidden}
         <p class="update">
           <Icon name="alert" size={13} />
           <span class="update-text" title={app.installErrorText}>Couldn't update Syphra</span>

@@ -43,8 +43,10 @@ pub use queue::{
     Activity, DownloadRequest, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob,
     YtDlpRunner,
 };
-pub use settings::{AppInfo, Settings};
-pub use store::{JobQuery, JobRecord, JobStatus, SavedFiles, StatusCounts, StatusFilter, Store};
+pub use settings::{AppInfo, HistoryProblem, Settings};
+pub use store::{
+    JobQuery, JobRecord, JobStatus, OpenFailure, SavedFiles, StatusCounts, StatusFilter, Store,
+};
 pub use updater::{InstallProgress, InstalledTool, Tool, ToolUpdate};
 pub use ytdlp::channel::ChannelDetails;
 pub use ytdlp::estimate::{AudioOffer, AudioStream, FormatPick, VideoOffer, VideoStream};

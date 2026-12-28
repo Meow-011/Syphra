@@ -24,6 +24,13 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   the computer stopped halfway, a cut-off file that looked finished was left
   behind. It's now copied under a temporary name and takes its own name only
   once it's complete.
+- **A history file that can't be opened is no longer set aside.** Syphra used
+  to move `syphra.db` aside and start an empty one whenever it couldn't open
+  it, even when nothing was wrong with the file: another program holding it
+  for a moment, a full disk, or a newer Syphra's history after going back a
+  version. Now only a damaged file is moved aside. Otherwise the file is left
+  as it is, Syphra opens with a list that lasts until it closes, and the status
+  bar says why. Opening it also waits for a file another program holds briefly.
 
 ### Security
 

@@ -8,9 +8,9 @@ use std::{
 };
 
 use syphra_core::{
-    AppUpdate, DownloadPrefs, ErrorCode, JobManager, JobRecord, JobStatus, JobUpdate,
-    NetworkOptions, PasswordPlace, PasswordStore, ProxyAuth, Settings, Store, SyphraError, ToolBox,
-    ToolUpdate, YtDlpRunner,
+    AppUpdate, DownloadPrefs, ErrorCode, HistoryProblem, JobManager, JobRecord, JobStatus,
+    JobUpdate, NetworkOptions, OpenFailure, PasswordPlace, PasswordStore, ProxyAuth, Settings,
+    Store, SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
     fsutil::random_id,
     job, proxy_auth,
     queue::{FinishSink, UpdateSink},
@@ -71,6 +71,8 @@ pub struct AppState {
     app_update: Mutex<Option<(Instant, Option<AppUpdate>)>>,
     /// Syphra updating itself: cancels the download while it lasts.
     self_update: Mutex<Option<CancellationToken>>,
+    /// The history database couldn't be used as it was at startup.
+    pub history_problem: Option<HistoryProblem>,
 }
 
 struct CachedProbe {
@@ -143,26 +145,65 @@ async fn blocking<T: Send + 'static>(
         })
 }
 
-/// Open the history database. A damaged one (or one from a newer Syphra) is moved
-/// aside, not deleted, and a fresh one started, so the app still opens.
-fn open_store(path: &Path) -> Result<Store, SyphraError> {
-    match Store::open(path) {
-        Ok(store) => Ok(store),
-        Err(e) => {
-            tracing::error!(error = %e, "cannot open the history database; starting a new one");
-            let stamp = syphra_core::store::now_ms() as u64;
-            for suffix in ["", "-wal", "-shm"] {
-                let from = PathBuf::from(format!("{}{suffix}", path.display()));
-                if from.exists() {
-                    let to = PathBuf::from(format!("{}.broken-{stamp}{suffix}", path.display()));
-                    if let Err(e) = std::fs::rename(&from, &to) {
-                        tracing::warn!(error = %e, file = %from.display(), "could not move the old database");
-                    }
+/// Open the history database, so the app opens whatever state it's in:
+/// - Damaged (SQLite says corrupt, or not a database): moved aside, not
+///   deleted, and a new one started.
+/// - Anything else (a newer Syphra's, held by another program, no permission):
+///   left exactly as it is, and this session keeps its list and settings in
+///   memory. Moving a good file aside for a passing problem would hide every
+///   download and setting from then on.
+///
+/// The problem, if any, goes to the window (`AppInfo::history_problem`).
+fn open_store(path: &Path) -> Result<(Store, Option<HistoryProblem>), SyphraError> {
+    let err = match Store::open(path) {
+        Ok(store) => return Ok((store, None)),
+        Err(e) => e,
+    };
+    tracing::error!(error = %err.error, failure = ?err.failure, "cannot open the history database");
+    let problem = match err.failure {
+        OpenFailure::Damaged => match move_aside(path) {
+            Some(kept) => match Store::open(path) {
+                Ok(store) => {
+                    tracing::warn!(kept = %kept.display(), "started a new history database");
+                    let file = kept.display().to_string();
+                    return Ok((store, Some(HistoryProblem::Damaged { file })));
                 }
-            }
-            Store::open(path)
+                Err(e) => HistoryProblem::Unavailable {
+                    detail: e.error.message,
+                },
+            },
+            None => HistoryProblem::Unavailable {
+                detail: err.error.message,
+            },
+        },
+        OpenFailure::Newer => HistoryProblem::Newer,
+        OpenFailure::Other => HistoryProblem::Unavailable {
+            detail: err.error.message,
+        },
+    };
+    tracing::warn!("keeping this session's history in memory only");
+    Ok((Store::open_in_memory()?, Some(problem)))
+}
+
+/// Move a damaged database, with its WAL and shared-memory files, to
+/// `<name>.broken-<time>`. The WAL goes first: left beside a new database, it
+/// would be played into it. Returns the main file's new path, or `None` when a
+/// file couldn't be moved (then the rest is left together).
+fn move_aside(path: &Path) -> Option<PathBuf> {
+    let stamp = syphra_core::store::now_ms() as u64;
+    let named = |suffix: &str| PathBuf::from(format!("{}{suffix}", path.display()));
+    for suffix in ["-wal", "-shm", ""] {
+        let from = named(suffix);
+        if !from.exists() {
+            continue;
+        }
+        let to = named(&format!(".broken-{stamp}{suffix}"));
+        if let Err(e) = std::fs::rename(&from, &to) {
+            tracing::warn!(error = %e, file = %from.display(), "could not move the damaged database aside");
+            return None;
         }
     }
+    Some(named(&format!(".broken-{stamp}")))
 }
 
 impl AppState {
@@ -171,7 +212,8 @@ impl AppState {
         data_dir: PathBuf,
         log_dir: PathBuf,
     ) -> Result<(Self, UnboundedReceiver<Finished>), SyphraError> {
-        let store = Arc::new(open_store(&data_dir.join("syphra.db"))?);
+        let (store, history_problem) = open_store(&data_dir.join("syphra.db"))?;
+        let store = Arc::new(store);
         let settings = store.load_settings()?;
         let tools = Arc::new(ToolBox::new(data_dir.join("bin")));
         let network = Arc::new(RwLock::new(settings.network.clone()));
@@ -234,6 +276,7 @@ impl AppState {
             updates: Mutex::new(None),
             app_update: Mutex::new(None),
             self_update: Mutex::new(None),
+            history_problem,
         };
         Ok((state, finished_rx))
     }

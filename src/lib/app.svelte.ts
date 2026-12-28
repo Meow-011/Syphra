@@ -30,6 +30,8 @@ class AppStore {
   updateError = $state<SyphraError | null>(null);
   /** The status bar's notice was put away until Syphra starts again. */
   updateHidden = $state(false);
+  /** The notice about the history database, likewise. */
+  historyHidden = $state(false);
 
   updateStep = $state<UpdateStep>("idle");
   /** How the download is going, while `updateStep` is "working". */

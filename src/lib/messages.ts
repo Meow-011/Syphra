@@ -2,6 +2,7 @@
 import type { Browser } from "./bindings/Browser";
 import type { CookieMode } from "./bindings/CookieMode";
 import type { ErrorCode } from "./bindings/ErrorCode";
+import type { HistoryProblem } from "./bindings/HistoryProblem";
 import type { Preset } from "./bindings/Preset";
 import type { Stage } from "./bindings/Stage";
 import type { StatusFilter } from "./bindings/StatusFilter";
@@ -27,6 +28,28 @@ export interface ErrorText {
 export function errorInfo(error: SyphraError, cookiesOn = false): ErrorText {
   if (error.code === "botCheck") return botCheckText(error, cookiesOn);
   return errorText[error.code] ?? errorText.unknown;
+}
+
+/** The status bar's line when the history database couldn't be used as it was,
+ *  and the longer explanation it shows on hover. */
+export function historyProblemText(problem: HistoryProblem): { text: string; more: string } {
+  switch (problem.kind) {
+    case "damaged":
+      return {
+        text: "The download history was damaged, so a new one was started",
+        more: `The old file is kept as ${problem.file}.`,
+      };
+    case "newer":
+      return {
+        text: "The download history is from a newer Syphra",
+        more: "Syphra left it as it is. Until the newer version is back, downloads and settings changes aren't kept after Syphra closes.",
+      };
+    case "unavailable":
+      return {
+        text: "Couldn't open the download history",
+        more: `${problem.detail.charAt(0).toUpperCase()}${problem.detail.slice(1)}. Syphra left the file as it is. Downloads still work, but this session's list and settings changes aren't kept after it closes. Opening Syphra again tries once more.`,
+      };
+  }
 }
 
 /** What yt-dlp said about an error: its message and the output behind it. */

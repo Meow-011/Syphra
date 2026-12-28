@@ -74,6 +74,8 @@ yt-dlp's own message.
 | **A file is named `… (1).mp4`** | A file with that name was already there | That's on purpose: Syphra never overwrites a file. "Title [ID]" names (Settings › General) make clashes rare |
 | **"The file was moved or deleted"** on a finished download | The file was moved or deleted outside Syphra | Use **Download again**, or remove the row |
 | **"Couldn't save the download history"** | Syphra's database has a problem | Restart Syphra. If the database is damaged, Syphra keeps the old file as `syphra.db.broken-*` and starts a new one |
+| **The status bar says "Couldn't open the download history"** | Another program is holding `syphra.db`, such as a backup or a database browser, or Syphra can't write to its data folder. The file is left as it is | Close the other program, then open Syphra again. Until then downloads work, but the list and changes to settings aren't kept after Syphra closes. Hover over the message for the reason |
+| **The status bar says "The download history is from a newer Syphra"** | You went back to an older version, and the history was made by a newer one | Install the newer version again: the history is still there. Until then, the list and changes to settings aren't kept |
 
 ## Tools
 

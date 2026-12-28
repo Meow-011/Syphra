@@ -108,6 +108,24 @@ pub struct AppInfo {
     /// `windows`, `macos` or `linux`.
     pub os: String,
     pub arch: String,
+    /// Why this session isn't using the usual history database, if it isn't.
+    pub history_problem: Option<HistoryProblem>,
+}
+
+/// What happened to the history database (`syphra.db`) at startup, when it
+/// couldn't be opened as it was. The window says so in the status bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub enum HistoryProblem {
+    /// It was damaged: it's kept as `file`, and a new, empty one was started.
+    Damaged { file: String },
+    /// A newer Syphra made it: it's left as it is, and this session keeps its
+    /// list and settings in memory only.
+    Newer,
+    /// It couldn't be opened (`detail` says why): it's left as it is, and this
+    /// session keeps its list and settings in memory only.
+    Unavailable { detail: String },
 }
 
 impl Settings {

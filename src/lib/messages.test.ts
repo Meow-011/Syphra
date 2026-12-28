@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { SyphraError } from "./bindings/SyphraError";
-import { errorInfo, isLongRateLimit } from "./messages";
+import { errorInfo, historyProblemText, isLongRateLimit } from "./messages";
 
 const botCheck = (message: string, detail: string | null = null): SyphraError => ({
   code: "botCheck",
@@ -42,6 +42,15 @@ describe("bot checks and request limits", () => {
     const error = botCheck("Video unavailable. YouTube is requiring a captcha challenge before playback, try again later");
     expect(errorInfo(error).title).toBe("The site wants to confirm you're not a bot");
   });
+});
+
+test("the history database's problems read plainly", () => {
+  const damaged = historyProblemText({ kind: "damaged", file: "C:\\data\\syphra.db.broken-1" });
+  expect(damaged.more).toContain("syphra.db.broken-1");
+  const locked = historyProblemText({ kind: "unavailable", detail: "database error: database is locked" });
+  expect(locked.more).toMatch(/^Database error: database is locked\. Syphra left the file as it is/);
+  expect(historyProblemText({ kind: "newer" }).text).toMatch(/newer Syphra/);
+  for (const t of [damaged, locked]) expect(`${t.text} ${t.more}`).not.toContain("—");
 });
 
 test("other errors keep their own text", () => {

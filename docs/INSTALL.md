@@ -114,7 +114,7 @@ Inside the app data folder:
 
 | | What it is |
 |---|---|
-| `syphra.db` | Your history, the queue and your settings, in a SQLite database. If it's ever damaged, Syphra keeps the old file as `syphra.db.broken-*` and starts a new one. |
+| `syphra.db` | Your history, the queue and your settings, in a SQLite database. If it's ever damaged, Syphra keeps the old file as `syphra.db.broken-*` and starts a new one. If it can't be opened for another reason, such as another program holding it, Syphra leaves it alone and says so in the status bar. |
 | `bin/` | The yt-dlp, FFmpeg and Deno that Syphra installed, with `syphra-tools.json` recording each version and SHA-256. |
 | `jobs/` | One working folder per download. Removed when the download finishes or is cancelled; a paused download keeps its own so it can carry on. |
 
