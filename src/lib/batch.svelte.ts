@@ -6,7 +6,7 @@ import { api, toSyphraError } from "./api";
 import type { DownloadOptions } from "./bindings/DownloadOptions";
 import type { SyphraError } from "./bindings/SyphraError";
 import { jobs } from "./jobs.svelte";
-import { isLiveStatus } from "./messages";
+import { isLiveStatus, plural } from "./messages";
 import { tools } from "./tools.svelte";
 
 export type BatchState = "pending" | "fetching" | "queued" | "failed" | "playlist" | "live" | "ended";
@@ -79,6 +79,7 @@ class BatchStore {
     this.running = true;
     this.#stop = false;
     let revealed = false;
+    const queuedBefore = this.queued;
     try {
       for (const item of this.items) {
         if (this.#stop) break;
@@ -124,6 +125,9 @@ class BatchStore {
       }
     } finally {
       this.running = false;
+      // One word for the whole list: the rows show each link as it goes.
+      const added = this.queued - queuedBefore;
+      if (added > 0) jobs.say(`${added} ${plural(added, "link")} added to the queue`);
     }
   }
 }

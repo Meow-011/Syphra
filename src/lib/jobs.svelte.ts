@@ -301,10 +301,13 @@ class JobStore {
     switch (update.type) {
       case "progress": {
         const { id, progress } = update.data;
-        // A recording that has started: the counts know it, whatever list shows.
+        // A recording that has started: the counts know it, whatever list shows,
+        // and so do screen readers.
         if (progress.recordedSecs != null && !this.#recording.has(id)) {
           this.#recording.add(id);
           this.scheduleCounts();
+          const title = this.active.find((v) => v.job.id === id)?.job.title;
+          this.say(title ? `Now recording: ${title}` : "A recording has started");
         }
         const item = this.active.find((v) => v.job.id === id);
         if (item && item.job.status === "running") item.progress = progress;
@@ -392,7 +395,8 @@ class JobStore {
     } else if (status === "failed") this.say(`${live ? "Recording" : "Download"} failed: ${title}`);
   }
 
-  private say(text: string): void {
+  /** Read `text` out to screen readers. */
+  say(text: string): void {
     // Emptied first, so the same words are read out again.
     this.announcement = "";
     setTimeout(() => (this.announcement = text), 60);
@@ -449,6 +453,10 @@ class JobStore {
       ids = await api.enqueueDownloads(requests);
       this.revealNew();
     });
+    if (ids) {
+      const n = requests.length;
+      this.say(n === 1 ? `Added to the queue: ${requests[0].title}` : `${n} downloads added to the queue`);
+    }
     return ids;
   }
 

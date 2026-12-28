@@ -6,6 +6,7 @@
   import type { Settings } from "../bindings/Settings";
   import { modKey, shortcut, trayName } from "../platform";
   import { settings } from "../settings.svelte";
+  import { roving } from "../roving";
   import { ZOOM_STEPS, ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
 
@@ -91,7 +92,7 @@
 
     <section>
       <h3 id="names-label">File names</h3>
-      <div class="segments" role="radiogroup" aria-labelledby="names-label">
+      <div class="segments" role="radiogroup" {@attach roving({ role: "radio" })} aria-labelledby="names-label">
         {#each NAME_STYLES as style (style.id)}
           <button
             type="button"
@@ -114,7 +115,7 @@
 
     <section>
       <h3 id="quick-label">When you paste or drop a link</h3>
-      <div class="segments" role="radiogroup" aria-labelledby="quick-label">
+      <div class="segments" role="radiogroup" {@attach roving({ role: "radio" })} aria-labelledby="quick-label">
         {#each [false, true] as quick (quick)}
           <button
             type="button"
@@ -140,7 +141,7 @@
 
     <section>
       <h3 id="parallel-label">Simultaneous downloads</h3>
-      <div class="segments" role="radiogroup" aria-labelledby="parallel-label">
+      <div class="segments" role="radiogroup" {@attach roving({ role: "radio" })} aria-labelledby="parallel-label">
         <!-- Up to 3: what Rust accepts (settings.rs). -->
         {#each [1, 2, 3] as n (n)}
           <button
@@ -161,7 +162,7 @@
 
     <section>
       <h3 id="fragments-label">Pieces fetched at once</h3>
-      <div class="segments" role="radiogroup" aria-labelledby="fragments-label">
+      <div class="segments" role="radiogroup" {@attach roving({ role: "radio" })} aria-labelledby="fragments-label">
         <!-- Up to 8: what Rust accepts (MAX_CONCURRENT_FRAGMENTS in settings.rs). -->
         {#each [1, 2, 4, 8] as n (n)}
           <button

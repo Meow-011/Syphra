@@ -16,6 +16,7 @@
   import { canOpen, endedAt, holdsKeptDownload, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
+    errorInfo,
     heightShort,
     isAudioPreset,
     plural,
@@ -186,6 +187,28 @@
   const percent = $derived(progress?.percent ?? null);
   const when = $derived(formatWhen(endedAt(job), clock.now));
 
+  /** The row's state in a few words: what screen readers hear after its title. */
+  const uid = $props.id();
+  const statusText = $derived.by(() => {
+    switch (job.status) {
+      case "running":
+        if (live && progress?.recordedSecs != null) return `${stageLine}, ${formatClock(progress.recordedSecs)} recorded`;
+        return percent != null ? `${stageLine}, ${formatPercent(percent)}` : stageLine;
+      case "paused":
+        return percent != null ? `Paused at ${formatPercent(percent)}` : "Paused";
+      case "queued":
+        return `Queued, ${placeText.toLowerCase()}`;
+      case "completed":
+        if (missingFile) return chapterFolder ? "The folder was moved or deleted" : "The file was moved or deleted";
+        return `Completed ${when}`;
+      case "failed":
+        if (!job.error) return "Failed";
+        return kept ? errorInfo(job.error).title : `Failed: ${errorInfo(job.error).title}`;
+      case "cancelled":
+        return `Cancelled ${when}`;
+    }
+  });
+
   let thumbFailed = $state(false);
 </script>
 
@@ -209,6 +232,7 @@
   data-id={job.id}
   tabindex={tabbable ? 0 : -1}
   aria-label={job.title}
+  aria-describedby="{uid}-status"
   bind:this={row}
   draggable={draggable ? "true" : undefined}
   ondragstart={onDragStart}
@@ -309,6 +333,7 @@
     {#if rowError}
       <ErrorBox error={rowError} variant="inline" />
     {/if}
+    <span id="{uid}-status" class="sr-only">{statusText}</span>
   </div>
 
   <div class="actions">

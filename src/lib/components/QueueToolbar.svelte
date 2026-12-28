@@ -7,6 +7,7 @@
   import { jobs } from "../jobs.svelte";
   import { closeOnPressOutside, menuItems, moveFocusInMenu } from "../menu";
   import { filterText } from "../messages";
+  import { roving } from "../roving";
   import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
 
@@ -90,7 +91,7 @@
 </script>
 
 <div class="toolbar">
-  <div class="tabs" role="tablist" aria-label="Filter by status">
+  <div class="tabs" role="tablist" aria-label="Filter by status" {@attach roving({ role: "tab" })}>
     {#each FILTERS as f (f)}
       <button
         type="button"

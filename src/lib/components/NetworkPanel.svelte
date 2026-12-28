@@ -8,6 +8,7 @@
   import type { CookieMode } from "../bindings/CookieMode";
   import type { PasswordPlace } from "../bindings/PasswordPlace";
   import { browserText, cookieModeText } from "../messages";
+  import { roving } from "../roving";
   import { settings } from "../settings.svelte";
   import { ui } from "../ui.svelte";
   import Icon from "./Icon.svelte";
@@ -128,7 +129,8 @@
 
       {#if net.cookieMode !== "off"}
         <div class="source">
-          <div class="segments" role="radiogroup" aria-label="Cookie source">
+          <!-- Arrow keys only move here: choosing the file opens a dialog. -->
+          <div class="segments" role="radiogroup" aria-label="Cookie source" {@attach roving({ role: "radio", select: false })}>
             <button
               type="button"
               role="radio"
