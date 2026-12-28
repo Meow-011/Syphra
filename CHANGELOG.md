@@ -46,6 +46,12 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   yt-dlp's own downloader, which uses the proxy, whatever still reaches FFmpeg
   fails instead of going around it, and clips wait for an http:// proxy:
   the time range says so, and Settings › Network & cookies explains why.
+- **The update key stays away from the build.** The key that signs Syphra's
+  updates is now read only by a release's own signing step, after the build:
+  the steps that build Syphra, and run its dependencies' build scripts, never
+  get it. Releases are built only from code that passes every check, the
+  build's third-party steps are pinned to exact versions, and a weekly check
+  looks for known vulnerabilities in the Rust libraries Syphra uses.
 
 ## [1.1.0] - 2026-12-27
 

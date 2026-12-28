@@ -1,9 +1,12 @@
 # Installers for each OS. Run it by hand (Actions › Build › Run workflow), or push
-# a version tag (git tag v1.1.1 && git push origin v1.1.1) to also get a draft
+# a version tag (git tag v1.2.0 && git push origin v1.2.0) to also get a draft
 # GitHub release with every installer attached. Builds are not code-signed yet.
 #
-# With the TAURI_SIGNING_PRIVATE_KEY secret set, each build also signs the files
-# Syphra's updater installs, and the release gets latest.json, which names them
+# The same checks as CI run first: nothing is built from code that fails them.
+# The installers are then built with no secrets at all, since building runs the
+# build scripts of hundreds of dependencies. On a tag, a separate job that runs
+# none of that code signs the files Syphra's updater installs, with a key only it
+# can read, and the release gets latest.json, which names them
 # (scripts/updater-manifest.mjs). See docs/DEVELOPMENT.md › Updates.
 name: Build
 
@@ -19,8 +22,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  checks:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: ${{ matrix.name }}
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +51,10 @@ jobs:
             bundle: target/release/bundle
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Nothing here pushes: no token left in .git/config for later steps.
+          persist-credentials: false
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -51,41 +62,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: lts/*
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
 
       - run: npm ci
 
-      - name: Build the installers
+      # The program, with exactly the crate versions in Cargo.lock.
+      - name: Build Syphra
         shell: bash
-        env:
-          # linuxdeploy's bundled strip can't read newer ELF sections (AppImage step).
-          NO_STRIP: "true"
-          # The updater's signing key. Its password is empty, so the second one
-          # stays unset as a secret and reaches the build as "".
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           args=()
           if [ -n "${{ matrix.target }}" ]; then
             args+=(--target "${{ matrix.target }}")
           fi
-          # Signed update files only where the key is (not in forks): without it
-          # the build would stop.
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            args+=(--config '{"bundle":{"createUpdaterArtifacts":true}}')
-          fi
-          npx tauri build "${args[@]}"
+          npx tauri build --no-bundle "${args[@]}" -- --locked
 
       # Stop before anything is released if the program needs a newer glibc than
       # Ubuntu 22.04's, as 1.0 and 1.1 did (built on 24.04, they needed 2.39).
@@ -101,6 +101,24 @@ jobs:
             exit 1
           fi
 
+      # The bundler makes the update files (on macOS, Syphra.app.tar.gz) only with
+      # a signing key. It gets one made here and thrown away, whose signatures are
+      # deleted: Syphra trusts only the release key, which the sign job uses.
+      - name: Make the installers
+        shell: bash
+        env:
+          # linuxdeploy's bundled strip can't read newer ELF sections (AppImage step).
+          NO_STRIP: "true"
+        run: |
+          args=()
+          if [ -n "${{ matrix.target }}" ]; then
+            args+=(--target "${{ matrix.target }}")
+          fi
+          npx tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/throwaway.key" > /dev/null
+          TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/throwaway.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+            npx tauri bundle "${args[@]}" --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          find "${{ matrix.bundle }}" -name '*.sig' -delete
+
       # The macOS update file is named Syphra.app.tar.gz; give it the version, like
       # the other files of the release.
       - name: Name the macOS update file
@@ -109,13 +127,13 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           cd "${{ matrix.bundle }}/macos"
-          for f in *.app.tar.gz *.app.tar.gz.sig; do
+          for f in *.app.tar.gz; do
             [ -e "$f" ] || continue
-            mv "$f" "Syphra_${version}_universal.${f#*.}"
+            mv "$f" "Syphra_${version}_universal.app.tar.gz"
           done
           ls -l
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Syphra-${{ runner.os }}
           path: |
@@ -126,21 +144,80 @@ jobs:
             ${{ matrix.bundle }}/deb/*.deb
             ${{ matrix.bundle }}/rpm/*.rpm
             ${{ matrix.bundle }}/appimage/*.AppImage
-            ${{ matrix.bundle }}/**/*.sig
+          if-no-files-found: error
+
+  # The updater's key is a secret of the "release" environment, which only v* tags
+  # can use (Settings › Environments). This job runs no dependency's build or
+  # install scripts, only the Tauri CLI's signer, and hands on the signatures.
+  sign:
+    name: Sign the update files
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: lts/*
+          cache: npm
+
+      # For the Tauri CLI, at the version in package-lock.json.
+      - run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: installers
+          merge-multiple: true
+
+      # Each signature names the version, and Syphra refuses a file signed for
+      # another version than the one latest.json announces.
+      - name: Sign the update files
+        shell: bash
+        env:
+          # The key has no password, so the second secret stays unset and reaches
+          # the signer as "".
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The release environment has no TAURI_SIGNING_PRIVATE_KEY secret"
+            exit 1
+          fi
+          version=$(node -p "require('./package.json').version")
+          mkdir signatures
+          find installers -type f \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.app.tar.gz' \
+            -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -print0 |
+            while IFS= read -r -d '' file; do
+              npx tauri signer sign --app-version "$version" "$file" > /dev/null
+              mv "$file.sig" signatures/
+            done
+          ls -l signatures
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: Syphra-signatures
+          path: signatures/*.sig
           if-no-files-found: error
 
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, sign]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       # For the manifest script and the changelog it takes the notes from.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v7
+      # The installers, and the signatures from the sign job.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: installers
           merge-multiple: true
@@ -152,7 +229,7 @@ jobs:
           cat latest.json
           find installers -name '*.sig' -delete
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: true
           generate_release_notes: true

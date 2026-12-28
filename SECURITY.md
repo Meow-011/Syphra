@@ -79,7 +79,9 @@ technical protection, and it never will.
   installs a file only if its signature matches and it was signed for the very
   version announced, so a changed file, or an older release passed off as a new
   one, is refused. Nothing installs until you choose **Update**. The private key
-  never leaves the developer's computer and the repository's encrypted secrets.
+  never leaves the developer's computer and the repository's encrypted secrets,
+  and only a release's own signing step can read it there: the steps that build
+  Syphra, and run the build scripts of its dependencies, never get it.
 - **A window with few powers.** The web page has only Tauri's `core:default`
   permissions and a strict content security policy. Opening files, the
   clipboard, dragging files out and similar actions are done in Rust, which

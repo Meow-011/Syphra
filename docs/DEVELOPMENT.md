@@ -159,7 +159,24 @@ request that changes more than the documentation, on Linux, Windows and macOS:
 6. Checks that the TypeScript bindings match the Rust code.
 7. Checks that `THIRD-PARTY-LICENSES.txt` covers the libraries in the lock files.
 
-Changes to Markdown files, `docs/` and `img/` alone don't start it.
+Changes to Markdown files, `docs/` and `img/` alone don't start it. The Build
+workflow runs the same checks before it builds anything (see
+[Releases](#releases)).
+
+`.github/workflows/audit.yml` runs `cargo audit` against the RustSec advisory
+database when the Rust dependencies change and every Monday, since advisories
+about crates already in use come out at any time. A vulnerability fails it;
+warnings about unmaintained or yanked crates don't. `.cargo/audit.toml` lists
+the advisories ignored on purpose, each with its reason and when to take it out.
+
+### Actions
+
+Every action the workflows use is pinned to a commit, with its version in a
+comment (`actions/checkout@<commit> # v6.1.0`): a tag can be moved to other
+code, a commit can't. Dependabot (`.github/dependabot.yml`) proposes newer
+versions once a month, all in one pull request; look at what changed before
+merging it. Checkouts don't keep the token (`persist-credentials: false`), since
+nothing in the workflows pushes.
 
 ### Third-party licenses
 
@@ -184,7 +201,18 @@ CI fails when it's out of date.
 ## Releases
 
 `.github/workflows/build.yml` builds the installers. Run it by hand from the
-**Actions** tab to try a build, or push a version tag to make a release:
+**Actions** tab to try a build, or push a version tag to make a release. It goes
+in four steps:
+
+1. **CI:** the same checks as on every push (`ci.yml`, called from here), so
+   nothing is built from code that fails them.
+2. **Build,** on each runner below, with no secrets:
+   `tauri build --no-bundle -- --locked` builds the program from exactly the
+   crates in `Cargo.lock`, and `tauri bundle` makes the installers.
+3. **Sign,** for a tag only: signs the update files (see [Updates](#updates)).
+4. **Draft release,** for a tag only: writes `latest.json` and makes a draft
+   release with every file.
+
 
 | Runner | Installers | Update files |
 |---|---|---|
@@ -207,8 +235,8 @@ To make a release:
    new heading with the version and the date.
 2. Set the version in `Cargo.toml` (`[workspace.package]`) and `package.json`.
 3. Bring both lock files up to date: `cargo update --workspace` and
-   `npm install --package-lock-only`. CI builds with `--locked`, so a stale
-   `Cargo.lock` fails it. If any other dependency changed since the last
+   `npm install --package-lock-only`. CI and Build use `--locked`, so a stale
+   `Cargo.lock` fails them. If any other dependency changed since the last
    release, run `npm run licenses` too.
 4. Commit, then tag and push:
 
@@ -246,14 +274,21 @@ signed with Syphra's update key:
 
 - **The keys.** The public key is in `src-tauri/tauri.conf.json`
   (`plugins.updater.pubkey`). The private key, which has no password, is the
-  repository secret `TAURI_SIGNING_PRIVATE_KEY`; the maintainer keeps the only
-  other copy, offline. Guard it: if it's lost, installed copies can no longer
+  secret `TAURI_SIGNING_PRIVATE_KEY` of the repository's `release` environment
+  (Settings › Environments), which only `v*` tags can use; the maintainer keeps
+  the only other copy, offline. Keep it out of the repository's own secrets,
+  which every workflow on every branch can read. Guard it: if it's lost, installed copies can no longer
   update themselves, and everyone has to install a release with a new public key
   by hand once. If it leaks, make a new pair the same way and say so in the
   release notes.
-- **What the build does.** With the secret present, `build.yml` adds
-  `--config '{"bundle":{"createUpdaterArtifacts":true}}'`, so `tauri build`
-  writes a `.sig` next to each update file and binds each signature to the
+- **How a release is signed.** Building runs the build and install scripts of
+  hundreds of crates and npm packages, so the build jobs get no secrets. The
+  bundler makes the update files (`createUpdaterArtifacts`) only with a key, so
+  each build job makes a throwaway one for it and deletes the signatures it
+  wrote; the bundler's warning that this key doesn't match the public key is
+  expected. On a tag, the **Sign** job, which builds nothing and installs the
+  Tauri CLI without running any package's scripts, signs each update file with
+  `tauri signer sign --app-version <version>`. That binds the signature to the
   version (`requireSignedVersion` in the app refuses one signed for another
   version). The release job then runs `scripts/updater-manifest.mjs`, which
   writes `latest.json` with one entry per kind of install
@@ -263,8 +298,8 @@ signed with Syphra's update key:
 - **Where the app looks.**
   `https://github.com/Meow-011/Syphra/releases/latest/download/latest.json`, so
   a release reaches the app only once it's published.
-- **Builds without the key,** such as your own `npx tauri build` or a fork's,
-  make no update files and need no key. Every release from now on must carry
+- **Builds without the key,** such as your own `npx tauri build`, a fork's, or
+  Build run by hand, sign nothing and need no key. Every release from now on must carry
   `latest.json`, or **Update** sends people to the release page instead.
 - **Trying an update without publishing.** Build two versions with a `--config`
   file that sets a lower `version`, points `plugins.updater.endpoints` at a local

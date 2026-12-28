@@ -1,0 +1,37 @@
+# Known vulnerabilities in the Rust dependencies (the RustSec advisory
+# database): when the dependencies change, and every Monday, since advisories
+# about crates already in use come out all the time. A failed scheduled run
+# emails the maintainer. Advisories ignored on purpose, each with its reason,
+# are in .cargo/audit.toml.
+name: Audit
+
+on:
+  push:
+    branches: [main]
+    paths: ["**/Cargo.toml", "Cargo.lock", ".cargo/audit.toml", ".github/workflows/audit.yml"]
+  pull_request:
+    paths: ["**/Cargo.toml", "Cargo.lock", ".cargo/audit.toml", ".github/workflows/audit.yml"]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: RustSec advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: cargo-audit@0.23.0
+
+      # Vulnerabilities fail the run; warnings (unmaintained or yanked crates)
+      # are listed without failing it.
+      - name: cargo audit
+        run: cargo audit
