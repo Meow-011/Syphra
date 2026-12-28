@@ -198,6 +198,12 @@ of every library built into Syphra, and Settings › Legal & privacy shows it.
 Run it whenever a dependency is added, removed or updated, and commit the file.
 CI fails when it's out of date.
 
+That includes Dependabot's pull requests for Rust crates and npm packages: it
+proposes newer versions once a month, minor and patch ones together and a new
+major version on its own, each once it has been out a week (two for a major
+one). Look at what changed, check out the branch, run `npm run licenses`, and
+add the file to the pull request before merging it.
+
 ## Releases
 
 `.github/workflows/build.yml` builds the installers. Run it by hand from the

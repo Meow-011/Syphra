@@ -1,6 +1,14 @@
-# The workflows' actions are pinned to commit SHAs (with the version in a
-# comment), so a moved tag can't change what runs. Dependabot proposes new
-# versions as pull requests, SHA and comment together, once a month.
+# Once a month, Dependabot proposes newer versions as pull requests. The
+# workflows' actions are pinned to commit SHAs (with the version in a comment),
+# so a moved tag can't change what runs; their pull request changes SHA and
+# comment together, all actions in one.
+#
+# Rust crates and npm packages come in one pull request for each, minor and
+# patch versions together; a new major version, which may need changes, comes
+# in its own. A version is proposed only once it has been out a week (two for a
+# major one), so a broken or hijacked release is usually pulled before it
+# reaches Syphra. These pull requests fail CI until THIRD-PARTY-LICENSES.txt is
+# written again: see docs/DEVELOPMENT.md › Third-party licenses.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -12,3 +20,29 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "CI"
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      crates:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "Deps"
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "Deps"
