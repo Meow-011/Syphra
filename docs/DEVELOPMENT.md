@@ -334,15 +334,18 @@ order:
    for `syphra.exe`, the `.msi` and the `.exe` installer, with the product name
    and version enforced. Add the SignPath API token as a repository secret, and
    the organization ID and slugs as repository variables.
-5. **Sign in the build workflow.** So that the app inside the `.exe` installer is
-   signed too, sign `syphra.exe` before the installers are made: build with
-   `tauri build --no-bundle`, send the program to SignPath with its GitHub action
-   (`signpath/github-action-submit-signing-request`), put the signed copy back,
-   make the installers with `tauri bundle`, and send those to be signed as well.
-   SignPath signs only what this repository's workflow built, and each release
-   waits for an approval by hand. Make the update signatures last
-   (`tauri signer sign --app-version <version>` on each signed installer), since
-   they must match the files as published.
+5. **Sign in the build workflow.** The `build` job in
+   [`build.yml`](../.github/workflows/build.yml) already makes the program and
+   the installers in two steps, so that the app inside the `.exe` installer can
+   be signed too: `tauri build --no-bundle` makes `syphra.exe`, then
+   `tauri bundle` makes the installers. Between the two, send the program to
+   SignPath with its GitHub action
+   (`signpath/github-action-submit-signing-request`) and put the signed copy
+   back; after `tauri bundle`, send the installers as well. SignPath signs only
+   what this repository's workflow built, and each release waits for an approval
+   by hand. The update signatures already come last, in the separate `sign` job
+   (`tauri signer sign --app-version <version>` on each installer as the `build`
+   job left it), since they must match the files as published.
 6. **Say so.** In the code signing policy, replace the status with the line
    SignPath asks for, and link the policy from each release's notes.
 
