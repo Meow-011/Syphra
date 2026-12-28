@@ -33,6 +33,10 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   bar says why. Opening it also waits for a file another program holds briefly.
 - **"Just now" moves on.** Times such as "just now" and "5 minutes ago" in the
   queue now change while the window stays open.
+- **The keyboard focus stays in the queue.** After Retry, Remove, Pause or
+  Resume on a row, or when a download ends, the focus went back to the top of
+  the window. It now stays on the row, or moves to the next one when the row is
+  gone.
 
 ### Security
 

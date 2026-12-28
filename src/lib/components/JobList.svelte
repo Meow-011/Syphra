@@ -107,6 +107,60 @@
     event.preventDefault();
   }
 
+  // ---- keeping the focus in the queue ----
+
+  /** A row's id and the rows around it, for when it goes. */
+  type Place = { id: string; neighbours: string[] };
+
+  function placeOf(row: HTMLElement): Place | null {
+    const id = row.dataset.id;
+    if (!id) return null;
+    const all = rows();
+    const at = all.indexOf(row);
+    const neighbours = [all[at + 1], all[at - 1]].flatMap((r) => (r?.dataset.id ? [r.dataset.id] : []));
+    return { id, neighbours };
+  }
+
+  /** The row whose button was just used. The button can lose the focus before
+   *  the list changes: Pause is disabled while the download stops. */
+  let pressed: (Place & { until: number }) | null = null;
+  /** The row the focus was in just before the list changed. */
+  let before: Place | null = null;
+
+  function onClick(event: MouseEvent) {
+    const row = (event.target as HTMLElement).closest("button")?.closest<HTMLElement>("article.job");
+    const place = row ? placeOf(row) : null;
+    pressed = place ? { ...place, until: Date.now() + 5000 } : null;
+  }
+
+  /** A click anywhere else means the focus is meant to go there. */
+  function forgetPress(event: PointerEvent) {
+    const row = (event.target as Element | null)?.closest?.<HTMLElement>("article.job");
+    if (pressed && row?.dataset.id !== pressed.id) pressed = null;
+  }
+
+  $effect.pre(() => {
+    void jobs.items;
+    const row = document.activeElement?.closest<HTMLElement>("article.job");
+    before = row && section?.contains(row) ? placeOf(row) : null;
+  });
+
+  // A row that moves to the other group (Retry, or a download that ends) is made
+  // anew, and a removed one is gone, along with the focus: it would fall back to
+  // the page, and Tab would start again from the top. It goes to the same row
+  // instead, or to one next to it, unless it went somewhere else meanwhile.
+  $effect(() => {
+    void jobs.items;
+    const recent = pressed && Date.now() < pressed.until ? pressed : null;
+    const place = before ?? recent;
+    before = null;
+    const active = document.activeElement;
+    if (!place || (active && active !== document.body)) return;
+    pressed = null;
+    const find = (id: string) => section?.querySelector<HTMLElement>(`article.job[data-id="${CSS.escape(id)}"]`);
+    focusRow(find(place.id) ?? place.neighbours.map(find).find((r) => r != null) ?? undefined);
+  });
+
   // ---- the right-click menu of a row ----
 
   function onContextMenu(event: MouseEvent) {
@@ -127,6 +181,8 @@
   }
 </script>
 
+<svelte:window onpointerdown={forgetPress} />
+
 <!-- Keys and right-clicks on the rows are handled here, for all of them at once. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
@@ -134,6 +190,7 @@
   aria-labelledby="{id}-title"
   bind:this={section}
   onkeydown={onRowKey}
+  onclick={onClick}
   onfocusin={onFocusIn}
   oncontextmenu={onContextMenu}
 >
