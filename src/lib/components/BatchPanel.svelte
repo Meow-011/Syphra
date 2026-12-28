@@ -19,6 +19,7 @@
     failed: { text: "Failed", icon: "alert", tone: "bad" },
     playlist: { text: "Playlist", icon: "list", tone: "muted" },
     live: { text: "Live · open it on its own to record it", icon: "info", tone: "muted" },
+    ended: { text: "Just ended · its video will be ready soon", icon: "clock", tone: "muted" },
   };
 </script>
 
@@ -63,7 +64,7 @@
           <button type="button" class="btn btn-xs" onclick={() => onOpen(item.url)} disabled={batch.running}>
             Choose videos
           </button>
-        {:else if !batch.running && (item.state === "pending" || item.state === "failed")}
+        {:else if !batch.running && (item.state === "pending" || item.state === "failed" || item.state === "ended")}
           <button
             type="button"
             class="btn btn-ghost btn-icon btn-xs remove"

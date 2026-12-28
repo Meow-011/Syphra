@@ -8,7 +8,7 @@ import type { SyphraError } from "./bindings/SyphraError";
 import { jobs } from "./jobs.svelte";
 import { isLiveStatus } from "./messages";
 
-export type BatchState = "pending" | "fetching" | "queued" | "failed" | "playlist" | "live";
+export type BatchState = "pending" | "fetching" | "queued" | "failed" | "playlist" | "live" | "ended";
 
 export interface BatchItem {
   url: string;
@@ -17,9 +17,14 @@ export interface BatchItem {
   error: SyphraError | null;
 }
 
-/** Not tried yet, or failed for a reason that another try can fix (a network error, not an unsupported site). */
+/** Not tried yet, a stream that had just ended (its video may be ready by now), or
+ *  failed for a reason that another try can fix (a network error, not an unsupported site). */
 function toQueue(item: BatchItem): boolean {
-  return item.state === "pending" || (item.state === "failed" && item.error?.retryable !== false);
+  return (
+    item.state === "pending" ||
+    item.state === "ended" ||
+    (item.state === "failed" && item.error?.retryable !== false)
+  );
 }
 
 class BatchStore {
@@ -89,7 +94,8 @@ class BatchStore {
           const video = info.result.data;
           item.title = video.title;
           if (isLiveStatus(video.liveStatus)) {
-            item.state = "live";
+            // Just ended: nothing to record, and no video yet until the site has it ready.
+            item.state = video.liveStatus === "post_live" ? "ended" : "live";
             continue;
           }
           await api.enqueueDownloads([

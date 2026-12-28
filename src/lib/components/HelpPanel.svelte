@@ -67,11 +67,15 @@
         folder named after the playlist, numbered in playlist order.
       </li>
       <li>
+        <strong>Live streams and premieres:</strong> one that's live can be recorded, and one that hasn't started waits
+        until it does. Stop saves what was recorded as a normal file, and a recording ends by itself with the stream.
+      </li>
+      <li>
         <strong>The queue:</strong> waiting downloads are listed in the order they start, and
         <Icon name="arrowUp" size={13} /> moves one to the top. Pause, resume, retry or cancel any download, and
         right-click one for everything else you can do with it. Up to three run at the same time, set in
         <button type="button" class="text-link" onclick={() => ui.openSettings("general")}>General</button>, where you can also
-        limit their speed and choose how files are named.
+        limit their speed and choose how files are named. Recordings run beside them, without waiting for a turn.
       </li>
       <li>
         <strong>Finished downloads</strong> are grouped by the day they finished. Drag one out of the queue into a
@@ -83,8 +87,8 @@
         back for a few seconds afterwards.
       </li>
       <li>
-        <strong>Closing Syphra</strong> pauses running downloads and keeps what's already downloaded. They continue the
-        next time you open Syphra, or wait for you if automatic resuming is off. To let them finish instead, turn on
+        <strong>Closing Syphra</strong> pauses running downloads and keeps what's already downloaded, and stops and saves
+        recordings. Downloads continue the next time you open Syphra, or wait for you if automatic resuming is off. To let them finish instead, turn on
         “Finish downloads in the background” in General: Syphra then waits in {trayName()} and quits when they're
         done.
       </li>

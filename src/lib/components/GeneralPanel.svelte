@@ -129,9 +129,9 @@
       </div>
       <p class="hint">
         {#if s.downloadRightAway}
-          A video, or a list of links, goes straight to the queue in the format you used last. A playlist still opens
-          so you can choose its videos, and so does a video you've downloaded before. Fetch still shows the details
-          first.
+          A video, or a list of links, goes straight to the queue in the format you used last. Some still open first: a
+          playlist, to choose its videos; a live stream or premiere, to record it; and a video you've downloaded before.
+          Fetch still shows the details first.
         {:else}
           The video's details and formats open first, and you press Download when you're ready.
         {/if}
