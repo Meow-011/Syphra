@@ -43,6 +43,10 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 - **"Download right away" leaves the focus alone.** When it queued a link
   after you had moved on, typing in another box or going through the queue, it
   pulled the focus back to the link box.
+- **A proxy that can't be saved stays in its box.** A mistyped proxy was
+  refused, and what you'd typed was replaced with the proxy saved before, so it
+  had to be typed again. It now stays, to be corrected. The same goes for a
+  browser profile.
 
 ### Security
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Settings › Network & cookies: browser cookies, only for the videos that need
   // them, and a proxy, whose password the system's credential store keeps.
+  import { tick } from "svelte";
   import { api } from "../api";
   import { app } from "../app.svelte";
   import type { Browser } from "../bindings/Browser";
@@ -66,17 +67,30 @@
     });
   }
 
-  function saveProfile() {
-    void settings.update((d) => {
+  // A save that fails puts back the settings from before it, and with them the
+  // text saved before; what was typed comes back after that, to be corrected
+  // (the error at the top of Settings says what's wrong).
+  async function saveProfile() {
+    const typed = profileText;
+    const saved = await settings.update((d) => {
       if (d.network.cookieSource.kind === "browser") {
-        d.network.cookieSource.profile = profileText.trim() || null;
+        d.network.cookieSource.profile = typed.trim() || null;
       }
     });
+    if (!saved) {
+      await tick();
+      profileText = typed;
+    }
   }
 
   async function saveProxy() {
-    await settings.update((d) => (d.network.proxy = proxyText.trim() || null));
-    await refreshPasswordPlace();
+    const typed = proxyText;
+    if (await settings.update((d) => (d.network.proxy = typed.trim() || null))) {
+      await refreshPasswordPlace();
+    } else {
+      await tick();
+      proxyText = typed;
+    }
   }
 
   function forgetPassword() {
