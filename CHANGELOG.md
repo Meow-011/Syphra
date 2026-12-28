@@ -19,6 +19,11 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   getting too many requests, that the limit can last up to an hour, and what
   helps, and Syphra doesn't try again within seconds, which only adds requests.
   A captcha counts as a bot check too.
+- **Saving to another drive.** A download saved to a different drive from
+  Syphra's data folder was copied straight under its own name, so if Syphra or
+  the computer stopped halfway, a cut-off file that looked finished was left
+  behind. It's now copied under a temporary name and takes its own name only
+  once it's complete.
 
 ### Security
 

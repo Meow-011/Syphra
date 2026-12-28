@@ -328,8 +328,33 @@ async fn place(src: &Path, dst: &Path) -> io::Result<()> {
             Err(_) => tokio::time::sleep(Duration::from_millis(150 * attempt)).await,
         }
     }
-    // Different volume: copy over the placeholder, then delete the source.
-    tokio::fs::copy(src, dst).await?;
+    copy_into_place(src, dst).await
+}
+
+/// Move `src` onto another volume: copy it beside `dst` under a scratch name,
+/// flush it, then rename it over `dst`'s placeholder and delete the source. The
+/// file's own name never shows a partial copy, not even if Syphra, or the
+/// computer, stops halfway; at worst a `.syphra-….part` file is left beside it.
+async fn copy_into_place(src: &Path, dst: &Path) -> io::Result<()> {
+    let part = dst.with_file_name(format!(".syphra-{}.part", random_id(12)));
+    let copied = async {
+        tokio::fs::copy(src, &part).await?;
+        // Durable before it takes the name. Best effort: a scanner briefly
+        // holding the new file shouldn't fail a copy that worked.
+        let synced = match tokio::fs::OpenOptions::new().write(true).open(&part).await {
+            Ok(file) => file.sync_all().await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = synced {
+            tracing::warn!(error = %e, "could not flush the copied file");
+        }
+        rename_retry(&part, dst).await
+    }
+    .await;
+    if let Err(e) = copied {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(e);
+    }
     let _ = tokio::fs::remove_file(src).await;
     Ok(())
 }
@@ -776,6 +801,31 @@ mod tests {
         assert_eq!(std::fs::read(dest.join("v.mp4")).unwrap(), b"existing");
         assert_eq!(std::fs::read(&placed.path).unwrap(), b"new");
         assert!(!src.exists());
+    }
+
+    // The path a move across drives takes, on one drive here.
+    #[tokio::test]
+    async fn copies_onto_the_placeholder_in_one_step() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let src = tmp.path().join("v.mp4");
+        std::fs::write(&src, b"the whole video").unwrap();
+        let dst = dest.join("v.mp4");
+        reserve(&dst).await.unwrap();
+
+        copy_into_place(&src, &dst).await.unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"the whole video");
+        assert!(!src.exists());
+        assert_eq!(names(&dest), ["v.mp4"], "no scratch copy is left");
+
+        // A copy that fails leaves the placeholder as it was, and nothing else.
+        let dst = dest.join("w.mp4");
+        reserve(&dst).await.unwrap();
+        let missing = tmp.path().join("gone.mp4");
+        assert!(copy_into_place(&missing, &dst).await.is_err());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"");
+        assert_eq!(names(&dest), ["v.mp4", "w.mp4"]);
     }
 
     #[test]
