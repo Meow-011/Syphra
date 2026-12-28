@@ -50,6 +50,7 @@ pub(crate) fn shutdown(app: &AppHandle) {
 /// other exit, but nothing is stopped for good, since the installer may not start
 /// (its permission prompt declined, say). Syphra then goes on: [`exit_called_off`].
 pub(crate) fn ready_for_installer(app: &AppHandle) {
+    desktop::save_window_state(app);
     pause_downloads(app);
     std::thread::sleep(LOG_CATCH_UP);
 }

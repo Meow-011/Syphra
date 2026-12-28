@@ -130,9 +130,23 @@ const MIN_SIZE: (f64, f64) = (760.0, 620.0);
 /// hidden) and saves them when Syphra quits.
 pub fn window_state_plugin<R: Runtime>() -> TauriPlugin<R> {
     tauri_plugin_window_state::Builder::new()
-        .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+        .with_state_flags(window_state_flags())
         .with_filename(window_state_file())
         .build()
+}
+
+/// What's remembered of the window between runs.
+fn window_state_flags() -> StateFlags {
+    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED
+}
+
+/// Save the window's size and place now. The plugin saves them as Syphra exits,
+/// but Windows' update installer ends Syphra without that exit.
+pub fn save_window_state(app: &AppHandle) {
+    use tauri_plugin_window_state::AppHandleExt;
+    if let Err(e) = app.save_window_state(window_state_flags()) {
+        tracing::warn!(error = %e, "could not save the window's size and place");
+    }
 }
 
 /// The file's name in the app's config folder. A debug build run with
