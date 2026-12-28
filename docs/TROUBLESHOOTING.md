@@ -89,6 +89,7 @@ yt-dlp's own message.
 | Symptom | Cause | What to do |
 |---|---|---|
 | **Windows says "Windows protected your PC", or macOS won't open Syphra** | The installers aren't code-signed yet | See [Before you open it](INSTALL.md#before-you-open-it) |
+| **On Linux, Syphra doesn't open, and a terminal shows "``version `GLIBC_2.39' not found``"** | Syphra 1.0 and 1.1 were built for glibc 2.39, from Ubuntu 24.04 on, by mistake | Install a later version: they need glibc 2.35 or newer, from Ubuntu 22.04 and Debian 12 on |
 | **"Couldn't update Syphra"** | The update couldn't be downloaded, or it didn't pass the signature check, so it wasn't installed | Press **Try again**. If it keeps failing, choose **Get it** and run the new installer from the release page over the old version |
 | **The notice says Get it, not Update** | This copy was built from source, or the release has no update file for the way it was installed | Download the new installer from the release page and run it over the old version |
 | **On Linux, Update asks for a password** | Installing a `.deb` or `.rpm` changes system files, which needs an administrator | Enter your password. If no prompt appears, install the package from the release page with your package manager |

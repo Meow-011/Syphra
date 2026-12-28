@@ -192,6 +192,15 @@ CI fails when it's out of date.
 | macOS (Apple silicon and Intel, one universal app) | `.dmg` | `.app.tar.gz` |
 | Linux (x64) | `.deb`, `.rpm` and `.AppImage` | The same three |
 
+The Linux build runs on Ubuntu 22.04 on purpose. A Linux program needs at least
+the glibc it was built against, so building on 22.04 keeps the promise in
+[Install](INSTALL.md#download): glibc 2.35 and newer. A step after the build
+reads the newest glibc symbol the program uses and stops the release if it's
+newer than 2.35. GitHub retires its Ubuntu 22.04 runners by 17 April 2027.
+Before then, move the Linux job into an `ubuntu:22.04` container on a newer
+runner (AppImage tools need `APPIMAGE_EXTRACT_AND_RUN=1` there, having no FUSE),
+or raise the floor in Install, in the check and in the troubleshooting page.
+
 To make a release:
 
 1. Move the notes under **Unreleased** in [`CHANGELOG.md`](../CHANGELOG.md) to a

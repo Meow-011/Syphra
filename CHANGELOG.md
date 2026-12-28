@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Choosing videos in a playlist.** Clicking a video's tick changed the
+  selection, but the tick itself stayed as it was.
+- **Linux builds start on Ubuntu 22.04 again.** Syphra 1.0 and 1.1 needed glibc
+  2.39, from Ubuntu 24.04 on, though the install guide promised 22.04. The Linux
+  builds now need glibc 2.35 or newer, such as Ubuntu 22.04 and Debian 12, and
+  a release can't go out needing more.
+
 ## [1.1.0] - 2026-12-27
 
 Syphra can now update itself. Coming from 1.0.0, install this version from the

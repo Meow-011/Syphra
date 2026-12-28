@@ -30,9 +30,10 @@ your system:
 | **Linux** (64-bit x86) | `.deb`, `.rpm` or `.AppImage` | `.deb` for Debian and Ubuntu, `.rpm` for Fedora and openSUSE, `.AppImage` for most others |
 
 Syphra draws its window with the system's own web view: Microsoft Edge WebView2
-on Windows, WebKit on macOS and WebKitGTK 4.1 on Linux (Ubuntu 22.04 or newer,
-for example). Windows 11 includes WebView2; on Windows 10 the installer
-downloads it if it's missing.
+on Windows, WebKit on macOS and WebKitGTK 4.1 on Linux. Windows 11 includes
+WebView2; on Windows 10 the installer downloads it if it's missing. On Linux,
+Syphra needs glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or newer,
+for example.
 
 ## Before you open it
 
