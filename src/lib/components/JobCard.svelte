@@ -9,10 +9,11 @@
     formatOrdinal,
     formatPercent,
     formatSpeed,
+    formatStartsAt,
     formatWhen,
   } from "../format";
   import { clock } from "../clock.svelte";
-  import { canOpen, endedAt, isActive, jobs } from "../jobs.svelte";
+  import { canOpen, endedAt, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
     heightShort,
@@ -49,6 +50,15 @@
   const audioOnly = $derived(isAudioPreset(job.options.preset));
   const stopping = $derived(jobs.stopping[job.id]);
   const active = $derived(isActive(job));
+  /** A live recording: it records until the stream ends or Stop, then is saved. */
+  const live = $derived(isLiveJob(job));
+  const recording = $derived(isRecording(view));
+  /** A live recording being made into its file, after the stream ended or Stop. */
+  const saving = $derived(
+    live && job.status === "running" && (progress?.stage === "processing" || progress?.stage === "finalizing"),
+  );
+  /** A live recording whose stream hasn't started: when it's due, if the site said. */
+  const startsAt = $derived(live && !recording && !saving ? (job.options.live?.startsAt ?? null) : null);
   const fileName = $derived(job.filePath?.split(/[\\/]/).pop() ?? "");
   const missingFile = $derived(job.status === "completed" && view.fileExists === false);
   const confirming = $derived(jobs.confirmCancel === job.id);
@@ -99,7 +109,8 @@
     const out = [presetTag[o.preset]];
     if (!audioOnly && o.maxHeight) out.push(heightShort(o.maxHeight));
     if (o.trim) out.push(`Trim ${trimText(o.trim)}`);
-    if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`Subtitles ${o.subtitleLangs.join(", ")}`);
+    if (o.live) out.push("Live");
+    else if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`Subtitles ${o.subtitleLangs.join(", ")}`);
     out.push(...extrasTags(o, job.url));
     return out.join(" · ");
   });
@@ -118,6 +129,7 @@
     if (saved?.height && !audioOnly) parts.push(heightShort(saved.height));
     if (saved?.chapters != null) parts.push(`${formatCount(saved.chapters)} ${plural(saved.chapters, "chapter")}`);
     if (job.options.trim) parts.push(`Clip ${trimText(job.options.trim)}`);
+    if (job.options.live) parts.push("Live recording");
     return parts.join(" · ");
   });
   /** The path, and the files saved beside it. */
@@ -141,6 +153,9 @@
   const stageLine = $derived.by(() => {
     if (stopping === "pause") return "Pausing…";
     if (stopping === "cancel") return "Cancelling…";
+    if (saving) return "Saving the recording";
+    if (stopping === "finish") return "Stopping…";
+    if (live && !recording) return startsAt != null ? "Waiting for the stream" : "Connecting to the stream";
     if (!progress) return "Starting";
     const parts = [stageText[progress.stage]];
     if (progress.streamCount > 1 && progress.streamIndex > 0) {
@@ -161,9 +176,11 @@
 
 {#snippet confirmCancel()}
   <p class="confirm">
-    <span class="confirm-text">Cancel and delete what's downloaded so far?</span>
+    <span class="confirm-text">
+      {live ? "Cancel and delete what's been recorded so far?" : "Cancel and delete what's downloaded so far?"}
+    </span>
     <button type="button" class="btn btn-xs danger" bind:this={confirmButton} onclick={() => jobs.cancel(view)}>
-      Cancel download
+      {live ? "Delete recording" : "Cancel download"}
     </button>
     <button type="button" class="btn btn-xs" onclick={keep}>Keep</button>
   </p>
@@ -200,7 +217,9 @@
   <div class="body">
     <div class="head">
       <h3 title={job.title}>{job.title}</h3>
-      {#if (job.status === "running" || job.status === "paused") && percent != null}
+      {#if live && job.status === "running" && progress?.recordedSecs != null}
+        <span class="percent num" title="Recorded so far">{formatClock(progress.recordedSecs)}</span>
+      {:else if (job.status === "running" || job.status === "paused") && percent != null}
         <span class={["percent", "num", { muted: job.status === "paused" }]}>{formatPercent(percent)}</span>
       {/if}
     </div>
@@ -211,8 +230,12 @@
         {@render confirmCancel()}
       {:else}
         <p class="facts num">
-          <span class="strong">{stageLine}</span>
-          {#if downloading && progress}
+          <span class={["strong", { rec: recording && !saving && !stopping }]}>{stageLine}</span>
+          {#if live && progress?.recordedSecs != null}
+            <span>{formatBytes(progress.downloadedBytes)}</span>
+          {:else if startsAt != null}
+            <span title={formatDateTime(startsAt)}>{formatStartsAt(startsAt, clock.now)}</span>
+          {:else if downloading && progress}
             <span>{formatBytes(progress.downloadedBytes)} / {formatBytes(progress.totalBytes)}</span>
             <span>{formatSpeed(progress.speed)}</span>
             <span>{formatClock(progress.eta)} left</span>
@@ -286,7 +309,17 @@
           <Icon name="arrowUp" size={16} />
         </button>
       {/if}
-      {#if job.status === "paused"}
+      {#if recording}
+        <button
+          type="button"
+          class="btn btn-sm"
+          onclick={() => jobs.stopRecording(view)}
+          disabled={stopping != null || saving}
+          title="End the recording and save it"
+        >
+          <Icon name="stop" size={13} /> Stop
+        </button>
+      {:else if job.status === "paused"}
         <button type="button" class="btn btn-sm" onclick={() => jobs.resume(view)}>
           <Icon name="play" size={13} /> Resume
         </button>
@@ -484,6 +517,18 @@
 
   .strong {
     color: var(--text);
+  }
+
+  /* A live recording under way: a red dot before "Recording". */
+  .rec::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    vertical-align: 1px;
   }
 
   .paused-label {

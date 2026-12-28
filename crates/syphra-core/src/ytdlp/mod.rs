@@ -14,7 +14,7 @@ use url::Url;
 
 use crate::{
     deps::Toolchain,
-    error::SyphraError,
+    error::{ErrorCode, SyphraError},
     fsutil, job,
     network::{self, NetworkOptions},
 };
@@ -51,14 +51,21 @@ pub async fn probe(
 ) -> Result<Probe, SyphraError> {
     let started = std::time::Instant::now();
     let mut use_cookies = net.cookies_upfront(false);
-    let mut result = probe_once(tools, url, net, use_cookies, scratch_dir).await;
+    let mut result = probe_once(tools, url, net, use_cookies, false, scratch_dir).await;
     if let Err(e) = &result
         && !use_cookies
         && net.retry_with_cookies(e.code)
     {
         tracing::info!(code = ?e.code, "the site wants a signed-in user; fetching again with cookies");
         use_cookies = true;
-        result = probe_once(tools, url, net, use_cookies, scratch_dir).await;
+        result = probe_once(tools, url, net, use_cookies, false, scratch_dir).await;
+    }
+    if let Err(e) = &result
+        && e.code == ErrorCode::LiveNotSupported
+    {
+        // A premiere or stream that hasn't started: its details, to record it.
+        tracing::info!("the stream hasn't started; fetching its details without formats");
+        result = probe_once(tools, url, net, use_cookies, true, scratch_dir).await;
     }
     let _ = fsutil::remove_dir_all_retry(scratch_dir).await;
     match &result {
@@ -77,10 +84,11 @@ async fn probe_once(
     url: &Url,
     net: &NetworkOptions,
     use_cookies: bool,
+    upcoming: bool,
     scratch_dir: &Path,
 ) -> Result<(ProbeResult, String), SyphraError> {
     let cookies = network::cookie_args(net, use_cookies, scratch_dir).await?;
-    let args = args::probe_args(tools, url, &cookies);
+    let args = args::probe_args(tools, url, &cookies, upcoming);
     tracing::debug!(args = ?args::redact_for_log(&args), "probing");
     let out = json::run_json(
         tools,

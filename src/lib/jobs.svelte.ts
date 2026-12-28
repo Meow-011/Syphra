@@ -69,6 +69,17 @@ export function byDay(views: JobView[], now: number): DayGroup[] {
   return groups.filter((g) => g.views.length > 0);
 }
 
+/** A live recording rather than a download. */
+export function isLiveJob(job: JobRecord): boolean {
+  return job.options.live != null;
+}
+
+/** A live recording that has recorded something: it can't pause, only stop
+ *  (and be saved) or be cancelled. One still waiting for its stream pauses. */
+export function isRecording(view: JobView): boolean {
+  return view.job.status === "running" && isLiveJob(view.job) && view.progress?.recordedSecs != null;
+}
+
 /** Finished, and its file is still there to open. */
 export function canOpen(view: JobView): boolean {
   return view.job.status === "completed" && view.fileExists !== false;
@@ -140,12 +151,14 @@ class JobStore {
   /** A failed action on one row (open, show in folder...), shown in that row. */
   rowErrors = $state<Record<string, SyphraError>>({});
   /** Jobs asked to stop that haven't stopped yet. */
-  stopping = $state<Record<string, "pause" | "cancel">>({});
+  stopping = $state<Record<string, "pause" | "cancel" | "finish">>({});
   /** The download whose row asks "cancel and delete what's downloaded?". */
   confirmCancel = $state<string | null>(null);
   undo = $state<Undo | null>(null);
-  /** A short message for the status bar ("Link copied"). */
+  /** A short message for the status bar ("Link copied"), and its icon: a tick
+   *  for something done, or "info" for something that can't be. */
   notice = $state<string | null>(null);
+  noticeIcon = $state<"check" | "info">("check");
   /** Read out by screen readers when a download finishes or fails. */
   announcement = $state("");
 
@@ -390,8 +403,9 @@ class JobStore {
     }
   }
 
-  showNotice(text: string): void {
+  showNotice(text: string, icon: "check" | "info" = "check"): void {
     this.notice = text;
+    this.noticeIcon = icon;
     clearTimeout(this.#noticeTimer);
     this.#noticeTimer = setTimeout(() => (this.notice = null), NOTICE_MS);
   }
@@ -408,8 +422,20 @@ class JobStore {
 
   async pause(view: JobView): Promise<void> {
     const id = view.job.id;
+    if (isRecording(view)) {
+      this.showNotice("A live recording can't pause. Stop it to save what it has.", "info");
+      return;
+    }
     if (view.job.status === "running") this.stopping[id] = "pause";
     if (!(await this.run(() => api.pauseJob(id)))) delete this.stopping[id];
+  }
+
+  /** End a live recording and save it (yt-dlp makes the file as it would at the
+   *  stream's end). */
+  async stopRecording(view: JobView): Promise<void> {
+    const id = view.job.id;
+    this.stopping[id] = "finish";
+    if (!(await this.run(() => api.stopRecording(id)))) delete this.stopping[id];
   }
 
   resume(view: JobView): Promise<boolean> {
@@ -501,9 +527,10 @@ class JobStore {
     return this.runOn(view, () => api.openJobPage(view.job.id));
   }
 
+  /** Pause everything but live recordings, which go on (Rust leaves them be). */
   pauseAll(): Promise<boolean> {
     for (const view of this.active) {
-      if (view.job.status === "running") this.stopping[view.job.id] = "pause";
+      if (view.job.status === "running" && !isRecording(view)) this.stopping[view.job.id] = "pause";
     }
     return this.run(() => api.pauseAll());
   }

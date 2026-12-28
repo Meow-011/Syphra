@@ -20,6 +20,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
 
+use syphra_core::queue::Activity;
+
 use crate::state::AppState;
 
 const TRAY_ID: &str = "syphra-background";
@@ -196,7 +198,7 @@ async fn follow(app: AppHandle, generation: u64) {
         let manager = &app.state::<AppState>().manager;
         let activity = manager.activity();
         let idle = manager.is_idle();
-        let text = tooltip(activity.running, activity.percent, held, idle);
+        let text = tooltip(activity, held, idle);
         if text != shown {
             if let Some(tray) = app.tray_by_id(TRAY_ID) {
                 let _ = tray.set_tooltip(Some(&text));
@@ -215,16 +217,29 @@ async fn follow(app: AppHandle, generation: u64) {
     }
 }
 
-/// "Syphra · 2 downloads, 45%".
-fn tooltip(running: usize, percent: Option<f64>, held: bool, idle: bool) -> String {
-    let what = match (running, percent) {
+/// "Syphra · 2 downloads, 45%", "Syphra · Recording, 1 download, 45%".
+fn tooltip(activity: Activity, held: bool, idle: bool) -> String {
+    let recordings = match activity.recordings {
+        0 => None,
+        1 => Some("Recording".to_owned()),
+        n => Some(format!("{n} recordings")),
+    };
+    let downloads = activity.running.saturating_sub(activity.recordings);
+    let percent = activity
+        .percent
+        .map(|p| format!(", {}%", p.clamp(0.0, 100.0).round()))
+        .unwrap_or_default();
+    let what = match (recordings, downloads) {
+        // Pausing everything leaves live recordings going.
+        (Some(rec), _) if held => format!("{rec}, downloads paused"),
         _ if held => "Paused".to_owned(),
-        (0, _) if idle => "All done".to_owned(),
-        (0, _) => "Starting the next download".to_owned(),
-        (1, None) => "Downloading".to_owned(),
-        (1, Some(p)) => format!("Downloading, {}%", p.clamp(0.0, 100.0).round()),
-        (n, None) => format!("{n} downloads"),
-        (n, Some(p)) => format!("{n} downloads, {}%", p.clamp(0.0, 100.0).round()),
+        (None, 0) if idle => "All done".to_owned(),
+        (None, 0) => "Starting the next download".to_owned(),
+        (None, 1) => format!("Downloading{percent}"),
+        (None, n) => format!("{n} downloads{percent}"),
+        (Some(rec), 0) => rec,
+        (Some(rec), 1) => format!("{rec}, 1 download{percent}"),
+        (Some(rec), n) => format!("{rec}, {n} downloads{percent}"),
     };
     format!("Syphra · {what}")
 }
@@ -235,20 +250,38 @@ mod tests {
 
     #[test]
     fn tooltip_says_what_runs() {
+        let running = |running, recordings, percent| Activity {
+            running,
+            recordings,
+            percent,
+        };
+        let tip = |activity, held, idle| tooltip(activity, held, idle);
         assert_eq!(
-            tooltip(1, Some(44.6), false, false),
+            tip(running(1, 0, Some(44.6)), false, false),
             "Syphra · Downloading, 45%"
         );
-        assert_eq!(tooltip(2, None, false, false), "Syphra · 2 downloads");
         assert_eq!(
-            tooltip(3, Some(10.0), false, false),
+            tip(running(2, 0, None), false, false),
+            "Syphra · 2 downloads"
+        );
+        assert_eq!(
+            tip(running(3, 0, Some(10.0)), false, false),
             "Syphra · 3 downloads, 10%"
         );
         assert_eq!(
-            tooltip(0, None, false, false),
+            tip(running(0, 0, None), false, false),
             "Syphra · Starting the next download"
         );
-        assert_eq!(tooltip(0, None, false, true), "Syphra · All done");
-        assert_eq!(tooltip(0, None, true, true), "Syphra · Paused");
+        assert_eq!(tip(running(0, 0, None), false, true), "Syphra · All done");
+        assert_eq!(tip(running(0, 0, None), true, true), "Syphra · Paused");
+        assert_eq!(tip(running(1, 1, None), false, false), "Syphra · Recording");
+        assert_eq!(
+            tip(running(3, 1, Some(45.0)), false, false),
+            "Syphra · Recording, 2 downloads, 45%"
+        );
+        assert_eq!(
+            tip(running(2, 2, None), true, false),
+            "Syphra · 2 recordings, downloads paused"
+        );
     }
 }

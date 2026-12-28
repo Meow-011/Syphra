@@ -108,6 +108,22 @@ pub struct DownloadOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub number: Option<FileNumber>,
+    /// Record a live stream instead of downloading a video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub live: Option<LiveRecording>,
+}
+
+/// Recording a live stream until it ends or the recording is stopped, or waiting
+/// for one that hasn't started (a premiere or a scheduled stream) and then
+/// recording it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct LiveRecording {
+    /// When one that hasn't started is due to, in milliseconds since the Unix
+    /// epoch, as the site said. Shown while it waits: yt-dlp checks for itself.
+    pub starts_at: Option<f64>,
 }
 
 impl Default for DownloadOptions {
@@ -125,6 +141,7 @@ impl Default for DownloadOptions {
             split_chapters: false,
             sponsor_block: SponsorBlock::Off,
             number: None,
+            live: None,
         }
     }
 }
@@ -175,14 +192,34 @@ impl DownloadOptions {
                 return Err(SyphraError::invalid_options("invalid file number"));
             }
         }
+        if let Some(live) = self.live {
+            if self.trim.is_some() {
+                return Err(SyphraError::invalid_options(
+                    "a live recording can't be a clip",
+                ));
+            }
+            if live.starts_at.is_some_and(|t| !t.is_finite()) {
+                return Err(SyphraError::invalid_options("invalid start time"));
+            }
+        }
         Ok(())
     }
 
+    /// A live recording, not a download (see [`LiveRecording`]).
+    pub fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
     /// Subtitles apply to video presets only. A clip would carry the subtitles of the
-    /// whole video, out of sync, so trimming turns them off too. The UI's copies:
-    /// the option summaries in `OptionsPanel.svelte` and `JobCard.svelte`.
+    /// whole video, out of sync, so trimming turns them off too. A live stream has
+    /// none to fetch yet (YouTube's chat passes for one, and would record as long
+    /// as the stream). The UI's copies: the option summaries in
+    /// `OptionsPanel.svelte` and `JobCard.svelte`.
     pub fn wants_subtitles(&self) -> bool {
-        !self.preset.is_audio_only() && self.trim.is_none() && !self.subtitle_langs.is_empty()
+        !self.preset.is_audio_only()
+            && self.trim.is_none()
+            && !self.is_live()
+            && !self.subtitle_langs.is_empty()
     }
 
     /// Subtitles kept as files beside the video too, not only inside it.
@@ -191,15 +228,15 @@ impl DownloadOptions {
     }
 
     /// One file per chapter. Chapter times refer to the whole video, so a clip
-    /// is never split.
+    /// is never split, and a live stream has none.
     pub fn wants_chapter_split(&self) -> bool {
-        self.split_chapters && self.trim.is_none()
+        self.split_chapters && self.trim.is_none() && !self.is_live()
     }
 
     /// What happens to sponsored parts. SponsorBlock's times refer to the whole
-    /// video, so a clip leaves them alone.
+    /// video, so a clip leaves them alone, and a live stream has none yet.
     pub fn sponsor_block_action(&self) -> SponsorBlock {
-        if self.trim.is_some() {
+        if self.trim.is_some() || self.is_live() {
             SponsorBlock::Off
         } else {
             self.sponsor_block
@@ -280,6 +317,42 @@ mod tests {
         assert!(o.wants_chapter_split());
         o.sponsor_block = SponsorBlock::Remove;
         assert_eq!(o.sponsor_block_action(), SponsorBlock::Remove);
+    }
+
+    #[test]
+    fn a_live_recording_has_no_subtitles_chapters_or_sponsors() {
+        let mut o = DownloadOptions {
+            subtitle_langs: vec!["en".into()],
+            subtitle_files: true,
+            split_chapters: true,
+            sponsor_block: SponsorBlock::Remove,
+            live: Some(LiveRecording::default()),
+            ..DownloadOptions::default()
+        };
+        assert!(o.is_live() && o.validate().is_ok());
+        assert!(!o.wants_subtitles() && !o.wants_subtitle_files() && !o.wants_chapter_split());
+        assert_eq!(o.sponsor_block_action(), SponsorBlock::Off);
+        let json = serde_json::to_string(&o).unwrap();
+        assert!(json.contains(r#""live":{"startsAt":null}"#), "{json}");
+        // A download leaves it out of the saved options altogether.
+        let plain = serde_json::to_string(&DownloadOptions::default()).unwrap();
+        assert!(!plain.contains("live"), "{plain}");
+
+        o.live = Some(LiveRecording {
+            starts_at: Some(1.8e12),
+        });
+        assert!(o.validate().is_ok());
+        o.trim = Some(TrimRange {
+            start: 0.0,
+            end: 10.0,
+            precise: false,
+        });
+        assert!(o.validate().is_err());
+        o.trim = None;
+        o.live = Some(LiveRecording {
+            starts_at: Some(f64::NAN),
+        });
+        assert!(o.validate().is_err());
     }
 
     #[test]

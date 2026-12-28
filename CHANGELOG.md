@@ -8,6 +8,11 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ### Added
 
+- **Live streams and premieres.** A stream that's live can be recorded, and
+  one that hasn't started waits until it does and is then recorded. **Stop**
+  saves what was recorded as a normal file, and a recording ends by itself with
+  the stream. Recordings run beside the downloads, without waiting for a turn,
+  and closing Syphra saves them.
 - **Report a problem**, in Settings › Help, opens GitHub's bug report form in
   your browser with the versions of Syphra and yt-dlp and your system already
   filled in. Nothing about your downloads goes in.

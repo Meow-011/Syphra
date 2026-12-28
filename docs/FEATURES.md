@@ -127,6 +127,30 @@ Fetching runs in the background, so the window stays usable while it works.
   are avoided, and the name is kept to 60 characters. However a playlist is
   named, its folder can't end up outside the one you chose.
 
+## Live streams and premieres
+
+- **Record a stream that's live.** Its details say **Live now**, and the button
+  says **Record**. The recording starts at once, beside the other downloads
+  rather than waiting for a turn, and its row shows how long it has recorded
+  and how big it is so far.
+- **Record one that hasn't started.** A premiere or a scheduled stream says when
+  it starts, and **Record when it starts** waits for it, looking again every
+  minute or so, then records it.
+- **Stop when you like.** **Stop** ends the recording and saves what it holds,
+  as a normal file in the format you chose. A recording also ends by itself
+  when the stream does. If a recording is cut off, by a dropped connection or
+  the computer turning off, what it had is saved as a `.ts` file, which most
+  players open.
+- **Whole streams only.** A recording can't be trimmed, and has no subtitles,
+  chapters or SponsorBlock segments, since none exist for a stream yet. It
+  can't pause either: a stream can't be picked up where it was.
+- **Closing Syphra** stops recordings and saves them, while downloads pause as
+  usual. **Pause all** leaves recordings going.
+- **A stream that just ended** can't be saved until the site has its video
+  ready, which can take a while. Syphra says so; open the link again later.
+- Recording needs an `http://` proxy if you use a proxy, as clips do: FFmpeg
+  does the recording and works only through those.
+
 ## The queue
 
 - **In the order things will happen.** Running downloads first, then the waiting
@@ -338,7 +362,6 @@ Syphra runs three free tools:
 
 - **DRM.** Protected videos can't be downloaded, and Syphra doesn't try to get
   around protection. That won't change.
-- **Live streams**, and premieres that haven't started, aren't supported yet.
 - **Signed installers.** The installers aren't code-signed yet, so Windows and
   macOS warn the first time one is opened. [Install](INSTALL.md#before-you-open-it)
   says what to do. Updates of Syphra itself are signed and checked, though: see

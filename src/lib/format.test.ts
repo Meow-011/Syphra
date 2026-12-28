@@ -5,6 +5,7 @@ import {
   formatClockPrecise,
   formatOrdinal,
   formatPercent,
+  formatStartsAt,
   formatWhen,
   parseClock,
 } from "./format";
@@ -57,6 +58,22 @@ describe("formatWhen", () => {
 
   test("gives a date past a day", () => {
     expect(formatWhen(now - 3 * 86_400_000, now)).toMatch(/25 Dec 2026/);
+  });
+});
+
+describe("formatStartsAt", () => {
+  const now = Date.UTC(2026, 11, 28, 12, 0, 0);
+
+  test("counts down to the start", () => {
+    expect(formatStartsAt(now + 5 * 60_000, now)).toBe("Starts in 5 minutes");
+    expect(formatStartsAt(now + 1 * 60_000, now)).toBe("Starts in 1 minute");
+    expect(formatStartsAt(now + 2 * 3_600_000, now)).toBe("Starts in 2 hours");
+    expect(formatStartsAt(now + 3 * 86_400_000, now)).toMatch(/^Starts 31 Dec 2026/);
+  });
+
+  test("is due any moment once its time has come", () => {
+    expect(formatStartsAt(now + 20_000, now)).toBe("Starts any moment");
+    expect(formatStartsAt(now - 10 * 60_000, now)).toBe("Starts any moment");
   });
 });
 

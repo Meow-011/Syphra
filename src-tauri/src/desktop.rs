@@ -254,7 +254,9 @@ async fn finish_notifications(app: AppHandle, mut finished: UnboundedReceiver<Fi
             () = tokio::time::sleep(IDLE_CHECK), if !pending.is_empty() => {}
         }
         let state = app.state::<AppState>();
-        if pending.is_empty() || !state.manager.is_idle() {
+        // A live recording can go on for hours: downloads finished meanwhile
+        // are told about without waiting for it.
+        if pending.is_empty() || !state.manager.downloads_idle() {
             continue;
         }
         let batch = std::mem::take(&mut pending);
@@ -288,6 +290,10 @@ fn notification_text(batch: &[Finished]) -> (String, String) {
     };
     // Past the single-download cases a batch has two or more of each count it names.
     match (batch, ok, failed) {
+        ([one], _, _) if one.recording && one.ok => {
+            ("Recording saved".to_owned(), one.title.clone())
+        }
+        ([one], _, _) if one.recording => ("Recording failed".to_owned(), one.title.clone()),
         ([one], _, _) if one.ok => ("Download finished".to_owned(), one.title.clone()),
         ([one], _, _) => ("Download failed".to_owned(), one.title.clone()),
         (_, _, 0) => (format!("{ok} downloads finished"), others()),
@@ -310,8 +316,9 @@ pub struct CloseGuard {
 }
 
 /// Closing the window while downloads run asks first. They would pause and
-/// continue next time, but closing by accident shouldn't stop them. With "Finish
-/// downloads in the background" on, the window hides instead (tray.rs).
+/// continue next time (live recordings end and are saved), but closing by
+/// accident shouldn't stop them. With "Finish downloads in the background" on,
+/// the window hides instead (tray.rs).
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
@@ -330,22 +337,15 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         return;
     }
     let target = window.clone();
-    let downloads = if running == 1 {
-        "1 download is".to_owned()
-    } else {
-        format!("{running} downloads are")
-    };
+    let question = close_question(running, state.manager.recording_count());
     window
         .dialog()
-        .message(format!(
-            "{downloads} still running. If you close Syphra now, they'll pause and keep what's \
-             already downloaded. Open Syphra again to continue."
-        ))
+        .message(question.message)
         .title("Close Syphra now?")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Close and pause".to_owned(),
-            "Keep downloading".to_owned(),
+            question.close.to_owned(),
+            question.keep.to_owned(),
         ))
         .parent(window)
         .show(move |close| {
@@ -360,6 +360,60 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
         });
 }
 
+struct CloseQuestion {
+    message: String,
+    close: &'static str,
+    keep: &'static str,
+}
+
+/// What closing would do to `running` jobs, `recording` of them live recordings.
+fn close_question(running: usize, recording: usize) -> CloseQuestion {
+    let downloads = running.saturating_sub(recording);
+    let plural = |n: usize, one: &str, many: &str| {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {many}")
+        }
+    };
+    match (recording, downloads) {
+        (0, _) => CloseQuestion {
+            message: format!(
+                "{} still running. If you close Syphra now, they'll pause and keep what's \
+                 already downloaded. Open Syphra again to continue.",
+                plural(downloads, "download is", "downloads are")
+            ),
+            close: "Close and pause",
+            keep: "Keep downloading",
+        },
+        (_, 0) => CloseQuestion {
+            message: format!(
+                "{} still going. If you close Syphra now, {}, and what's been recorded so far \
+                 is saved.",
+                plural(recording, "live recording is", "live recordings are"),
+                if recording == 1 {
+                    "it stops"
+                } else {
+                    "they stop"
+                }
+            ),
+            close: "Close and save",
+            keep: "Keep recording",
+        },
+        _ => CloseQuestion {
+            message: format!(
+                "{} and {} are still going. If you close Syphra now, recordings stop and \
+                 what they hold is saved, and downloads pause and keep what's already \
+                 downloaded. Open Syphra again to continue them.",
+                plural(recording, "live recording", "live recordings"),
+                plural(downloads, "download", "downloads")
+            ),
+            close: "Close Syphra",
+            keep: "Keep going",
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,6 +422,64 @@ mod tests {
         Finished {
             title: title.to_owned(),
             ok,
+            recording: false,
+        }
+    }
+
+    #[test]
+    fn a_recording_is_saved_not_downloaded() {
+        let rec = |ok| Finished {
+            recording: true,
+            ..job("Stream", ok)
+        };
+        let (title, body) = notification_text(&[rec(true)]);
+        assert_eq!(
+            (title.as_str(), body.as_str()),
+            ("Recording saved", "Stream")
+        );
+        assert_eq!(notification_text(&[rec(false)]).0, "Recording failed");
+        assert_eq!(
+            notification_text(&[rec(true), job("A", true)]).0,
+            "2 downloads finished"
+        );
+    }
+
+    #[test]
+    fn closing_says_what_happens_to_each() {
+        let q = close_question(2, 0);
+        assert!(
+            q.message.starts_with("2 downloads are still running."),
+            "{}",
+            q.message
+        );
+        assert_eq!((q.close, q.keep), ("Close and pause", "Keep downloading"));
+        let q = close_question(1, 1);
+        assert!(
+            q.message
+                .starts_with("1 live recording is still going. If you close Syphra now, it stops,"),
+            "{}",
+            q.message
+        );
+        assert_eq!((q.close, q.keep), ("Close and save", "Keep recording"));
+        assert!(close_question(2, 2).message.contains("now, they stop,"));
+        let q = close_question(3, 1);
+        assert!(
+            q.message
+                .starts_with("1 live recording and 2 downloads are still going."),
+            "{}",
+            q.message
+        );
+        assert_eq!((q.close, q.keep), ("Close Syphra", "Keep going"));
+        for q in [
+            close_question(1, 0),
+            close_question(1, 1),
+            close_question(2, 1),
+        ] {
+            assert!(
+                !q.message.contains('\u{2014}'),
+                "no em dashes: {}",
+                q.message
+            );
         }
     }
 

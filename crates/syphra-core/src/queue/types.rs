@@ -56,6 +56,8 @@ pub enum JobUpdate {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Activity {
     pub running: usize,
+    /// Of those, live recordings (or ones waiting for their stream).
+    pub recordings: usize,
     /// Average progress (0–100) of the running downloads that report one.
     pub percent: Option<f64>,
 }

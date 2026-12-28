@@ -259,6 +259,22 @@ impl Store {
             .transpose()
     }
 
+    /// The next queued live recording (`recordings`), or the next queued download.
+    pub fn next_queued_of(&self, recordings: bool) -> Result<Option<JobRecord>, SyphraError> {
+        self.conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM jobs WHERE status = 'queued'
+                     AND (json_extract(options, '$.live') IS NOT NULL) = ?1
+                     ORDER BY queued_at, created_at LIMIT 1"
+                ),
+                [recordings],
+                decode,
+            )
+            .optional()?
+            .transpose()
+    }
+
     pub fn jobs_with_status(&self, statuses: &[JobStatus]) -> Result<Vec<JobRecord>, SyphraError> {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!(
@@ -573,6 +589,29 @@ mod tests {
         store.save_settings(&s).unwrap();
         store.save_settings(&s).unwrap();
         assert_eq!(store.load_settings().unwrap(), s);
+    }
+
+    #[test]
+    fn recordings_and_downloads_queue_apart() {
+        let store = Store::open_in_memory().unwrap();
+        let mut live = job("live", "Stream", JobStatus::Queued, 400.0);
+        live.options.live = Some(crate::options::LiveRecording {
+            starts_at: Some(1.8e12),
+        });
+        store
+            .insert_jobs(&[
+                live.clone(),
+                job("q2", "second", JobStatus::Queued, 300.0),
+                job("q1", "first", JobStatus::Queued, 200.0),
+            ])
+            .unwrap();
+        assert_eq!(store.get_job("live").unwrap().unwrap(), live);
+        assert_eq!(store.next_queued_of(true).unwrap().unwrap().id, "live");
+        assert_eq!(store.next_queued_of(false).unwrap().unwrap().id, "q1");
+        assert_eq!(store.next_queued().unwrap().unwrap().id, "q1");
+        live.status = JobStatus::Running;
+        store.save_job(&live).unwrap();
+        assert!(store.next_queued_of(true).unwrap().is_none());
     }
 
     #[test]

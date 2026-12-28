@@ -22,6 +22,8 @@ pub enum Stage {
     DownloadingAudio,
     /// A single stream with both video and audio, or an unknown kind.
     Downloading,
+    /// Recording a live stream: no total, so no percentage (see `recorded_secs`).
+    Recording,
     /// Post-processing: merging, converting audio, fixing containers...
     Processing,
     /// Moving the finished file into the destination folder.
@@ -46,6 +48,8 @@ pub struct ProgressSnapshot {
     pub stream_count: u32,
     /// yt-dlp postprocessor name while processing (Merger, ExtractAudio, ...).
     pub postprocessor: Option<String>,
+    /// A live recording: how many seconds of the stream it holds so far.
+    pub recorded_secs: Option<f64>,
 }
 
 impl ProgressSnapshot {
@@ -63,6 +67,7 @@ impl ProgressSnapshot {
             stream_index: 0,
             stream_count: 0,
             postprocessor: None,
+            recorded_secs: None,
         }
     }
 }
@@ -123,6 +128,46 @@ pub enum OutputLine {
     /// Height of the saved video in pixels; `None` when yt-dlp doesn't know it.
     Height(Option<u32>),
     Other,
+}
+
+/// A line of FFmpeg's `-progress` output while it records a live stream: one
+/// `key=value` per line, in a block every second.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RecordingLine {
+    /// Seconds of the stream recorded so far.
+    Time(f64),
+    /// Bytes written so far.
+    Size(f64),
+    /// FFmpeg has stopped recording (`progress=end`).
+    Ended,
+    /// Another key of the block, or a value not known yet (`N/A`).
+    Other,
+}
+
+/// The other keys of a `-progress` block (with `stream_*` ones).
+const FFMPEG_PROGRESS_KEYS: [&str; 7] = [
+    "frame",
+    "fps",
+    "bitrate",
+    "out_time_ms",
+    "out_time",
+    "dup_frames",
+    "drop_frames",
+];
+
+/// FFmpeg's `-progress` lines, which reach yt-dlp's standard output as they
+/// are. `None` for any other line.
+pub fn parse_recording(line: &str) -> Option<RecordingLine> {
+    let (key, value) = line.split_once('=')?;
+    let value = number(value).filter(|v| *v >= 0.0);
+    Some(match key {
+        "out_time_us" => value.map_or(RecordingLine::Other, |us| RecordingLine::Time(us / 1e6)),
+        "total_size" => value.map_or(RecordingLine::Other, RecordingLine::Size),
+        "progress" if line == "progress=end" => RecordingLine::Ended,
+        "progress" | "speed" => RecordingLine::Other,
+        k if FFMPEG_PROGRESS_KEYS.contains(&k) || k.starts_with("stream_") => RecordingLine::Other,
+        _ => return None,
+    })
 }
 
 /// Postprocessors yt-dlp runs before the download starts: SponsorBlock's lookup,
@@ -220,6 +265,9 @@ pub struct ProgressTracker {
     postprocessor: Option<String>,
     speed: Option<f64>,
     eta: Option<f64>,
+    /// A live recording: seconds and bytes recorded so far.
+    recorded_secs: Option<f64>,
+    recorded_bytes: Option<f64>,
 }
 
 impl ProgressTracker {
@@ -236,6 +284,11 @@ impl ProgressTracker {
     }
 
     pub fn on_tick(&mut self, tick: DownloadTick) {
+        // Once recording, the only tick is yt-dlp's "finished" when FFmpeg stops:
+        // the recording's own figures stay.
+        if self.is_recording() {
+            return;
+        }
         let index = match self
             .streams
             .iter()
@@ -297,6 +350,37 @@ impl ProgressTracker {
         self.eta = None;
     }
 
+    /// A line of FFmpeg's `-progress` output (see [`parse_recording`]).
+    pub fn on_recording(&mut self, line: RecordingLine) {
+        match line {
+            RecordingLine::Time(secs) => self.recorded_secs = Some(secs),
+            RecordingLine::Size(bytes) => self.recorded_bytes = Some(bytes),
+            RecordingLine::Ended => {
+                // The stream ended, or FFmpeg was told to stop: what follows is
+                // saving the recording.
+                if self.is_recording() {
+                    self.set_saving();
+                }
+                return;
+            }
+            RecordingLine::Other => return,
+        }
+        if !matches!(self.stage, Some(Stage::Processing | Stage::Finalizing)) {
+            self.stage = Some(Stage::Recording);
+        }
+    }
+
+    /// FFmpeg has reported recording something.
+    pub fn is_recording(&self) -> bool {
+        self.recorded_secs.is_some() || self.recorded_bytes.is_some()
+    }
+
+    /// The recording was asked to end: what follows is saving it.
+    pub fn set_saving(&mut self) {
+        self.stage = Some(Stage::Processing);
+        self.postprocessor = None;
+    }
+
     pub fn set_finalizing(&mut self) {
         self.stage = Some(Stage::Finalizing);
         self.postprocessor = None;
@@ -342,9 +426,24 @@ impl ProgressTracker {
         });
 
         let (done, total) = self.byte_totals();
+        if self.is_recording() {
+            // No total: what's recorded is the whole of it so far.
+            return ProgressSnapshot {
+                stage,
+                percent: matches!(stage, Stage::Processing | Stage::Finalizing).then_some(100.0),
+                downloaded_bytes: self.recorded_bytes,
+                total_bytes: None,
+                speed: None,
+                eta: None,
+                stream_index,
+                stream_count,
+                postprocessor: self.postprocessor.clone(),
+                recorded_secs: self.recorded_secs,
+            };
+        }
         let percent = match stage {
             Stage::Processing | Stage::Finalizing => Some(100.0),
-            Stage::Queued | Stage::Preparing => None,
+            Stage::Queued | Stage::Preparing | Stage::Recording => None,
             _ => total
                 .map(|t| (done / t * 100.0).clamp(0.0, 100.0))
                 .or_else(|| {
@@ -373,6 +472,7 @@ impl ProgressTracker {
             stream_index,
             stream_count,
             postprocessor: self.postprocessor.clone(),
+            recorded_secs: None,
         }
     }
 }
@@ -380,6 +480,73 @@ impl ProgressTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_recordings_progress_from_ffmpeg() {
+        let block = "frame=245\nfps=25.00\nstream_0_0_q=-1.0\nbitrate=561.4kbits/s\ntotal_size=1310720\nout_time_us=18680000\nout_time_ms=18680000\nout_time=00:00:18.680000\ndup_frames=0\ndrop_frames=0\nspeed=1.01x\nprogress=continue";
+        let lines: Vec<_> = block
+            .lines()
+            .map(|l| parse_recording(l).expect(l))
+            .collect();
+        assert!(lines.contains(&RecordingLine::Size(1_310_720.0)));
+        assert!(lines.contains(&RecordingLine::Time(18.68)));
+        assert_eq!(
+            lines.iter().filter(|l| **l != RecordingLine::Other).count(),
+            2
+        );
+        assert_eq!(parse_recording("progress=end"), Some(RecordingLine::Ended));
+        assert_eq!(
+            parse_recording("out_time_us=N/A"),
+            Some(RecordingLine::Other)
+        );
+        assert_eq!(
+            parse_recording("total_size=N/A"),
+            Some(RecordingLine::Other)
+        );
+        // Not FFmpeg's: yt-dlp's own lines and anything else.
+        assert_eq!(parse_recording("SYPHRA_PP|FixupM3u8|started"), None);
+        assert_eq!(parse_recording("title=x"), None);
+        assert_eq!(parse_recording("[download] Destination: a=b.mp4"), None);
+    }
+
+    #[test]
+    fn a_recording_shows_time_and_size_without_a_percentage() {
+        let mut t = ProgressTracker::new();
+        assert!(!t.is_recording());
+        t.on_recording(RecordingLine::Other);
+        assert_eq!(t.stage(), Stage::Preparing);
+        t.on_recording(RecordingLine::Time(12.5));
+        t.on_recording(RecordingLine::Size(4096.0));
+        let s = t.snapshot();
+        assert_eq!(s.stage, Stage::Recording);
+        assert_eq!(
+            (s.percent, s.recorded_secs, s.downloaded_bytes),
+            (None, Some(12.5), Some(4096.0))
+        );
+        assert_eq!((s.total_bytes, s.eta), (None, None));
+
+        // Stopped: saving, then yt-dlp's closing tick and FFmpeg's last block
+        // don't bring "recording" back.
+        t.set_saving();
+        t.on_tick(tick("SYPHRA_P|598|avc1|mp4a|finished|5000|5000|NA|NA|NA"));
+        t.on_recording(RecordingLine::Time(13.0));
+        let s = t.snapshot();
+        assert_eq!(
+            (s.stage, s.percent, s.recorded_secs),
+            (Stage::Processing, Some(100.0), Some(13.0))
+        );
+        assert_eq!(s.downloaded_bytes, Some(4096.0));
+        t.on_postprocess("FixupM3u8".into(), "started");
+        assert_eq!(t.snapshot().postprocessor.as_deref(), Some("FixupM3u8"));
+
+        // A stream that ends by itself is being saved from FFmpeg's last block.
+        let mut t = ProgressTracker::new();
+        t.on_recording(RecordingLine::Ended);
+        assert_eq!(t.stage(), Stage::Preparing, "nothing was recorded");
+        t.on_recording(RecordingLine::Time(60.0));
+        t.on_recording(RecordingLine::Ended);
+        assert_eq!(t.stage(), Stage::Processing);
+    }
 
     fn tick(line: &str) -> DownloadTick {
         match parse_line(line) {

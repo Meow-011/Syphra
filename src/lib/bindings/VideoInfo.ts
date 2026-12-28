@@ -21,6 +21,11 @@ webpageUrl: string, extractor: string,
  */
 liveStatus: string | null, 
 /**
+ * When a stream or premiere that hasn't started is due to, in milliseconds
+ * since the Unix epoch, as the site said.
+ */
+startsAt: number | null, 
+/**
  * Highest resolution available (see `heights`).
  */
 maxHeight: number | null, 

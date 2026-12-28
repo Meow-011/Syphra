@@ -2,8 +2,17 @@
   import type { ChannelDetails } from "../bindings/ChannelDetails";
   import type { VideoInfo } from "../bindings/VideoInfo";
   import { channelDetails } from "../channels";
-  import { formatAge, formatClock, formatCompact, formatCount, formatDay } from "../format";
-  import { heightShort, isLiveStatus, plural, siteName } from "../messages";
+  import { clock } from "../clock.svelte";
+  import {
+    formatAge,
+    formatClock,
+    formatCompact,
+    formatCount,
+    formatDateTime,
+    formatDay,
+    formatStartsAt,
+  } from "../format";
+  import { heightShort, plural, siteName } from "../messages";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let {
@@ -19,7 +28,6 @@
     onClose?: () => void;
   } = $props();
 
-  const live = $derived(isLiveStatus(video.liveStatus));
   const site = $derived(siteName(video.extractor, video.webpageUrl));
   const youtube = $derived(video.extractor.startsWith("Youtube"));
   let thumbFailed = $state(false);
@@ -161,8 +169,17 @@
   {/if}
 
   <div class="chips">
-    {#if live}
-      <span class="chip chip-warn"><Icon name="alert" size={13} /> Live · not supported yet</span>
+    {#if video.liveStatus === "is_live"}
+      <span class="chip chip-live"><Icon name="radio" size={13} /> Live now</span>
+    {:else if video.liveStatus === "is_upcoming"}
+      <span class="chip chip-live" title={video.startsAt != null ? formatDateTime(video.startsAt) : undefined}>
+        <Icon name="clock" size={13} />
+        {video.startsAt != null ? formatStartsAt(video.startsAt, clock.now) : "Hasn't started yet"}
+      </span>
+    {:else if video.liveStatus === "post_live"}
+      <span class="chip" title="The site is still making the stream's video. Try again in a while.">
+        <Icon name="clock" size={13} /> Just ended
+      </span>
     {/if}
     {#if video.maxHeight && video.hasVideo}
       <span class="chip">Up to {heightShort(video.maxHeight)}</span>
@@ -363,6 +380,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .chip-live {
+    border-color: transparent;
+    background: var(--accent-soft);
+    color: var(--accent-text);
   }
 
   .chips:empty {

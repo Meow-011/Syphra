@@ -31,6 +31,7 @@
     options = $bindable(),
     video = null,
     allowTrim = true,
+    live = false,
     trimError = $bindable(null),
   }: {
     options: DownloadOptions;
@@ -38,6 +39,9 @@
     video?: VideoInfo | null;
     /** Off for playlists and lists of links: a time range belongs to one video. */
     allowTrim?: boolean;
+    /** A live stream, to be recorded: whole, without subtitles, chapters or
+     *  SponsorBlock (none of them exist for it yet). Rust leaves them out too. */
+    live?: boolean;
     /** Why the time range is invalid, or null. */
     trimError?: string | null;
   } = $props();
@@ -126,7 +130,7 @@
 
   /** Fills in a time range and opens More options (a chapter's "Download only this chapter"). */
   export function clipTo(start: number, end: number) {
-    if (!allowTrim) return;
+    if (!allowTrim || live) return;
     startText = formatClockPrecise(start);
     endText = formatClockPrecise(end);
     trimOn = true;
@@ -155,7 +159,7 @@
   });
 
   $effect(() => {
-    if (!trimOn || !allowTrim) {
+    if (!trimOn || !allowTrim || live) {
       options.trim = null;
       trimError = null;
       return;
@@ -193,7 +197,13 @@
   ]);
   const badLang = $derived(langs.find((l) => !LANG.test(l)) ?? (langs.length > 10 ? "…" : null));
   const subsBlocked = $derived(
-    audio ? "Only for video" : trimOn ? "Off while trimming (the subtitles wouldn't match the clip)" : null,
+    live
+      ? "Not for a live recording"
+      : audio
+        ? "Only for video"
+        : trimOn
+          ? "Off while trimming (the subtitles wouldn't match the clip)"
+          : null,
   );
   const offered = $derived(
     video ? [...new Set([...video.subtitleLangs, ...video.autoCaptionLangs])].slice(0, 16) : [],
@@ -213,7 +223,7 @@
   /** One file per chapter: offered for a video that has chapters. Playlists and
    *  lists of links never split (compose.svelte.ts leaves it off for them). */
   const chapterCount = $derived(video?.chapters.length ?? 0);
-  const canSplit = $derived(chapterCount > 1);
+  const canSplit = $derived(!live && chapterCount > 1);
   // A video without chapters can't be split; nor can a clip of one. (Not while the
   // details are on their way: "Download with other options…" sets it beforehand.)
   $effect(() => {
@@ -228,18 +238,20 @@
   /** Why the sponsor choice can't be used for this download, or null. Kept as chosen
    *  for the next video either way, as it's remembered like the other extras. */
   const sponsorBlocked = $derived(
-    trimOn
-      ? "Off while trimming (the segments' times are for the whole video)"
-      : video && video.extractor !== "Youtube"
-        ? "Only for YouTube videos"
-        : null,
+    live
+      ? "Not for a live recording (no segments are marked yet)"
+      : trimOn
+        ? "Off while trimming (the segments' times are for the whole video)"
+        : video && video.extractor !== "Youtube"
+          ? "Only for YouTube videos"
+          : null,
   );
 
   const summary = $derived.by(() => {
     const parts: string[] = [];
     if (options.trim) parts.push(`Trim ${trimText(options.trim)}`);
     if (canSplit && options.splitChapters) parts.push("By chapter");
-    if (!audio && !trimOn && options.subtitleLangs.length) {
+    if (!audio && !trimOn && !live && options.subtitleLangs.length) {
       parts.push(`Subtitles ${options.subtitleLangs.join(", ")}${options.subtitleFiles ? " + .srt" : ""}`);
     }
     if (!sponsorBlocked && options.sponsorBlock !== "off") {
@@ -293,11 +305,13 @@
     <div id="{id}-extras" class="groups">
       <div class="group">
         <label class="check">
-          <input type="checkbox" bind:checked={trimOn} disabled={!allowTrim} />
+          <input type="checkbox" bind:checked={trimOn} disabled={!allowTrim || live} />
           <Icon name="scissors" size={15} />
           <span>Trim to a time range</span>
         </label>
-        {#if !allowTrim}
+        {#if live}
+          <p class="sub muted">A recording keeps the stream from when it starts until it ends or you stop it.</p>
+        {:else if !allowTrim}
           <p class="sub muted">A time range can be set when downloading one video at a time.</p>
         {:else if trimOn}
           <div class="trim sub">

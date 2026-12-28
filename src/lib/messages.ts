@@ -134,7 +134,10 @@ const errorText: Record<Exclude<ErrorCode, "botCheck">, ErrorText> = {
     title: "Couldn't connect through the proxy",
     hint: "Check the proxy address in Settings › Network & cookies, or remove it if you don't use one.",
   },
-  liveNotSupported: { title: "Live streams and premieres that haven't started aren't supported yet" },
+  liveNotSupported: {
+    title: "This stream or premiere hasn't started yet",
+    hint: "Open its link on its own to record it when it starts.",
+  },
   forbidden: {
     title: "The server refused the download (403)",
     hint: "Try again. If it keeps failing, update yt-dlp.",
@@ -177,6 +180,7 @@ export const stageText: Record<Stage, string> = {
   downloadingVideo: "Downloading video",
   downloadingAudio: "Downloading audio",
   downloading: "Downloading",
+  recording: "Recording",
   processing: "Processing",
   finalizing: "Moving to folder",
 };
@@ -397,6 +401,12 @@ export function heightShort(height: number): string {
 /** Live now, not started yet, or just ended and still processing: nothing to download yet. */
 export function isLiveStatus(status: string | null | undefined): boolean {
   return status === "is_live" || status === "is_upcoming" || status === "post_live";
+}
+
+/** Live now or not started yet: it can be recorded (just ended: not until the site
+ *  has its video ready). */
+export function canRecord(status: string | null | undefined): boolean {
+  return status === "is_live" || status === "is_upcoming";
 }
 
 export const toolText: Record<Tool, { name: string; role: string }> = {

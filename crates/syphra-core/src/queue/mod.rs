@@ -73,6 +73,20 @@ struct State {
 struct Live {
     stop: StopSignal,
     progress: Option<ProgressSnapshot>,
+    /// A live recording: it runs beside the downloads, in no slot.
+    recording: bool,
+}
+
+impl Live {
+    /// A live recording that holds something by now (one still waiting for its
+    /// stream to start doesn't).
+    fn has_recorded(&self) -> bool {
+        self.recording
+            && self
+                .progress
+                .as_ref()
+                .is_some_and(|p| p.recorded_secs.is_some())
+    }
 }
 
 impl State {
@@ -212,25 +226,44 @@ impl JobManager {
         self.lock().live.len()
     }
 
+    /// Live recordings under way (not those still waiting for their stream).
+    pub fn recording_count(&self) -> usize {
+        self.lock()
+            .live
+            .values()
+            .filter(|l| l.has_recorded())
+            .count()
+    }
+
     pub fn activity(&self) -> Activity {
         let state = self.lock();
         let percents: Vec<f64> = state
             .live
             .values()
+            .filter(|live| !live.recording)
             .filter_map(|live| live.progress.as_ref()?.percent)
             .collect();
         Activity {
             running: state.live.len(),
+            recordings: state.live.values().filter(|l| l.recording).count(),
             percent: (!percents.is_empty())
                 .then(|| percents.iter().sum::<f64>() / percents.len() as f64),
         }
     }
 
-    /// Nothing is downloading and nothing waits in the queue.
+    /// Nothing is downloading or recording, and nothing waits in the queue.
     pub fn is_idle(&self) -> bool {
         // Under the state lock: the scheduler moves jobs from queued to running under it.
         let state = self.lock();
         state.live.is_empty() && matches!(self.inner.store.next_queued(), Ok(None))
+    }
+
+    /// Like [`Self::is_idle`], but live recordings may still be going: they can
+    /// last for hours.
+    pub fn downloads_idle(&self) -> bool {
+        let state = self.lock();
+        state.live.values().all(|l| l.recording)
+            && matches!(self.inner.store.next_queued_of(false), Ok(None))
     }
 
     /// Add downloads to the queue, in order.
@@ -280,6 +313,12 @@ impl JobManager {
     pub fn pause(&self, id: &str) -> Result<(), SyphraError> {
         self.update(id, |state, job| {
             if let Some(live) = state.live.get(id) {
+                if live.has_recorded() {
+                    // A stream can't be picked up where it was.
+                    return Err(SyphraError::invalid_state(
+                        "a live recording can't pause: stop it to save what it has",
+                    ));
+                }
                 live.stop.stop(StopReason::Pause); // the worker records the result
                 return Ok(false);
             }
@@ -294,6 +333,21 @@ impl JobManager {
                 )),
             }
         })
+    }
+
+    /// End a live recording and save what it holds. yt-dlp finishes the file as
+    /// it would at the end of the stream; the worker records the result.
+    pub fn stop_recording(&self, id: &str) -> Result<(), SyphraError> {
+        let state = self.lock();
+        match state.live.get(id) {
+            Some(live) if live.recording => {
+                live.stop.stop(StopReason::Finish);
+                Ok(())
+            }
+            _ => Err(SyphraError::invalid_state(
+                "this isn't a live recording under way",
+            )),
+        }
     }
 
     pub fn resume(&self, id: &str) -> Result<(), SyphraError> {
@@ -522,20 +576,28 @@ impl JobManager {
     }
 
     /// App exit: stop scheduling and pause running jobs, keeping their partial
-    /// files so they continue next time. Synchronous: the process is about to end.
+    /// files so they continue next time. Live recordings are ended and saved
+    /// instead: a stream can't be picked up where it was. Synchronous: the
+    /// process is about to end.
     pub fn shutdown(&self) {
         let mut state = self.lock();
         state.shutting_down = true;
         let now = now_ms();
+        let mut paused = Vec::new();
         for (id, live) in &state.live {
+            if live.has_recorded() {
+                live.stop.stop(StopReason::Finish);
+                continue;
+            }
             live.stop.stop(StopReason::Pause);
+            paused.push(id.clone());
             if let Ok(Some(mut job)) = self.inner.store.get_job(id) {
                 job.status = JobStatus::Paused;
                 job.updated_at = now;
                 let _ = self.inner.store.save_job(&job);
             }
         }
-        state.paused_for_exit = state.live.keys().cloned().collect();
+        state.paused_for_exit = paused;
     }
 
     /// The exit [`shutdown`](Self::shutdown) made ready for didn't come, as when
@@ -629,15 +691,17 @@ mod tests {
     use super::*;
     use crate::{
         job::{CompletedInfo, JobOutcome},
-        options::DownloadOptions,
+        options::{DownloadOptions, LiveRecording},
         store::SavedFiles,
+        ytdlp::progress::Stage,
     };
     use std::{
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
 
-    /// Behaviour by title: "ok" completes, "fail" fails, anything else runs until stopped.
+    /// Behaviour by title: "ok" completes, "fail" fails, anything else runs until
+    /// stopped. "rec" records something first, and a finish saves it.
     #[derive(Default)]
     struct FakeRunner {
         running: Arc<AtomicUsize>,
@@ -665,9 +729,26 @@ mod tests {
                         })
                     }
                     "fail" => JobOutcome::Failed(SyphraError::new(ErrorCode::Network, "boom")),
-                    _ => {
+                    title => {
+                        if title == "rec" {
+                            (ctx.progress)(ProgressSnapshot {
+                                stage: Stage::Recording,
+                                recorded_secs: Some(5.0),
+                                ..ProgressSnapshot::queued()
+                            });
+                        }
                         ctx.stop.stopped().await;
-                        ctx.stop.outcome()
+                        match ctx.stop.reason() {
+                            Some(StopReason::Finish) if title == "rec" => {
+                                JobOutcome::Completed(CompletedInfo {
+                                    file_path: "/nowhere/rec.mp4".into(),
+                                    file_name: "rec.mp4".into(),
+                                    size_bytes: Some(1.0),
+                                    saved: SavedFiles::default(),
+                                })
+                            }
+                            _ => ctx.stop.outcome(),
+                        }
                     }
                 };
                 running.fetch_sub(1, Ordering::SeqCst);
@@ -733,6 +814,86 @@ mod tests {
             use_cookies: false,
             info_json: None,
         }
+    }
+
+    fn live_job(title: &str) -> NewJob {
+        let mut job = new_job(title);
+        job.options.live = Some(LiveRecording {
+            starts_at: (title == "wait").then_some(4.1e12),
+        });
+        job
+    }
+
+    fn ids(jobs: Vec<JobRecord>) -> Vec<String> {
+        jobs.into_iter().map(|j| j.id).collect()
+    }
+
+    #[tokio::test]
+    async fn recordings_run_beside_downloads_and_save_when_stopped() {
+        let (m, _updates, finishes, _max, _tmp) = setup_full(1);
+        let ids = ids(m
+            .enqueue(vec![
+                new_job("a"),
+                new_job("b"),
+                live_job("rec"),
+                live_job("wait"),
+            ])
+            .unwrap());
+        // One slot: "a" downloads and "b" waits, while both recordings start.
+        wait_for(|| m.running_count() == 3 && m.recording_count() == 1).await;
+        assert_eq!(status(&m, &ids[1]), JobStatus::Queued);
+        assert_eq!(m.activity().recordings, 2);
+        assert!(!m.is_idle() && !m.downloads_idle());
+
+        // Pausing everything leaves the recording going; the one still waiting
+        // for its stream pauses like a download.
+        m.pause_all().unwrap();
+        wait_for(|| {
+            status(&m, &ids[3]) == JobStatus::Paused && status(&m, &ids[0]) == JobStatus::Paused
+        })
+        .await;
+        assert_eq!(status(&m, &ids[2]), JobStatus::Running);
+        assert!(m.pause(&ids[2]).is_err());
+        assert!(
+            m.stop_recording(&ids[0]).is_err(),
+            "a download isn't a recording"
+        );
+
+        // Only the recording goes on: downloads are done, for the notification.
+        m.cancel(&ids[1]).await.unwrap();
+        wait_for(|| m.downloads_idle()).await;
+        assert!(!m.is_idle());
+
+        m.stop_recording(&ids[2]).unwrap();
+        wait_for(|| status(&m, &ids[2]) == JobStatus::Completed).await;
+        assert!(
+            finishes
+                .lock()
+                .unwrap()
+                .contains(&(ids[2].clone(), JobStatus::Completed))
+        );
+        assert!(m.stop_recording(&ids[2]).is_err(), "saved already");
+    }
+
+    #[tokio::test]
+    async fn closing_saves_recordings_and_pauses_the_rest() {
+        let (m, _updates, _finishes, _max, _tmp) = setup_full(2);
+        let ids = ids(m
+            .enqueue(vec![live_job("rec"), live_job("wait"), new_job("a")])
+            .unwrap());
+        wait_for(|| m.running_count() == 3 && m.recording_count() == 1).await;
+        m.shutdown();
+        wait_for(|| m.running_count() == 0).await;
+        assert_eq!(status(&m, &ids[0]), JobStatus::Completed);
+        assert_eq!(status(&m, &ids[1]), JobStatus::Paused);
+        assert_eq!(status(&m, &ids[2]), JobStatus::Paused);
+        // Not closing after all: what was paused goes on; the recording stays saved.
+        m.reopen();
+        wait_for(|| {
+            status(&m, &ids[1]) == JobStatus::Running && status(&m, &ids[2]) == JobStatus::Running
+        })
+        .await;
+        assert_eq!(status(&m, &ids[0]), JobStatus::Completed);
     }
 
     fn status(m: &JobManager, id: &str) -> JobStatus {
@@ -830,6 +991,7 @@ mod tests {
             m.activity(),
             Activity {
                 running: 1,
+                recordings: 0,
                 percent: None
             }
         );

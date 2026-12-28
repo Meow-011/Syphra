@@ -69,6 +69,8 @@ export const api = {
   pauseJob: (id: string) => invoke<void>("pause_job", { id }),
   resumeJob: (id: string) => invoke<void>("resume_job", { id }),
   cancelJob: (id: string) => invoke<void>("cancel_job", { id }),
+  /** End a live recording and save what it holds. */
+  stopRecording: (id: string) => invoke<void>("stop_recording", { id }),
   retryJob: (id: string) => invoke<void>("retry_job", { id }),
   /** Resolves with how many failed downloads went back into the queue. */
   retryFailed: () => invoke<number>("retry_failed"),

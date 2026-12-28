@@ -120,6 +120,7 @@
           bind:trimError={compose.trimError}
           video={compose.video}
           allowTrim={!compose.playlist && !batch.active}
+          live={compose.isLive}
         />
       {/key}
     </div>

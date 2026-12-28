@@ -45,7 +45,10 @@ yt-dlp's own message.
 | **"That link isn't valid"** | Only part of the link was pasted, or it isn't a web link | Copy the whole link again. It must start with `http://` or `https://` |
 | **"This link isn't supported"** | yt-dlp doesn't recognize the page, or doesn't know the site yet | Use the link of the video page itself rather than a search or home page. Updating yt-dlp in Settings › Tools may add support |
 | **"This video isn't available"** | It was removed or made private, or the link is wrong | Check the link in your browser |
-| **"Live streams and premieres that haven't started aren't supported yet"** | Syphra doesn't record live streams yet | Try again once the stream has ended and the recording is up |
+| **"This stream or premiere hasn't started yet"** | It was added in a list of links, or downloaded again, before it started | Open its link on its own and press **Record when it starts** |
+| **"The stream just ended. Its video will be ready soon"** | The site is still making the video of a stream that ended | Open the link again in a while |
+| **"Recording needs an http:// proxy"** | FFmpeg does the recording, and works only through `http://` proxies | Switch to an `http://` proxy in Settings › Network & cookies, or remove the proxy |
+| **A recording was saved as a `.ts` file** | It was cut off before it could be finished: the connection dropped, or Syphra was closed in a way it couldn't wait for | The file holds what was recorded. VLC and most other players open it |
 | **Some videos in a playlist are grayed out** | They're private, removed or blocked | They can't be selected. The rest of the playlist downloads normally |
 
 ## Downloads

@@ -96,6 +96,21 @@ Fetching a playlist link lists its videos instead.
 
 Unavailable videos are grayed out and can't be selected.
 
+## Live streams and premieres
+
+A link to a stream that's live says **Live now**, and one to a premiere or a
+scheduled stream says when it starts.
+
+1. Choose the format as for any video. Trimming, subtitles and SponsorBlock
+   aren't offered for a recording.
+2. Press **Record**, or **Record when it starts**. The recording starts at once
+   in the queue, beside the other downloads. One that hasn't started waits in
+   its row until it does.
+3. Press **Stop** in its row to end the recording, or let it run until the
+   stream ends. Either way, what was recorded is saved in your download folder.
+
+A recording can't pause. Closing Syphra stops it and saves it.
+
 ## Following the queue
 
 The queue on the right lists running downloads first, then waiting ones in the
@@ -104,6 +119,7 @@ order they'll start, then paused ones, then finished downloads grouped by day.
 | In a row | What it does |
 |---|---|
 | **Pause**, **Resume** | Pause a download, or carry on from where it stopped |
+| **Stop** | End a live recording and save it |
 | **Move to top** (the up arrow) | Move a waiting download to the top, so it starts next |
 | **Cancel** (×) | Cancel a download. If part of it is already downloaded, the row asks you to confirm |
 | **Retry** | Try a failed download again |
@@ -158,7 +174,7 @@ longer list.
 - **Nothing is lost.** Closing Syphra pauses running downloads and keeps what
   they've downloaded. They carry on the next time you open Syphra if
   **Resume unfinished downloads automatically** is on, and otherwise wait for
-  you to press Resume.
+  you to press Resume. Live recordings stop and are saved.
 - **While downloads run**, closing the window asks first.
 - **To let them finish**, turn on **Finish downloads in the background** in
   Settings › General. Closing the window then hides Syphra in the notification

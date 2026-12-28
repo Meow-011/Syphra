@@ -51,7 +51,8 @@ flowchart LR
    job is written to the database as queued **before** the window hears about
    it.
 3. **Starting.** The scheduler (`queue/scheduler.rs`) starts jobs as download
-   slots free up, one to three at a time.
+   slots free up, one to three at a time. Live recordings start at once and take
+   no slot.
 4. **Running.** `job.rs` runs one download from start to finish. yt-dlp works in
    the job's own folder (`jobs/<id>/` in the app data folder), reusing the JSON
    from step 1 with `--load-info-json` instead of asking the site again. Its
@@ -160,7 +161,7 @@ crates/syphra-core/       The engine, not tied to the window
   src/settings.rs           The app's settings and their defaults
   src/error.rs              Error codes the window explains in plain words
   src/ytdlp/args.rs         Builds yt-dlp's command line
-  src/ytdlp/progress.rs     Reads progress lines and combines video and audio into one percentage
+  src/ytdlp/progress.rs     Reads progress lines and combines video and audio into one percentage, and FFmpeg's time and size for a live recording
   src/ytdlp/errors.rs       Turns yt-dlp's messages into error codes
   src/ytdlp/metadata.rs     Reads `yt-dlp -J` output: videos, playlists, numbers, chapters, songs, replay graph
   src/ytdlp/estimate.rs     Estimates file sizes, and what each format will contain
@@ -168,10 +169,11 @@ crates/syphra-core/       The engine, not tied to the window
   src/ytdlp/json.rs         Runs yt-dlp for JSON, and reads fields flexibly, since every site fills them differently
   src/url.rs                Checks links, and finds them in pasted or dropped text
   src/fsutil.rs             Moves files into place, renames on clashes, removes job folders
-  src/process.rs            Runs child processes without console windows, and can end the whole process tree
+  src/process.rs            Runs child processes without console windows, can end the whole process tree, and sends Ctrl+C to end a live recording
   src/sync.rs, time.rs      Lock helpers, and date arithmetic in UTC without a date library
   examples/cli.rs           A command-line tool for trying the engine without the window
 src-tauri/                The Tauri shell
+  src/main.rs               Starts the app, or, given a process id, only sends that process Ctrl+C (how a live recording ends on Windows)
   src/commands/             The commands the window calls: settings, tools, looking up links, jobs, system windows
   src/state.rs              State shared by all commands
   src/secrets.rs            The system's keychain, for the proxy's password

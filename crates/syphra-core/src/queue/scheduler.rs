@@ -28,34 +28,43 @@ impl JobManager {
             if state.shutting_down {
                 return;
             }
-            while state.live.len() < state.limit {
-                let mut job = match self.inner.store.next_queued() {
-                    Ok(Some(job)) => job,
-                    Ok(None) => break,
-                    Err(e) => {
-                        tracing::error!(error = %e, "cannot read the queue");
+            // Live recordings start at once and take no slot: a stream doesn't
+            // wait its turn.
+            let mut downloads = state.live.values().filter(|l| !l.recording).count();
+            for recordings in [true, false] {
+                while recordings || downloads < state.limit {
+                    let mut job = match self.inner.store.next_queued_of(recordings) {
+                        Ok(Some(job)) => job,
+                        Ok(None) => break,
+                        Err(e) => {
+                            tracing::error!(error = %e, "cannot read the queue");
+                            break;
+                        }
+                    };
+                    job.status = JobStatus::Running;
+                    job.updated_at = now_ms();
+                    job.error = None;
+                    if let Err(e) = self.inner.store.save_job(&job) {
+                        tracing::error!(error = %e, "cannot start a queued job");
                         break;
                     }
-                };
-                job.status = JobStatus::Running;
-                job.updated_at = now_ms();
-                job.error = None;
-                if let Err(e) = self.inner.store.save_job(&job) {
-                    tracing::error!(error = %e, "cannot start a queued job");
-                    break;
+                    let stop = StopSignal::new();
+                    // Registered before its folder exists, so folder cleanup never races it.
+                    state.live.insert(
+                        job.id.clone(),
+                        Live {
+                            stop: stop.clone(),
+                            progress: None,
+                            recording: recordings,
+                        },
+                    );
+                    if !recordings {
+                        downloads += 1;
+                    }
+                    let progress = state.paused_at.remove(&job.id);
+                    let info_json = state.prefetched.remove(&job.id);
+                    started.push((job, stop, info_json, progress));
                 }
-                let stop = StopSignal::new();
-                // Registered before its folder exists, so folder cleanup never races it.
-                state.live.insert(
-                    job.id.clone(),
-                    Live {
-                        stop: stop.clone(),
-                        progress: None,
-                    },
-                );
-                let progress = state.paused_at.remove(&job.id);
-                let info_json = state.prefetched.remove(&job.id);
-                started.push((job, stop, info_json, progress));
             }
         }
         for (job, stop, info_json, progress) in started {

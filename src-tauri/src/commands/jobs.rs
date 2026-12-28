@@ -65,6 +65,12 @@ pub async fn pause_job(state: State<'_, AppState>, id: String) -> CmdResult<()> 
     state.manager.pause(&id)
 }
 
+/// End a live recording and save what it holds.
+#[tauri::command]
+pub async fn stop_recording(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.manager.stop_recording(&id)
+}
+
 #[tauri::command]
 pub async fn resume_job(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     state.manager.resume(&id)

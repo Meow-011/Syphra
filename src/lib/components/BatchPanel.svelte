@@ -18,7 +18,7 @@
     queued: { text: "Queued", icon: "check", tone: "ok" },
     failed: { text: "Failed", icon: "alert", tone: "bad" },
     playlist: { text: "Playlist", icon: "list", tone: "muted" },
-    live: { text: "Live · skipped", icon: "info", tone: "muted" },
+    live: { text: "Live · open it on its own to record it", icon: "info", tone: "muted" },
   };
 </script>
 

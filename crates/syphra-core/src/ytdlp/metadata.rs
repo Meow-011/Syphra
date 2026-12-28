@@ -40,6 +40,9 @@ pub struct VideoInfo {
     pub extractor: String,
     /// yt-dlp `live_status`: not_live, is_live, is_upcoming, was_live, post_live.
     pub live_status: Option<String>,
+    /// When a stream or premiere that hasn't started is due to, in milliseconds
+    /// since the Unix epoch, as the site said.
+    pub starts_at: Option<f64>,
     /// Highest resolution available (see `heights`).
     pub max_height: Option<u32>,
     /// Distinct resolutions on offer, highest first. Measured on the shorter side, as
@@ -395,6 +398,7 @@ fn parse_video(v: &Value) -> VideoInfo {
             .or_else(|| text(v, "original_url"))
             .unwrap_or_default(),
         extractor,
+        starts_at: starts_at(v, live_status.as_deref()),
         live_status,
         max_height: heights.first().copied(),
         heights,
@@ -432,6 +436,16 @@ fn parse_video(v: &Value) -> VideoInfo {
         heatmap: heatmap(v),
         id,
     }
+}
+
+/// When a stream that hasn't started is due to: `release_timestamp` (seconds),
+/// as milliseconds. Nothing once it's under way or for a video.
+fn starts_at(v: &Value, live_status: Option<&str>) -> Option<f64> {
+    if live_status != Some("is_upcoming") {
+        return None;
+    }
+    let secs = v.get("release_timestamp")?.as_f64()?;
+    (secs.is_finite() && secs > 0.0 && secs < 1e11).then_some(secs * 1000.0)
 }
 
 /// The channel's follower count. On a YouTube video that several channels made
@@ -1017,6 +1031,20 @@ mod tests {
             panic!()
         };
         assert!(info.is_live_like());
+        assert_eq!(info.starts_at, None);
+
+        let upcoming = r#"{"id":"u","title":"Premiere","live_status":"is_upcoming","release_timestamp":1798800000}"#;
+        let ProbeResult::Video(info) = parse_probe(upcoming).unwrap() else {
+            panic!()
+        };
+        assert!(info.is_live_like());
+        assert_eq!(info.starts_at, Some(1_798_800_000_000.0));
+        // Once it's on, the start time is history.
+        let started = upcoming.replace("is_upcoming", "is_live");
+        let ProbeResult::Video(info) = parse_probe(&started).unwrap() else {
+            panic!()
+        };
+        assert_eq!(info.starts_at, None);
     }
 
     #[test]

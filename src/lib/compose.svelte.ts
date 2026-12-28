@@ -13,8 +13,8 @@ import type { JobView } from "./bindings/JobView";
 import type { SyphraError } from "./bindings/SyphraError";
 import { disk } from "./disk.svelte";
 import { isActive, jobs } from "./jobs.svelte";
-import { isLiveStatus, isLongRateLimit, plural } from "./messages";
-import { CLIP_PROXY_ERROR, estimatedBytes, fileNumberWidth, formatSummary } from "./options";
+import { canRecord, isLiveStatus, isLongRateLimit, plural } from "./messages";
+import { CLIP_PROXY_ERROR, estimatedBytes, ffmpegCanUseProxy, fileNumberWidth, formatSummary } from "./options";
 import { shortcut } from "./platform";
 import { settings } from "./settings.svelte";
 import { tools } from "./tools.svelte";
@@ -85,7 +85,10 @@ class ComposeStore {
 
   video = $derived(this.info?.result.kind === "video" ? this.info.result.data : null);
   playlist = $derived(this.info?.result.kind === "playlist" ? this.info.result.data : null);
+  /** Live now, not started yet, or just ended. */
   isLive = $derived(isLiveStatus(this.video?.liveStatus));
+  /** Live now or not started yet: Download records it instead. */
+  isRecording = $derived(canRecord(this.video?.liveStatus));
   /** A YouTube video opened from a playlist: that playlist's own page. */
   playlistUrl = $derived(this.video ? playlistLink(this.fetchedUrl) : null);
   selectedCount = $derived(
@@ -111,7 +114,11 @@ class ComposeStore {
       }
     } else {
       if (!this.info) return this.fetching ? "Fetching details…" : "Couldn't fetch details";
-      if (this.isLive) return "Live streams aren't supported yet";
+      if (this.video?.liveStatus === "post_live") return "The stream just ended. Its video will be ready soon";
+      // FFmpeg records live streams (`ffmpeg_can_use_proxy` in Rust).
+      if (this.isRecording && !ffmpegCanUseProxy(settings.value?.network.proxy)) {
+        return "Recording needs an http:// proxy";
+      }
       if (this.playlist && this.selectedCount === 0) return "Select at least one video";
       if (this.trimError === CLIP_PROXY_ERROR) return "Clips need an http:// proxy";
       if (this.trimError) return "Fix the time range first";
@@ -125,6 +132,7 @@ class ComposeStore {
     if (batch.active) {
       return batch.remaining ? `Download ${batch.remaining} ${plural(batch.remaining, "link")}` : "Download";
     }
+    if (this.isRecording) return this.video?.liveStatus === "is_upcoming" ? "Record when it starts" : "Record";
     return this.playlist ? `Download ${this.selectedCount} ${plural(this.selectedCount, "video")}` : "Download";
   });
 
@@ -244,7 +252,7 @@ class ComposeStore {
   reopen(job: JobRecord): void {
     if (batch.running) return;
     this.open(job.url);
-    const { number: _number, ...options } = $state.snapshot(job.options) as DownloadOptions;
+    const { number: _number, live: _live, ...options } = $state.snapshot(job.options) as DownloadOptions;
     this.options = { ...options, trim: null };
     // The options panel starts again from these (its subtitle box keeps its own text).
     this.optionsKey++;
@@ -255,9 +263,9 @@ class ComposeStore {
    *  with the options shown. Links that come meanwhile wait their turn instead of
    *  replacing this one, also while a bot check is tried again (fetchInfo). The
    *  details stay open instead when the link isn't a video that can go straight to
-   *  the queue: a playlist (to choose its videos), an error, a live stream, a video
-   *  in the queue or downloaded before, or anything else the Download button can't
-   *  do yet. The column says why. */
+   *  the queue: a playlist (to choose its videos), an error, a live stream (recording
+   *  one is asked for with its own button), a video in the queue or downloaded
+   *  before, or anything else the Download button can't do yet. The column says why. */
   async quickDownload(link: string): Promise<void> {
     if (this.#quickBusy) {
       if (!this.#quickLinks.includes(link)) this.#quickLinks.push(link);
@@ -272,7 +280,7 @@ class ComposeStore {
         const seq = this.#seq;
         await fetched;
         await this.#previousCheck;
-        if (seq !== this.#seq || !this.video || this.previous || this.blockReason) break;
+        if (seq !== this.#seq || !this.video || this.isLive || this.previous || this.blockReason) break;
         if (!settings.value?.consentAccepted) {
           // The rights reminder first; the download follows when it's accepted.
           this.requestDownload();
@@ -530,8 +538,10 @@ function downloadRequests(
   const common = { destDir, useCookies: info.usedCookies };
   if (info.result.kind === "video") {
     const video = info.result.data;
+    // A live stream is recorded whole, and has no chapters yet.
+    const live = canRecord(video.liveStatus) ? { startsAt: video.startsAt } : null;
     // Split only what has chapters to split by (the box is hidden otherwise).
-    const splitChapters = options.splitChapters && video.chapters.length > 1;
+    const splitChapters = !live && options.splitChapters && video.chapters.length > 1;
     return [
       {
         url: video.webpageUrl,
@@ -539,7 +549,7 @@ function downloadRequests(
         title: video.title,
         thumbnail: video.thumbnail,
         probeId: info.probeId,
-        options: { ...options, splitChapters },
+        options: { ...options, splitChapters, ...(live ? { trim: null, live } : {}) },
         ...common,
       },
     ];

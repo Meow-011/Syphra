@@ -33,12 +33,15 @@ use crate::{
     ytdlp::{
         self,
         args::{JobPaths, Source},
-        progress::{OutputLine, ProgressSnapshot, ProgressTracker, Stage},
+        progress::{OutputLine, ProgressSnapshot, ProgressTracker, RecordingLine, Stage},
     },
 };
 
 /// Trailing stderr lines kept for error reports.
 const STDERR_KEEP: usize = 200;
+/// How long FFmpeg may take to stop recording after Ctrl+C before the recording
+/// is cut off and saved as it is.
+const RECORDING_END_WAIT: Duration = Duration::from_secs(20);
 /// Saved metadata is reused for this long (YouTube stream links last about 6 h).
 pub const INFO_JSON_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
@@ -66,19 +69,25 @@ pub enum JobOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {
     Pause,
+    /// End a live recording and save what it holds.
+    Finish,
     Cancel,
 }
 
-/// Asks a running job to stop. A cancel wins over a pause sent before it.
+/// Asks a running job to stop. A cancel wins over a pause or finish sent before
+/// it, and a finish over a pause.
 #[derive(Debug, Clone, Default)]
 pub struct StopSignal {
     token: CancellationToken,
+    /// Cancelled by a cancel only: it still reaches a recording that is saving.
+    cancel: CancellationToken,
     reason: Arc<AtomicU8>,
 }
 
 impl StopSignal {
     const PAUSE: u8 = 1;
-    const CANCEL: u8 = 2;
+    const FINISH: u8 = 2;
+    const CANCEL: u8 = 3;
 
     pub fn new() -> Self {
         Self::default()
@@ -87,15 +96,20 @@ impl StopSignal {
     pub fn stop(&self, reason: StopReason) {
         let code = match reason {
             StopReason::Pause => Self::PAUSE,
+            StopReason::Finish => Self::FINISH,
             StopReason::Cancel => Self::CANCEL,
         };
         self.reason.fetch_max(code, Ordering::SeqCst);
+        if reason == StopReason::Cancel {
+            self.cancel.cancel();
+        }
         self.token.cancel();
     }
 
     pub fn reason(&self) -> Option<StopReason> {
         match self.reason.load(Ordering::SeqCst) {
             Self::PAUSE => Some(StopReason::Pause),
+            Self::FINISH => Some(StopReason::Finish),
             Self::CANCEL => Some(StopReason::Cancel),
             _ => None,
         }
@@ -105,7 +119,12 @@ impl StopSignal {
         self.token.cancelled().await;
     }
 
-    /// How a job stopped by this signal ends: paused, or else cancelled.
+    async fn cancelled(&self) {
+        self.cancel.cancelled().await;
+    }
+
+    /// How a job stopped by this signal ends: paused, or else cancelled (a
+    /// recording asked to finish before it recorded anything has nothing to save).
     pub fn outcome(&self) -> JobOutcome {
         match self.reason() {
             Some(StopReason::Pause) => JobOutcome::Paused,
@@ -189,6 +208,12 @@ async fn run_in_dir(
             "clips are cut by FFmpeg, which can only use an http:// proxy: download the whole video, or switch to an http:// proxy",
         ));
     }
+    // FFmpeg records live streams too.
+    if spec.options.is_live() && !spec.network.ffmpeg_can_use_proxy() {
+        return JobOutcome::Failed(SyphraError::invalid_options(
+            "live streams are recorded by FFmpeg, which can only use an http:// proxy: switch to an http:// proxy to record one",
+        ));
+    }
     if let Err(e) = tokio::fs::create_dir_all(spec.dest_dir).await {
         return JobOutcome::Failed(SyphraError::io("cannot create the destination folder", e));
     }
@@ -221,9 +246,15 @@ async fn run_in_dir(
         None => is_fresh(&info_path).await,
     };
 
+    if spec.options.is_live() {
+        attempt.keep_earlier_recording().await;
+    }
+
     let mut use_cookies = spec.network.cookies_upfront(spec.use_cookies);
     let mut sources = Vec::with_capacity(2);
-    if have_info {
+    // A live stream's links change as it goes, and one waiting to start has none
+    // yet: a recording always looks it up afresh.
+    if have_info && !spec.options.is_live() {
         sources.push(Source::InfoJson(&info_path));
     }
     sources.push(Source::Url(&url));
@@ -338,22 +369,57 @@ impl Attempt<'_> {
     }
 
     /// Read yt-dlp's output until both pipes close, sending progress. A stop kills
-    /// it and ends the attempt with the stop's outcome instead.
+    /// it and ends the attempt with the stop's outcome instead. A recording asked
+    /// to finish gets Ctrl+C instead, and is followed while yt-dlp saves it.
     async fn follow(&self, child: &mut Child) -> Result<Output, JobOutcome> {
         let mut tracker = ProgressTracker::new();
         let mut throttle = Throttle::default();
         let mut stderr_tail: VecDeque<String> = VecDeque::with_capacity(STDERR_KEEP);
         let mut final_path: Option<PathBuf> = None;
         let mut height: Option<u32> = None;
+        // When the recording must have stopped by, once asked to.
+        let mut ending: Option<tokio::time::Instant> = None;
+        let mut recording_ended = false;
         (self.emit)(tracker.snapshot());
 
         loop {
+            let deadline = ending.filter(|_| !recording_ended);
             tokio::select! {
                 biased;
-                () = self.stop.stopped() => {
+                () = self.stop.stopped(), if ending.is_none() => {
+                    if self.stop.reason() == Some(StopReason::Finish) && tracker.is_recording() {
+                        if recording_ended || tracker.stage() != Stage::Recording {
+                            // Being saved already: Ctrl+C would cut that short.
+                            ending = Some(tokio::time::Instant::now());
+                            recording_ended = true;
+                            continue;
+                        }
+                        match child.interrupt().await {
+                            Ok(()) => {
+                                tracing::info!(job = self.spec.job_id, "ending the recording");
+                                ending = Some(tokio::time::Instant::now() + RECORDING_END_WAIT);
+                                tracker.set_saving();
+                                (self.emit)(tracker.snapshot());
+                                continue;
+                            }
+                            Err(e) => {
+                                tracing::warn!(job = self.spec.job_id, error = %e, "could not end the recording; saving it as it is");
+                                return Err(self.cut_recording(child).await);
+                            }
+                        }
+                    }
                     let _ = child.kill();
                     let _ = child.wait().await;
                     return Err(self.stop.outcome());
+                }
+                () = self.stop.cancelled(), if ending.is_some() => {
+                    let _ = child.kill();
+                    let _ = child.wait().await;
+                    return Err(JobOutcome::Cancelled);
+                }
+                () = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {
+                    tracing::warn!(job = self.spec.job_id, "the recording didn't stop; saving it as it is");
+                    return Err(self.cut_recording(child).await);
                 }
                 line = child.lines.recv() => {
                     let Some(line) = line else { break };
@@ -361,6 +427,14 @@ impl Attempt<'_> {
                         StreamLine::Stdout(t) => (t, false),
                         StreamLine::Stderr(t) => (t, true),
                     };
+                    if !from_stderr && let Some(line) = ytdlp::progress::parse_recording(&text) {
+                        recording_ended |= line == RecordingLine::Ended;
+                        tracker.on_recording(line);
+                        if throttle.ready(tracker.stage()) {
+                            (self.emit)(tracker.snapshot());
+                        }
+                        continue;
+                    }
                     match ytdlp::progress::parse_line(&text) {
                         OutputLine::Download(tick) => tracker.on_tick(tick),
                         OutputLine::Postprocess { name, status } => tracker.on_postprocess(name, &status),
@@ -416,7 +490,16 @@ impl Attempt<'_> {
         };
         let stderr: Vec<String> = stderr_tail.into();
         if !status.success() {
-            return JobOutcome::Failed(ytdlp::errors::classify(&stderr, status.code()));
+            let error = ytdlp::errors::classify(&stderr, status.code());
+            if tracker.is_recording() {
+                // Cut off (the stream or the connection failed) or a step after
+                // it failed: what was recorded is still worth keeping.
+                tracing::warn!(job = self.spec.job_id, code = ?error.code, message = %error.message, "the recording ended with an error; saving what it holds");
+                if let saved @ JobOutcome::Completed(_) = self.save_recording_as_is().await {
+                    return saved;
+                }
+            }
+            return JobOutcome::Failed(error);
         }
 
         let main = final_path
@@ -426,7 +509,7 @@ impl Attempt<'_> {
             return JobOutcome::Failed(
                 SyphraError::new(
                     ErrorCode::Unknown,
-                    "yt-dlp finished without producing a file (live streams are skipped)",
+                    "yt-dlp finished without saving a file (a download skips a stream that's live: add it again on its own to record it)",
                 )
                 .with_detail(stderr.join("\n")),
             );
@@ -448,7 +531,69 @@ impl Attempt<'_> {
 
         tracker.set_finalizing();
         (self.emit)(tracker.snapshot());
-        match fsutil::place_download(&files, self.spec.dest_dir).await {
+        // An audio preset can fall back to a stream with video and keep only its
+        // sound.
+        self.place(&files, height.filter(|_| !options.preset.is_audio_only()))
+            .await
+    }
+
+    /// A recording that started over (Syphra was closed without saving it, or
+    /// the computer turned off) finds what its first run recorded: that is saved
+    /// as a file of its own, as it is, before FFmpeg writes over it.
+    async fn keep_earlier_recording(&self) {
+        if recording_left_behind(&[self.paths.temp_dir, self.paths.out_dir]).is_none() {
+            return;
+        }
+        match self.save_recording_as_is().await {
+            JobOutcome::Completed(info) => {
+                tracing::info!(job = self.spec.job_id, file = %info.file_path, "saved what the recording's earlier run recorded");
+            }
+            JobOutcome::Failed(e) => {
+                tracing::warn!(job = self.spec.job_id, error = %e.message, "could not save what the recording's earlier run recorded");
+            }
+            _ => {}
+        }
+    }
+
+    /// The recording couldn't be ended the usual way: stop yt-dlp and save what
+    /// FFmpeg wrote so far as it is.
+    async fn cut_recording(&self, child: &mut Child) -> JobOutcome {
+        let _ = child.kill();
+        let _ = child.wait().await;
+        self.save_recording_as_is().await
+    }
+
+    /// Save the recording yt-dlp left behind without its last steps: the `.part`
+    /// FFmpeg was writing (an MPEG-TS stream every player reads, so named `.ts`),
+    /// or the file it had become. The cover and details may be missing from it.
+    async fn save_recording_as_is(&self) -> JobOutcome {
+        let Some(found) = recording_left_behind(&[self.paths.temp_dir, self.paths.out_dir]) else {
+            return JobOutcome::Failed(SyphraError::new(
+                ErrorCode::Unknown,
+                "the recording left no file to save",
+            ));
+        };
+        let main = match as_transport_stream(&found) {
+            Some(ts) => match tokio::fs::rename(&found, &ts).await {
+                Ok(()) => ts,
+                Err(e) => {
+                    return JobOutcome::Failed(SyphraError::io("could not save the recording", e));
+                }
+            },
+            None => found,
+        };
+        tracing::info!(job = self.spec.job_id, file = %main.display(), "saving the recording as it is");
+        let files = fsutil::DownloadFiles {
+            main,
+            chapters_dir: None,
+            sidecars: Vec::new(),
+        };
+        self.place(&files, None).await
+    }
+
+    /// Move what was made into the destination folder.
+    async fn place(&self, files: &fsutil::DownloadFiles, height: Option<u32>) -> JobOutcome {
+        match fsutil::place_download(files, self.spec.dest_dir).await {
             Ok(placed) => JobOutcome::Completed(CompletedInfo {
                 file_name: placed
                     .path
@@ -459,9 +604,7 @@ impl Attempt<'_> {
                 size_bytes: (placed.bytes > 0).then_some(placed.bytes as f64),
                 saved: SavedFiles {
                     renamed: placed.renamed,
-                    // An audio preset can fall back to a stream with video and
-                    // keep only its sound.
-                    height: height.filter(|_| !options.preset.is_audio_only()),
+                    height,
                     chapters: placed.chapters,
                     subtitle_files: placed.subtitle_files,
                     thumbnail_file: placed.thumbnail_file,
@@ -473,6 +616,34 @@ impl Attempt<'_> {
             )),
         }
     }
+}
+
+/// The biggest media file, or `.part` of one, directly inside these folders: a
+/// recording yt-dlp didn't get to finish.
+fn recording_left_behind(dirs: &[&Path]) -> Option<PathBuf> {
+    dirs.iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            let meta = entry.metadata().ok()?;
+            let media = fsutil::is_media_file(&path) || as_transport_stream(&path).is_some();
+            (meta.is_file() && media && meta.len() > 0).then_some((meta.len(), path))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, path)| path)
+}
+
+/// `v.mp4.part` → `v.ts`: what FFmpeg writes while it records is MPEG-TS,
+/// whatever the name it will get.
+fn as_transport_stream(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let finished = Path::new(name.strip_suffix(".part")?);
+    if !fsutil::is_media_file(finished) {
+        return None;
+    }
+    Some(path.with_file_name(finished.with_extension("ts")))
 }
 
 #[derive(Default)]
@@ -511,5 +682,46 @@ mod tests {
         assert_eq!(s.reason(), Some(StopReason::Cancel));
         s.stop(StopReason::Pause);
         assert_eq!(s.reason(), Some(StopReason::Cancel));
+    }
+
+    #[tokio::test]
+    async fn a_finish_can_still_be_cancelled() {
+        let s = StopSignal::new();
+        s.stop(StopReason::Pause);
+        s.stop(StopReason::Finish);
+        assert_eq!(s.reason(), Some(StopReason::Finish));
+        s.stop(StopReason::Pause);
+        assert_eq!(s.reason(), Some(StopReason::Finish));
+        // Nothing recorded yet: there's nothing to save.
+        assert!(matches!(s.outcome(), JobOutcome::Cancelled));
+        let cancelled = tokio::time::timeout(Duration::from_millis(20), s.cancelled()).await;
+        assert!(cancelled.is_err(), "a finish isn't a cancel");
+        s.stop(StopReason::Cancel);
+        s.cancelled().await;
+        assert_eq!(s.reason(), Some(StopReason::Cancel));
+    }
+
+    #[test]
+    fn a_cut_off_recording_is_saved_as_mpeg_ts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tmp, out) = (dir.path().join("tmp"), dir.path().join("out"));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        assert_eq!(recording_left_behind(&[&tmp, &out]), None);
+        std::fs::write(tmp.join("Ep. 3 [x].mp4.part"), vec![0u8; 4000]).unwrap();
+        std::fs::write(tmp.join("Ep. 3 [x].mp4.part-Frag7"), vec![0u8; 9000]).unwrap();
+        std::fs::write(tmp.join("Ep. 3 [x].info.json"), vec![0u8; 9000]).unwrap();
+        std::fs::write(out.join("Ep. 3 [x].jpg"), vec![0u8; 9000]).unwrap();
+        let found = recording_left_behind(&[&tmp, &out]).unwrap();
+        assert_eq!(found, tmp.join("Ep. 3 [x].mp4.part"));
+        assert_eq!(as_transport_stream(&found), Some(tmp.join("Ep. 3 [x].ts")));
+        // A finished file keeps its name; anything else isn't a recording.
+        assert_eq!(as_transport_stream(&out.join("Ep. 3 [x].mp4")), None);
+        assert_eq!(as_transport_stream(&out.join("notes.txt.part")), None);
+        std::fs::write(out.join("Ep. 3 [x].mp4"), vec![0u8; 5000]).unwrap();
+        assert_eq!(
+            recording_left_behind(&[&tmp, &out]),
+            Some(out.join("Ep. 3 [x].mp4"))
+        );
     }
 }

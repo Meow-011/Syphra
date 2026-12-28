@@ -71,7 +71,7 @@
         disabled={compose.blockReason != null || compose.enqueuing}
         title={shortcut("Enter")}
       >
-        <Icon name={compose.added ? "check" : "download"} />
+        <Icon name={compose.added ? "check" : compose.isRecording ? "radio" : "download"} />
         {compose.added ? "Added to queue" : compose.downloadLabel}
       </button>
     {/if}

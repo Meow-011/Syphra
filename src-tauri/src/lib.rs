@@ -26,6 +26,10 @@ use crate::state::AppState;
 
 /// How long quitting waits for running downloads to stop their yt-dlp processes.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+/// How long it waits instead while live recordings are saved: FFmpeg stops, and
+/// yt-dlp turns the recording into an MP4 (seconds for an hour of video). One
+/// cut short is saved as it is next time.
+const RECORDING_SAVE_GRACE: Duration = Duration::from_secs(60);
 /// How long the log's background writer gets to catch up before Windows' update
 /// installer takes over, which ends the process without flushing it.
 const LOG_CATCH_UP: Duration = Duration::from_millis(150);
@@ -59,8 +63,13 @@ pub(crate) fn exit_called_off(app: &AppHandle) {
 /// stop: on Windows a job object would end them with Syphra, elsewhere it wouldn't.
 fn pause_downloads(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
+        let grace = if state.manager.recording_count() > 0 {
+            RECORDING_SAVE_GRACE
+        } else {
+            EXIT_GRACE
+        };
         state.manager.shutdown();
-        let deadline = Instant::now() + EXIT_GRACE;
+        let deadline = Instant::now() + grace;
         while state.manager.running_count() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -103,6 +112,12 @@ pub fn run() {
             let (data_dir, log_dir) = data_dirs(app)?;
             app.manage(logging::init(&log_dir));
             tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %data_dir.display(), "Syphra starting");
+            // Windows: live recordings end with Ctrl+C sent by a copy of Syphra
+            // (main.rs).
+            match std::env::current_exe() {
+                Ok(exe) => syphra_core::process::set_interrupt_helper(exe),
+                Err(e) => tracing::warn!(error = %e, "can't find Syphra's own program; live recordings will be saved as they are"),
+            }
             let (state, finished) = AppState::new(data_dir, log_dir)?;
             // The window starts hidden: placed, zoomed, then shown.
             desktop::open_main_window(app.handle(), state.settings().zoom);
@@ -163,6 +178,7 @@ pub fn run() {
             commands::jobs::pause_job,
             commands::jobs::resume_job,
             commands::jobs::cancel_job,
+            commands::jobs::stop_recording,
             commands::jobs::retry_job,
             commands::jobs::retry_failed,
             commands::jobs::move_job_to_front,

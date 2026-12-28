@@ -21,4 +21,8 @@ streamIndex: number, streamCount: number,
 /**
  * yt-dlp postprocessor name while processing (Merger, ExtractAudio, ...).
  */
-postprocessor: string | null, };
+postprocessor: string | null, 
+/**
+ * A live recording: how many seconds of the stream it holds so far.
+ */
+recordedSecs: number | null, };

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from "../app.svelte";
   import { formatSpeed } from "../format";
-  import { jobs } from "../jobs.svelte";
+  import { isLiveJob, isRecording, jobs } from "../jobs.svelte";
   import { historyProblemText, plural } from "../messages";
   import { shortcut } from "../platform";
   import { tools } from "../tools.svelte";
@@ -19,13 +19,32 @@
 
   const activity = $derived.by(() => {
     const { running: now, queued, paused } = jobs.counts;
+    // Of the running ones listed: live recordings under way, and ones still
+    // waiting for their stream to start (they count as waiting).
+    const recording = running.filter(isRecording).length;
+    const forStream = running.filter((v) => isLiveJob(v.job) && !isRecording(v)).length;
+    const downloading = Math.max(0, now - recording - forStream);
+    const waiting = queued + forStream;
     const parts = [
-      now ? `${now} downloading` : null,
-      now && speed ? formatSpeed(speed) : null,
-      queued ? `${queued} waiting` : null,
+      recording ? `${recording} ${plural(recording, "recording")}` : null,
+      downloading ? `${downloading} downloading` : null,
+      downloading && speed ? formatSpeed(speed) : null,
+      waiting ? `${waiting} waiting` : null,
       paused ? `${paused} paused` : null,
     ].filter(Boolean);
     return parts.length ? parts.join(" · ") : "No downloads running";
+  });
+
+  /** What updating would do to what's running: downloads pause, recordings are
+   *  stopped and saved. */
+  const updateCost = $derived.by(() => {
+    const recording = running.filter(isRecording).length;
+    const others = Math.max(0, jobs.counts.running - recording);
+    const parts = [
+      recording ? `${recording} ${plural(recording, "recording")} will stop and be saved` : null,
+      others ? `${others} ${plural(others, "download")} will pause` : null,
+    ].filter(Boolean);
+    return `${parts.join(", and ")} while Syphra updates`;
   });
 
   const ytDlp = $derived.by(() => {
@@ -80,7 +99,7 @@
           </button>
         </p>
       {:else if jobs.notice}
-        <p class="said"><Icon name="check" size={13} /> {jobs.notice}</p>
+        <p class="said"><Icon name={jobs.noticeIcon} size={13} /> {jobs.notice}</p>
       {/if}
     </div>
     {#if app.update && app.updateStep !== "idle"}
@@ -88,10 +107,7 @@
       <p class="update">
         {#if app.updateStep === "confirm"}
           <Icon name="arrowUp" size={13} />
-          <span class="update-text">
-            <span class="num">{jobs.counts.running}</span>
-            {plural(jobs.counts.running, "download")} will pause while Syphra updates
-          </span>
+          <span class="update-text num">{updateCost}</span>
           <button type="button" class="text-link link strong" onclick={() => app.installUpdate()}>Update now</button>
           <button type="button" class="text-link link" onclick={() => app.cancelUpdate()}>Not now</button>
         {:else if app.updateStep === "working"}

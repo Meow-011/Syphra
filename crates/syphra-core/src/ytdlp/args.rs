@@ -125,6 +125,14 @@ const FILE_PRINT: &str = "after_move:SYPHRA_F %(filepath)j";
 /// Height of the saved video in pixels (`NA` when unknown, e.g. audio).
 const HEIGHT_PRINT: &str = "after_move:SYPHRA_H %(height)s";
 
+/// A live recording waits for a stream that hasn't started, looking again a
+/// minute to ten minutes apart (few requests, so few bot checks), then records.
+const LIVE_WAIT: &str = "60-600";
+/// FFmpeg records live streams, and yt-dlp reports no progress for it. FFmpeg's
+/// own comes as `key=value` lines on yt-dlp's standard output (read by
+/// `progress::parse_recording`).
+const LIVE_PROGRESS: &str = "ffmpeg_o:-progress pipe:1 -nostats";
+
 /// Where a download takes its metadata from.
 #[derive(Debug, Clone, Copy)]
 pub enum Source<'a> {
@@ -183,9 +191,19 @@ fn base_args(tools: &Toolchain) -> Vec<OsString> {
 
 /// `yt-dlp -J`: full metadata for a video, or a flat listing for a playlist.
 /// `cookies`: arguments from [`crate::network::cookie_args`].
-pub fn probe_args(tools: &Toolchain, url: &Url, cookies: &[OsString]) -> Vec<OsString> {
+pub fn probe_args(
+    tools: &Toolchain,
+    url: &Url,
+    cookies: &[OsString],
+    upcoming: bool,
+) -> Vec<OsString> {
     let mut args = base_args(tools);
     args.extend_from_slice(cookies);
+    if upcoming {
+        // A stream that hasn't started has nothing to download yet, which yt-dlp
+        // reports as an error; this way it gives its details (and start time).
+        args.push("--ignore-no-formats-error".into());
+    }
     args.extend(["--flat-playlist", "-J", "--", url.as_str()].map(OsString::from));
     args
 }
@@ -309,11 +327,23 @@ pub fn download_args(
             "--progress",
             "--progress-delta",
             "0.25",
-            "--match-filters",
-            "!is_live",
         ]
         .map(OsString::from),
     );
+    if options.is_live() {
+        args.extend(
+            [
+                "--wait-for-video",
+                LIVE_WAIT,
+                "--downloader-args",
+                LIVE_PROGRESS,
+            ]
+            .map(OsString::from),
+        );
+    } else {
+        // A download skips a stream that's live now: it would never end.
+        args.extend(["--match-filters", "!is_live"].map(OsString::from));
+    }
     // When ffmpeg does the downloading (time ranges, some streams) it has no
     // network timeout of its own, and a server that stops answering would hang
     // the job forever. Give up after 30 s without data instead.
@@ -516,7 +546,7 @@ mod tests {
             .map(OsString::from)
             .into();
         for args in [
-            probe_args(&tools(), &url, &network),
+            probe_args(&tools(), &url, &network, false),
             download_args(
                 &tools(),
                 Source::Url(&url),
@@ -549,6 +579,57 @@ mod tests {
         ));
         // The default video preset embeds a cover, so it needs a container for one.
         assert!(has_pair(&args, "--remux-video", COVER_CONTAINERS));
+
+        // A stream that hasn't started is looked up again without formats.
+        let plain = strings(&probe_args(&tools(), &url, &[], false));
+        assert!(!plain.contains(&"--ignore-no-formats-error".to_owned()));
+        let upcoming = strings(&probe_args(&tools(), &url, &[], true));
+        assert!(upcoming.contains(&"--ignore-no-formats-error".to_owned()));
+        assert_eq!(upcoming.last().map(String::as_str), Some(url.as_str()));
+    }
+
+    #[test]
+    fn a_live_recording_waits_records_and_reports_progress() {
+        let url = Url::parse("https://www.youtube.com/watch?v=jfKfPfyJRdk").unwrap();
+        let run = |options: &DownloadOptions| {
+            strings(&download_args(
+                &tools(),
+                Source::Url(&url),
+                None,
+                options,
+                DownloadPrefs::default(),
+                NetworkArgs::default(),
+                paths(),
+            ))
+        };
+        let download = run(&DownloadOptions {
+            subtitle_langs: vec!["en".into()],
+            sponsor_block: SponsorBlock::Mark,
+            ..DownloadOptions::default()
+        });
+        assert!(has_pair(&download, "--match-filters", "!is_live"));
+        assert!(!download.contains(&"--wait-for-video".to_owned()));
+        assert!(!download.iter().any(|a| a.contains("-progress pipe:1")));
+
+        let live = run(&DownloadOptions {
+            subtitle_langs: vec!["en".into()],
+            sponsor_block: SponsorBlock::Mark,
+            live: Some(crate::options::LiveRecording::default()),
+            ..DownloadOptions::default()
+        });
+        assert!(!live.contains(&"!is_live".to_owned()));
+        assert!(has_pair(&live, "--wait-for-video", "60-600"));
+        assert!(has_pair(
+            &live,
+            "--downloader-args",
+            "ffmpeg_o:-progress pipe:1 -nostats"
+        ));
+        // FFmpeg's input timeout stays, under its own name.
+        assert!(live.iter().any(|a| a.starts_with("ffmpeg_i:-rw_timeout")));
+        // No live chat recorded as "subtitles", no SponsorBlock lookup.
+        assert!(!live.contains(&"--write-subs".to_owned()));
+        assert!(!live.contains(&"--sponsorblock-mark".to_owned()));
+        assert_eq!(live.last().map(String::as_str), Some(url.as_str()));
     }
 
     #[test]

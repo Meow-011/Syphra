@@ -120,6 +120,17 @@ export function formatDateTime(ms: number): string {
   return dateTime.format(ms);
 }
 
+/** When a stream that hasn't started is due: "Starts in 5 minutes", "Starts in
+ *  2 hours", "Starts 26 Dec 2026, 15:04"; "Starts any moment" once it's time. */
+export function formatStartsAt(ms: number, now = Date.now()): string {
+  if (ms - now < 45_000) return "Starts any moment";
+  const minutes = Math.round((ms - now) / 60_000);
+  if (minutes < 60) return `Starts ${relative.format(minutes, "minute")}`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `Starts ${relative.format(hours, "hour")}`;
+  return `Starts ${dateTime.format(ms)}`;
+}
+
 /** "2021-11-05" → "5 years ago", "3 months ago", "yesterday"; null for a future or bad date. */
 export function formatAge(iso: string, now = Date.now()): string | null {
   const then = Date.parse(`${iso}T00:00:00Z`);

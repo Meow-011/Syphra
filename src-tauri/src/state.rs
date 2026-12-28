@@ -30,6 +30,8 @@ use crate::secrets::SystemKeychain;
 pub struct Finished {
     pub title: String,
     pub ok: bool,
+    /// A live recording, not a download.
+    pub recording: bool,
 }
 
 /// How long a probe's metadata may be reused: as long as a job reuses its copy.
@@ -238,6 +240,7 @@ impl AppState {
                 let _ = finished_tx.send(Finished {
                     title: job.title.clone(),
                     ok: job.status == JobStatus::Completed,
+                    recording: job.options.is_live(),
                 });
             }
         });

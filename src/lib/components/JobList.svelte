@@ -89,6 +89,7 @@
         focusRow(all.at(-1));
         break;
       case " ":
+        // A live recording says how to end it instead (jobs.pause).
         if (status === "running" || status === "queued") void jobs.pause(view);
         else if (status === "paused") void jobs.resume(view);
         else return;
