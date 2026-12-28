@@ -172,7 +172,7 @@ the advisories ignored on purpose, each with its reason and when to take it out.
 ### Actions
 
 Every action the workflows use is pinned to a commit, with its version in a
-comment (`actions/checkout@<commit> # v6.1.0`): a tag can be moved to other
+comment (`actions/checkout@<commit> # <version>`): a tag can be moved to other
 code, a commit can't. Dependabot (`.github/dependabot.yml`) proposes newer
 versions once a month, all in one pull request; look at what changed before
 merging it. Checkouts don't keep the token (`persist-credentials: false`), since
@@ -205,10 +205,15 @@ CI fails when it's out of date.
 in four steps:
 
 1. **CI:** the same checks as on every push (`ci.yml`, called from here), so
-   nothing is built from code that fails them.
+   nothing is built from code that fails them. Beside them,
+   `scripts/check-versions.mjs` checks that `package.json`,
+   `package-lock.json`, `Cargo.toml` and `Cargo.lock` name one version, and on
+   a tag that the tag names it too and `CHANGELOG.md` has a section for it.
 2. **Build,** on each runner below, with no secrets:
    `tauri build --no-bundle -- --locked` builds the program from exactly the
-   crates in `Cargo.lock`, and `tauri bundle` makes the installers.
+   crates in `Cargo.lock`, and `tauri bundle` makes the installers. A tag's
+   build uses no npm or Rust cache, since other runs write those: what's
+   released is built from the tag alone.
 3. **Sign,** for a tag only, once the maintainer approves it: signs the update
    files (see [Updates](#updates)).
 4. **Draft release,** for a tag only: writes `latest.json` and makes a draft
@@ -239,12 +244,15 @@ To make a release:
    `npm install --package-lock-only`. CI and Build use `--locked`, so a stale
    `Cargo.lock` fails them. If any other dependency changed since the last
    release, run `npm run licenses` too.
-4. Commit, then tag and push:
+4. Commit, check the version numbers, then tag and push:
 
    ```sh
-   git tag v1.1.1
-   git push origin main v1.1.1
+   node scripts/check-versions.mjs vX.Y.Z
+   git tag vX.Y.Z
+   git push origin main vX.Y.Z
    ```
+
+   Build runs the same check first, and builds nothing from a tag that fails it.
 
 5. **Approve the signing.** The run waits before **Sign** until a reviewer of
    the `release` environment approves it, so nothing is signed with the update

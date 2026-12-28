@@ -1,13 +1,15 @@
 # Installers for each OS. Run it by hand (Actions › Build › Run workflow), or push
-# a version tag (git tag v1.2.0 && git push origin v1.2.0) to also get a draft
+# a version tag (git tag vX.Y.Z && git push origin vX.Y.Z) to also get a draft
 # GitHub release with every installer attached. Builds are not code-signed yet.
 #
-# The same checks as CI run first: nothing is built from code that fails them.
-# The installers are then built with no secrets at all, since building runs the
-# build scripts of hundreds of dependencies. On a tag, a separate job that runs
-# none of that code signs the files Syphra's updater installs, with a key only it
-# can read, and the release gets latest.json, which names them
-# (scripts/updater-manifest.mjs). See docs/DEVELOPMENT.md › Updates.
+# The same checks as CI run first: nothing is built from code that fails them,
+# nor from a tag the files' version numbers don't match
+# (scripts/check-versions.mjs). The installers are then built with no secrets at
+# all, since building runs the build scripts of hundreds of dependencies; on a
+# tag, with no cache either, since other runs write those. On a tag, a separate
+# job that runs none of that code signs the files Syphra's updater installs,
+# with a key only it can read, and the release gets latest.json, which names
+# them (scripts/updater-manifest.mjs). See docs/DEVELOPMENT.md › Updates.
 name: Build
 
 on:
@@ -26,9 +28,28 @@ jobs:
     name: CI
     uses: ./.github/workflows/ci.yml
 
+  # The files name one version, and on a tag the tag names it too and
+  # CHANGELOG.md has its notes, which become the update's notes in latest.json.
+  versions:
+    name: Version numbers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version numbers
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            node scripts/check-versions.mjs "$GITHUB_REF_NAME"
+          else
+            node scripts/check-versions.mjs
+          fi
+
   build:
     name: ${{ matrix.name }}
-    needs: checks
+    needs: [checks, versions]
     strategy:
       fail-fast: false
       matrix:
@@ -62,16 +83,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
 
+      # A release is built from the tag alone: no npm or Rust cache, since those
+      # are written by other runs, any of which could have put something in one.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
+          package-manager-cache: ${{ github.ref_type != 'tag' }}
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
         with:
           key: ${{ matrix.target }}
 
@@ -161,10 +186,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # No cache: this job holds the key, so it uses nothing another run wrote.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
-          cache: npm
+          package-manager-cache: false
 
       # For the Tauri CLI, at the version in package-lock.json.
       - run: npm ci --ignore-scripts

@@ -16,14 +16,15 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
-/** Which update file each kind of install takes, by the file's name. */
+/** Which update file each kind of install takes, by the file's name, which
+ *  holds the version (the first group) and the architecture (the second). */
 const KINDS = [
-  { pattern: /_(x64|arm64|x86)-setup\.exe$/, os: "windows", installer: "nsis", required: true },
-  { pattern: /_(x64|arm64|x86)_[a-z]{2}-[A-Z]{2}\.msi$/, os: "windows", installer: "msi", required: true },
-  { pattern: /_(universal|aarch64|x64)\.app\.tar\.gz$/, os: "darwin", installer: "app", required: true },
-  { pattern: /_(amd64|aarch64|i386)\.AppImage$/, os: "linux", installer: "appimage", required: true },
-  { pattern: /_(amd64|arm64|i386)\.deb$/, os: "linux", installer: "deb", required: false },
-  { pattern: /\.(x86_64|aarch64|i686)\.rpm$/, os: "linux", installer: "rpm", required: false },
+  { pattern: /^Syphra_(.+)_(x64|arm64|x86)-setup\.exe$/, os: "windows", installer: "nsis", required: true },
+  { pattern: /^Syphra_(.+)_(x64|arm64|x86)_[a-z]{2}-[A-Z]{2}\.msi$/, os: "windows", installer: "msi", required: true },
+  { pattern: /^Syphra_(.+)_(universal|aarch64|x64)\.app\.tar\.gz$/, os: "darwin", installer: "app", required: true },
+  { pattern: /^Syphra_(.+)_(amd64|aarch64|i386)\.AppImage$/, os: "linux", installer: "appimage", required: true },
+  { pattern: /^Syphra_(.+)_(amd64|arm64|i386)\.deb$/, os: "linux", installer: "deb", required: false },
+  { pattern: /^Syphra-(.+)-\d+\.(x86_64|aarch64|i686)\.rpm$/, os: "linux", installer: "rpm", required: false },
 ];
 
 /** The updater's architecture names for the ones in file names. A universal
@@ -84,8 +85,8 @@ for (const sig of filesIn(folder).filter((f) => f.endsWith(".sig"))) {
     console.error(`updater-manifest: skipping ${basename(sig)}: not an update file it knows`);
     continue;
   }
-  if (!file.includes(version)) fail(`${file} isn't named for version ${version}`);
-  const arch = file.match(kind.pattern)[1];
+  const [, named, arch] = file.match(kind.pattern);
+  if (named !== version) fail(`${file} is named for version ${named}, not ${version}`);
   const signature = readFileSync(sig, "utf8").trim();
   if (!signature) fail(`${basename(sig)} is empty`);
   const url = `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(file)}`;
