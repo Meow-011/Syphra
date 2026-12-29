@@ -6,6 +6,15 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-29
+
+This version makes downloads and recordings harder to lose: a download that
+can't be moved into its folder is kept, a recording cut off keeps what it had,
+and recordings check their folder before they start. It also fixes a number of
+problems. Coming from 1.1.0 or 1.2.0, press **Update** in Syphra. Coming from
+1.0.0, or on a Linux system where 1.1.0 didn't start, install it from the
+release page once.
+
 ### Added
 
 - **Recordings check their folder first.** A recording is written to Syphra's
@@ -308,7 +317,8 @@ License, version 3 or later.
   announcements for screen readers.
 - Installers for Windows, macOS and Linux.
 
-[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Meow-011/Syphra/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Meow-011/Syphra/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Meow-011/Syphra/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Meow-011/Syphra/releases/tag/v1.0.0
