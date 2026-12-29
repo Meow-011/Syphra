@@ -13,7 +13,8 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   later. Before one starts, Syphra now makes sure it can write to the download
   folder, and **Record** waits if it can't. A note says when the folder is on a
   removable or network drive, which has to be there when the recording ends,
-  or when less than 4 GB is free.
+  or when less than 4 GB is free. Syphra looks again when you come back to
+  its window, so a drive plugged in meanwhile counts.
 - **Arrow keys for choices.** The choices in Settings › General, the cookie
   source and the queue's status tabs move with the arrow keys, Home and End,
   and Tab stops only at the chosen one.
@@ -27,7 +28,9 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 - **Download waits for subtitle languages it can use.** A language code
   Syphra couldn't use left the subtitles out of the download, with only a note
   under the box. **Download** now waits, saying "Fix the subtitle languages
-  first", and the note says what's wrong.
+  first", and the note says what's wrong. With the options folded away, the
+  line beside **More options** says so too, as it now does for a time range
+  that can't be used.
 - **Tool updates wait for a link being looked up.** Fetching a link's details
   runs the tools, so installing or updating one meanwhile failed with "the
   tools are in use". The buttons now wait, grayed out with the reason, as they
@@ -51,18 +54,29 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   **Save again** moves it without downloading it again, and **Show file**
   finds it to copy by hand. Closing Syphra while a download is copied to
   another drive no longer leaves half a file behind; the copy continues next
-  time.
+  time. If Syphra or the computer stops in the middle of a move, the next try
+  takes back what was moved and saves the download under its own name, not
+  with "(1)" added. Cancelling a **Save again** that waits in the queue keeps
+  the download instead of deleting it.
 - **"Resume unfinished downloads automatically" works after closing.**
   Closing Syphra stored running downloads as paused, so the next start never
-  continued them. They now continue, or wait paused with the setting off.
+  continued them. They now continue, or wait paused with the setting off. One
+  you paused or cancelled just before closing doesn't start again by itself.
+- **A download never runs twice at once.** When Syphra carried on because
+  Windows' update installer couldn't start, a download that was still
+  stopping could start again beside itself. It now waits, paused.
 - **Pause all in the tray works every time.** After Syphra had gone to the
   background twice, it paused and resumed at once.
 - **The cancel question stays with its download.** When a download went back
   to waiting while its question was open, the question came back out of
-  nowhere once the download started again, and took the focus.
+  nowhere once the download started again, and took the focus. It also took
+  the focus back each time its row was drawn again, such as after switching
+  the queue's tabs.
 - **The right-click menu acts on the download as it is.** It acted on the
   download as it was when the menu opened: **Cancel** could skip its
   question, and **Pause** could act on a download that had finished meanwhile.
+  If the download changed or left the list while the menu was open, the menu
+  now says so and does nothing.
 - **Nothing happens behind a dialog.** With Settings or another dialog open, a
   link dropped on the window went into the link box behind it, and
   right-clicking selected text opened a menu that couldn't be reached. Both
@@ -73,14 +87,27 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   HTTP-FLV streams downloaded without **Stop**, and their pause couldn't
   continue. FFmpeg now records them as it does other streams, and a recording
   that's cut off is named for what it holds, not always `.ts`.
+- **A recording cut off keeps what it had.** When a recording stopped
+  without being saved, such as when the computer turned off, its next start
+  saves what it had recorded and then records anew. If something ended that
+  start early, such as a missing tool, what it had recorded was deleted. It's
+  now saved before anything else, and if the download folder refuses it, it
+  waits with **Save again**.
+- **A recording saved as it was isn't lost.** When a recording couldn't be
+  ended the usual way, Syphra saved what FFmpeg had written, but if renaming
+  that file failed, the recording was deleted. It now takes its name as it's
+  moved into the folder, and is kept for **Save again** if that fails.
 - **No download is saved hidden.** A title can start with a dot: a stream at
   an address ending in `/.m3u8` is called `.m3u8`. Its file then started with
   one too, which hides it on macOS and Linux. Saved names now leave it out.
+  A name Windows keeps for devices, such as `CON` or `NUL`, now gets an
+  underscore, so Windows can save it.
 - **A video with "socks" in its title isn't a proxy problem.** Any error that
   mentioned "socks" sent you to the network settings.
 - **An interrupted tool update leaves nothing behind.** Closing Syphra while a
   tool installed left files in its folder for good. Each start now deletes
-  them.
+  them, and puts the old copy of a tool back if the new one never took its
+  place.
 - **An error in Settings shows where it can be seen.** An error from a button
   low in a tab showed at the top, out of sight. The tab now scrolls up to it.
 - **The window opens where it was after a Windows update.** Windows' update
@@ -101,6 +128,10 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   cache other runs wrote, and checks that every file names the same version
   and that each installer carries it. Version tags can't be moved or deleted
   once pushed, and CodeQL now looks over the code on every change.
+- **A D-Bus message can't cut Syphra off on Linux.** Another program on the
+  same computer could send one that stopped Syphra's notifications, single
+  window and keyring until it restarted (RUSTSEC-2026-0724). zbus, the library
+  behind them, is updated to 5.19.1, which fixes it.
 
 ## [1.2.0] - 2026-12-28
 
