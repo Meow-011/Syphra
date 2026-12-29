@@ -210,6 +210,7 @@ src/                      The interface (Svelte 5)
   lib/menu.ts, jobmenu.ts   Parts shared by all menus, and the menu of a queue row
   lib/components/           The parts of the interface (one file per Settings tab)
   lib/bindings/             TypeScript types generated from Rust (never edit by hand)
+  scenarios/                Tests of the whole window, with test/fake-backend.ts playing the Rust side
 scripts/fetch-deps.ps1    Installs the tools from the command line (an option for development on Windows)
 .github/workflows/        CI, and installers built for each system
 ```

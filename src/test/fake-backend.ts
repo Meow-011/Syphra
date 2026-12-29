@@ -1,0 +1,394 @@
+// A stand-in for Syphra's Rust side, for the scenario tests (src/scenarios): the
+// whole window runs in the test browser, and Tauri's mockIPC answers each command
+// from memory, the way the app's commands do. Job updates go out through the
+// channel the page gives subscribe_jobs, as Rust sends them. Nothing touches real
+// files, the network or the clipboard.
+//
+// What Rust would decide by itself later (a running download stopping, a stream
+// starting) the test plays with `update`, `progress` and `remove`.
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { AppInfo } from "../lib/bindings/AppInfo";
+import type { DependencyReport } from "../lib/bindings/DependencyReport";
+import type { DownloadOptions } from "../lib/bindings/DownloadOptions";
+import type { DownloadRequest } from "../lib/bindings/DownloadRequest";
+import type { FetchResponse } from "../lib/bindings/FetchResponse";
+import type { FolderSpace } from "../lib/bindings/FolderSpace";
+import type { JobPage } from "../lib/bindings/JobPage";
+import type { JobQuery } from "../lib/bindings/JobQuery";
+import type { JobRecord } from "../lib/bindings/JobRecord";
+import type { JobStatus } from "../lib/bindings/JobStatus";
+import type { JobUpdate } from "../lib/bindings/JobUpdate";
+import type { JobView } from "../lib/bindings/JobView";
+import type { ProgressSnapshot } from "../lib/bindings/ProgressSnapshot";
+import type { RecordingPlace } from "../lib/bindings/RecordingPlace";
+import type { Settings } from "../lib/bindings/Settings";
+import type { StatusCounts } from "../lib/bindings/StatusCounts";
+import type { SyphraError } from "../lib/bindings/SyphraError";
+import type { ToolStatus } from "../lib/bindings/ToolStatus";
+import type { VideoInfo } from "../lib/bindings/VideoInfo";
+
+export const DEST = "D:\\Videos\\Syphra";
+const DATA_DIR = "C:\\Users\\tester\\AppData\\Local\\com.syphra.desktop";
+const MINUTE = 60_000;
+
+export function options(changes: Partial<DownloadOptions> = {}): DownloadOptions {
+  return {
+    preset: "compatible",
+    maxHeight: null,
+    trim: null,
+    subtitleLangs: [],
+    autoSubtitles: true,
+    embedMetadata: true,
+    embedThumbnail: true,
+    subtitleFiles: false,
+    thumbnailFile: false,
+    splitChapters: false,
+    sponsorBlock: "off",
+    ...changes,
+  };
+}
+
+/** Settings as after the first download: the folder chosen, the reminder seen. */
+export function settings(changes: Partial<Settings> = {}): Settings {
+  return {
+    destDir: DEST,
+    defaults: options(),
+    parallelDownloads: 2,
+    resumeOnStartup: true,
+    checkUpdatesOnStart: false,
+    network: { cookieMode: "off", cookieSource: { kind: "browser", browser: "firefox", profile: null }, proxy: null },
+    consentAccepted: true,
+    notifyOnFinish: false,
+    suggestClipboardLinks: false,
+    fileNames: "titleId",
+    playlistFolder: true,
+    speedLimit: null,
+    keepAwake: true,
+    zoom: 1,
+    concurrentFragments: 1,
+    downloadRightAway: false,
+    finishInBackground: false,
+    ...changes,
+  };
+}
+
+export function progress(changes: Partial<ProgressSnapshot> = {}): ProgressSnapshot {
+  return {
+    stage: "downloading",
+    percent: 42,
+    downloadedBytes: 88_000_000,
+    totalBytes: 207_000_000,
+    speed: 6_400_000,
+    eta: 19,
+    streamIndex: 1,
+    streamCount: 1,
+    postprocessor: null,
+    recordedSecs: null,
+    ...changes,
+  };
+}
+
+export function error(code: SyphraError["code"], message: string): SyphraError {
+  return { code, message, detail: null, retryable: true };
+}
+
+let seq = 0;
+
+/** A download in the history, `minutesAgo` old. */
+export function job(
+  status: JobStatus,
+  changes: Partial<JobRecord> & { progress?: ProgressSnapshot | null; minutesAgo?: number } = {},
+): JobView {
+  const n = ++seq;
+  const { progress: snapshot = null, minutesAgo = n, ...record } = changes;
+  const id = record.id ?? `job-${n}-${status}`;
+  const created = Date.now() - minutesAgo * MINUTE;
+  const done = status === "completed" || status === "failed" || status === "cancelled";
+  const title = record.title ?? `Video ${n}`;
+  return {
+    job: {
+      id,
+      url: `https://example.org/watch/${id}`,
+      playlistItem: null,
+      title,
+      thumbnail: null,
+      options: options(),
+      destDir: DEST,
+      status,
+      useCookies: false,
+      filePath: status === "completed" ? `${DEST}\\${title}.mp4` : null,
+      fileSize: status === "completed" ? 48_000_000 : null,
+      saved:
+        status === "completed"
+          ? { renamed: false, height: 1080, chapters: null, subtitleFiles: 0, thumbnailFile: false }
+          : null,
+      error: null,
+      createdAt: created,
+      updatedAt: created,
+      finishedAt: done ? created + MINUTE : null,
+      queuedAt: created,
+      ...record,
+    },
+    progress: snapshot,
+    fileExists: status === "completed" ? true : null,
+  };
+}
+
+/** The details of a video, as fetch_info returns them. */
+export function video(url: string, changes: Partial<VideoInfo> = {}): VideoInfo {
+  return {
+    id: `v${url.length}`,
+    title: "Spring, an open movie",
+    channel: "Blender Studio",
+    duration: 464,
+    thumbnail: null,
+    webpageUrl: url,
+    extractor: "Vimeo",
+    liveStatus: "not_live",
+    startsAt: null,
+    maxHeight: 1080,
+    heights: [1080, 720, 480],
+    hasVideo: true,
+    subtitleLangs: ["en", "th"],
+    autoCaptionLangs: [],
+    license: null,
+    picks: [],
+    videoOffers: [],
+    audioOffers: [],
+    published: "2019-04-04",
+    viewCount: null,
+    likeCount: null,
+    commentCount: null,
+    channelFollowers: null,
+    description: null,
+    chapters: [],
+    categories: [],
+    tags: [],
+    ageLimit: null,
+    availability: "public",
+    language: "en",
+    channelUrl: null,
+    channelHandle: null,
+    channelVerified: false,
+    dislikeCount: null,
+    music: null,
+    heatmap: [],
+    ...changes,
+  };
+}
+
+const ACTIVE: JobStatus[] = ["queued", "running", "paused"];
+const RANK: Partial<Record<JobStatus, number>> = { running: 0, queued: 1, paused: 2 };
+
+function tool(name: string, version: string): ToolStatus {
+  return { name, found: true, path: `${DATA_DIR}\\bin\\${name}.exe`, version, source: "app", error: null };
+}
+
+type Args = Record<string, unknown>;
+type Handler = (args: Args) => unknown;
+type Internals = { runCallback(id: number, data: unknown): void };
+
+export class FakeBackend {
+  jobs: JobView[];
+  settings: Settings;
+  /** Every command the page sent, in order. */
+  readonly calls: { cmd: string; args: Args }[] = [];
+  /** Answers that replace the usual ones, by command. */
+  readonly answers: Record<string, Handler> = {};
+  #channel: { id: number } | null = null;
+  #index = 0;
+  #trash: JobView[] = [];
+
+  constructor(init: { jobs?: JobView[]; settings?: Settings } = {}) {
+    this.jobs = init.jobs ?? [];
+    this.settings = init.settings ?? settings();
+    mockIPC((cmd, args) => this.#invoke(cmd, (args ?? {}) as Args));
+  }
+
+  /** The arguments of each time the page sent `cmd`. */
+  sent(cmd: string): Args[] {
+    return this.calls.filter((c) => c.cmd === cmd).map((c) => c.args);
+  }
+
+  find(id: string): JobView {
+    const view = this.jobs.find((v) => v.job.id === id);
+    if (!view) throw new Error(`no job ${id}`);
+    return view;
+  }
+
+  /** Send an update to the page, as Rust does through the job channel. */
+  push(update: JobUpdate): void {
+    if (!this.#channel) throw new Error("the page hasn't subscribed to job updates");
+    const internals = (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+    internals.runCallback(this.#channel.id, { message: structuredClone(update), index: this.#index++ });
+  }
+
+  /** Change a job the way Rust does: the stored record first, then an upsert. */
+  update(id: string, changes: Partial<JobRecord>, snapshot?: ProgressSnapshot | null): JobView {
+    const view = this.find(id);
+    Object.assign(view.job, changes, { updatedAt: Math.max(Date.now(), view.job.updatedAt + 1) });
+    if (snapshot !== undefined) view.progress = snapshot;
+    this.push({ type: "upsert", data: view });
+    return view;
+  }
+
+  /** Remove jobs, as another window or the startup sweep could. */
+  remove(ids: string[]): void {
+    this.jobs = this.jobs.filter((v) => !ids.includes(v.job.id));
+    this.push({ type: "removed", data: ids });
+  }
+
+  counts(): StatusCounts {
+    const counts: StatusCounts = {
+      all: 0,
+      active: 0,
+      queued: 0,
+      running: 0,
+      recording: 0,
+      paused: 0,
+      completed: 0,
+      failed: 0,
+      cancelled: 0,
+    };
+    for (const { job, progress } of this.jobs) {
+      counts.all++;
+      counts[job.status]++;
+      if (ACTIVE.includes(job.status)) counts.active++;
+      if (job.status === "running" && progress?.recordedSecs != null) counts.recording++;
+    }
+    return counts;
+  }
+
+  /** In the orders Rust lists in (store.rs): the queue as it runs, finished
+   *  downloads most recently finished first, everything else newest first. */
+  listJobs({ search, filter, limit, before }: JobQuery): JobPage {
+    const words = (search ?? "").trim().toLowerCase();
+    const order = filter === "all" ? "created" : filter === "active" ? "queue" : "finished";
+    const max = limit === 0 ? 500 : Math.min(limit, 500);
+    const ended = (job: JobRecord) => job.finishedAt ?? job.createdAt;
+    const matching = this.jobs.filter(({ job }) => {
+      const active = ACTIVE.includes(job.status);
+      if (filter === "active" && !active) return false;
+      if (filter === "finished" && active) return false;
+      if (!["all", "active", "finished"].includes(filter) && job.status !== filter) return false;
+      if (words && !job.title.toLowerCase().includes(words) && !job.url.toLowerCase().includes(words)) return false;
+      return before == null || order === "queue" || (order === "created" ? job.createdAt : ended(job)) < before;
+    });
+    matching.sort(
+      order === "queue"
+        ? (a, b) => (RANK[a.job.status] ?? 2) - (RANK[b.job.status] ?? 2) || a.job.queuedAt - b.job.queuedAt
+        : order === "finished"
+          ? (a, b) => ended(b.job) - ended(a.job)
+          : (a, b) => b.job.createdAt - a.job.createdAt,
+    );
+    return { jobs: structuredClone(matching.slice(0, max)), counts: this.counts(), hasMore: matching.length > max };
+  }
+
+  #invoke(cmd: string, args: Args): unknown {
+    this.calls.push({ cmd, args });
+    const handler = this.answers[cmd] ?? this.#commands[cmd];
+    // Commands that open windows, files or folders do nothing here.
+    return handler ? handler(args) : null;
+  }
+
+  #enqueue(requests: DownloadRequest[]): string[] {
+    return requests.map((request) => {
+      const view = job("queued", { title: request.title, url: request.url, options: request.options, minutesAgo: 0 });
+      this.jobs.unshift(view);
+      // Rust announces each new job before the command returns.
+      this.push({ type: "upsert", data: view });
+      return view.job.id;
+    });
+  }
+
+  readonly #commands: Record<string, Handler> = {
+    get_settings: () => structuredClone(this.settings),
+    save_settings: (args) => {
+      this.settings = structuredClone(args.settings as Settings);
+      return structuredClone(this.settings);
+    },
+    app_info: (): AppInfo => ({
+      version: "1.2.0",
+      dataDir: DATA_DIR,
+      logDir: `${DATA_DIR}\\logs`,
+      binDir: `${DATA_DIR}\\bin`,
+      os: "windows",
+      arch: "x86_64",
+      historyProblem: null,
+    }),
+    default_download_dir: () => "D:\\Videos",
+    check_dependencies: (): DependencyReport => ({
+      ytDlp: tool("yt-dlp", "2026.12.20"),
+      ffmpeg: tool("ffmpeg", "N-122340-g1a2b3c4"),
+      ffprobe: tool("ffprobe", "N-122340-g1a2b3c4"),
+      deno: tool("deno", "2.6.3"),
+      ytDlpOutdated: false,
+      ready: true,
+      binDir: `${DATA_DIR}\\bin`,
+    }),
+    check_tool_updates: () => [],
+    subscribe_jobs: (args) => {
+      this.#channel = args.channel as { id: number };
+      this.#index = 0;
+      return null;
+    },
+    list_jobs: (args) => this.listJobs(args.query as JobQuery),
+    fetch_info: (args): FetchResponse => {
+      const url = String(args.url);
+      return { probeId: "probe-1", usedCookies: false, result: { kind: "video", data: video(url) } };
+    },
+    extract_links: (args) => [...new Set(String(args.text).match(/https?:\/\/[^\s"'<>]+/g) ?? [])],
+    clipboard_links: () => [],
+    previous_downloads: () => [],
+    enqueue_downloads: (args) => this.#enqueue(args.requests as DownloadRequest[]),
+    // A running download only gets the signal: it stops a moment later, and then
+    // Rust announces it (the test plays that part with `update`).
+    pause_job: (args) => {
+      const view = this.find(String(args.id));
+      if (view.job.status === "queued") this.update(view.job.id, { status: "paused" });
+      return null;
+    },
+    resume_job: (args) => {
+      const view = this.find(String(args.id));
+      if (view.job.status === "paused") this.update(view.job.id, { status: "queued", queuedAt: Date.now() });
+      return null;
+    },
+    cancel_job: (args) => {
+      const view = this.find(String(args.id));
+      if (view.job.status === "queued" || view.job.status === "paused") {
+        this.update(view.job.id, { status: "cancelled", finishedAt: Date.now() }, null);
+      }
+      return null;
+    },
+    retry_job: (args) => {
+      this.update(String(args.id), { status: "queued", error: null, finishedAt: null, queuedAt: Date.now() }, null);
+      return null;
+    },
+    remove_jobs: (args) => {
+      const ids = (args.ids as string[]).filter((id) => {
+        const view = this.jobs.find((v) => v.job.id === id);
+        return view && !ACTIVE.includes(view.job.status);
+      });
+      this.#trash.push(...this.jobs.filter((v) => ids.includes(v.job.id)));
+      if (ids.length) this.remove(ids);
+      return ids;
+    },
+    undo_remove: (args) => {
+      const back = this.#trash.filter((v) => (args.ids as string[]).includes(v.job.id));
+      this.#trash = this.#trash.filter((v) => !back.includes(v));
+      for (const view of back) {
+        this.jobs.push(view);
+        this.push({ type: "upsert", data: view });
+      }
+      return back.map((v) => v.job.id);
+    },
+    folder_space: (): FolderSpace => ({ reachable: true, free: 120_000_000_000, scratchFree: null }),
+    check_recording_place: (): RecordingPlace => ({
+      writable: true,
+      drive: "fixed",
+      free: 120_000_000_000,
+      scratchFree: null,
+      sameDrive: true,
+    }),
+  };
+}

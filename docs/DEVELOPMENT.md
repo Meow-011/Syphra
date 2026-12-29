@@ -109,6 +109,13 @@ variable sets the level of the app's log files.
   they catch what scripted clicks miss. A checkbox whose click handler called
   `preventDefault()` looked right to a scripted click and wrong to a real one;
   `PlaylistPicker.browser.test.ts` keeps it fixed.
+- **`src/scenarios/`**: the whole window, used the way a person would: a link
+  fetched and downloaded, the queue driven from the keyboard, a menu used on a
+  download that changed meanwhile. `src/test/fake-backend.ts` plays the Rust
+  side through Tauri's `mockIPC`: it answers each command from memory and sends
+  job updates the way the app does, and a test plays the rest, such as a
+  running download stopping a moment after **Pause**. Nothing touches real
+  files or the network.
 
 Install the browser once before the first run:
 
