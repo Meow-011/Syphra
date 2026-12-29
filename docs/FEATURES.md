@@ -147,7 +147,8 @@ Fetching runs in the background, so the window stays usable while it works.
   later. So before it starts, Syphra makes a file in the download folder and
   deletes it again: if that fails, **Record** waits for another folder. A note
   also says when the folder is on a removable or network drive, or when there's
-  less than 4 GB free where the recording goes.
+  less than 4 GB free where the recording goes. Coming back to the window tries
+  the folder again.
 - **Whole streams only.** A recording can't be trimmed, and has no subtitles,
   chapters or SponsorBlock segments, since none exist for a stream yet. It
   can't pause either: a stream can't be picked up where it was.

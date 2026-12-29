@@ -115,7 +115,8 @@ A recording can't pause. Closing Syphra stops it and saves it.
 A recording is moved into your download folder only when it ends, so Syphra tries
 the folder first. If a file can't be made there, **Record** waits for you to
 choose another folder, and a note says when the folder is on a removable or
-network drive, or when space is low.
+network drive, or when space is low. Syphra tries again when you come back to
+its window, so you can plug the drive in and carry on.
 
 ## Following the queue
 

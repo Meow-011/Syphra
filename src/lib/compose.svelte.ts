@@ -181,6 +181,13 @@ class ComposeStore {
     if (settings.destDir === dir) this.recordingPlace = place ? { dir, place } : null;
   }
 
+  /** Try the download folder again before a recording, as the window comes back:
+   *  a drive may have been plugged in, or room made, meanwhile. */
+  recheckRecordingPlace(): void {
+    const dir = settings.destDir;
+    if (this.isRecording && !batch.active && dir) void this.checkRecordingPlace(dir);
+  }
+
   downloadLabel = $derived.by(() => {
     if (batch.active) {
       return batch.remaining ? `Download ${batch.remaining} ${plural(batch.remaining, "link")}` : "Download";

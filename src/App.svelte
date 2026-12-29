@@ -28,6 +28,7 @@
     void compose.suggestFromClipboard();
     // A drive may have been plugged in or filled up meanwhile.
     void disk.refresh();
+    compose.recheckRecordingPlace();
   }
 
   onMount(() => {
