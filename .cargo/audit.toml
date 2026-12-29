@@ -1,11 +1,4 @@
 # cargo audit, run by .github/workflows/audit.yml and by hand. Every advisory
 # ignored here says why, and when to take it out again.
 [advisories]
-ignore = [
-    # zbus 5: a D-Bus message with an unknown header field can cut the program
-    # off from D-Bus. Linux only, from another program on the same computer;
-    # Syphra's notifications, single window and keyring stop until it restarts.
-    # Fixed in zbus 6, which the Tauri plugins (notification, opener,
-    # single-instance) don't use yet. Remove this once they do.
-    "RUSTSEC-2026-0724",
-]
+ignore = []
