@@ -378,8 +378,10 @@ fn is_newer(tool: Tool, installed: &str, release: &Release, asset: Option<&Asset
 
 /// Delete what tool updates left in `bin_dir`: the staging folder of an install
 /// Syphra was closed during, and old copies that couldn't be deleted (a scanner
-/// held them, say). Returns how many went. The caller must hold exclusive use of
-/// the tools, so no install is under way (see `ToolBox::sweep_leftovers`).
+/// held them, say). An old copy whose tool is missing (Syphra stopped between
+/// the two renames of [`swap_into`]) is the only one left, and is put back
+/// instead. Returns how many went. The caller must hold exclusive use of the
+/// tools, so no install is under way (see `ToolBox::sweep_leftovers`).
 pub async fn sweep_leftovers(bin_dir: &Path) -> usize {
     let Ok(mut entries) = tokio::fs::read_dir(bin_dir).await else {
         return 0;
@@ -391,6 +393,18 @@ pub async fn sweep_leftovers(bin_dir: &Path) -> usize {
             continue;
         }
         let path = entry.path();
+        if let Some(tool) = name.strip_prefix(".old-").and_then(set_aside_from) {
+            let target = bin_dir.join(tool);
+            if tokio::fs::symlink_metadata(&target).await.is_err() {
+                match rename_retry(&path, &target).await {
+                    Ok(()) => tracing::info!(tool, "put back a tool an update had set aside"),
+                    Err(e) => {
+                        tracing::warn!(error = %e, path = %path.display(), "could not put back a tool an update had set aside");
+                    }
+                }
+                continue;
+            }
+        }
         let gone = match entry.file_type().await {
             Ok(kind) if kind.is_dir() => fsutil::remove_dir_all_retry(&path).await,
             _ => tokio::fs::remove_file(&path).await,
@@ -733,6 +747,13 @@ async fn place(tool: Tool, unpacked: &Path, bin_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The tool an old copy was set aside from by [`swap_into`]: `yt-dlp.exe` for
+/// `yt-dlp.exe-1a2b3c4d` (its name after `.old-`).
+fn set_aside_from(rest: &str) -> Option<&str> {
+    let (tool, id) = rest.rsplit_once('-')?;
+    (!tool.is_empty() && id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tool)
+}
+
 /// Replace `target` (file or folder) with `new` using renames; the old copy is
 /// restored if the swap fails.
 async fn swap_into(new: &Path, target: &Path) -> io::Result<()> {
@@ -918,6 +939,9 @@ mod tests {
         std::fs::create_dir_all(bin.join(".old-yt-dlp-0f0f0f0f")).unwrap();
         std::fs::write(bin.join(".old-deno.exe-12345678"), b"old").unwrap();
         std::fs::create_dir_all(bin.join("yt-dlp")).unwrap();
+        std::fs::write(bin.join("deno.exe"), b"new").unwrap();
+        // Stopped between an update's two renames: the old copy is all there is.
+        std::fs::create_dir_all(bin.join(".old-ffmpeg-9abcdef0").join("bin")).unwrap();
         std::fs::write(bin.join(MANIFEST), b"{}").unwrap();
         assert_eq!(sweep_leftovers(&bin).await, 3);
         let mut left: Vec<String> = std::fs::read_dir(&bin)
@@ -925,8 +949,13 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, [MANIFEST, "yt-dlp"]);
+        assert_eq!(left, ["deno.exe", "ffmpeg", MANIFEST, "yt-dlp"]);
+        assert_eq!(std::fs::read(bin.join("deno.exe")).unwrap(), b"new");
+        assert!(bin.join("ffmpeg").join("bin").is_dir());
         assert_eq!(sweep_leftovers(&tmp.path().join("none")).await, 0);
+        assert_eq!(set_aside_from("yt-dlp.exe-1a2b3c4d"), Some("yt-dlp.exe"));
+        assert_eq!(set_aside_from("yt-dlp"), None);
+        assert_eq!(set_aside_from("-1a2b3c4d"), None);
     }
 
     #[tokio::test]
