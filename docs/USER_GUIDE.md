@@ -61,7 +61,7 @@ can't be read still stop and show their details.
    choice shows its estimated size. The line under it says exactly what the file
    will contain: resolution, frame rate, codecs, bitrates and file type.
 3. **Open More options** if you need them. The summary next to the title says
-   what's turned on.
+   what's turned on, or what needs fixing before you can download.
    - **Trim to a time range**: enter a start and an end. Tick
      **Cut at the exact second** for a precise cut (slower).
    - **One file per chapter**: for videos with chapters.

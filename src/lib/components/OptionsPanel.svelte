@@ -275,6 +275,17 @@
     if (options.embedMetadata) parts.push("Video info");
     return parts.length ? parts.join(" · ") : "Nothing extra";
   });
+  /** What in here holds Download back, said beside the button even with these
+   *  options folded away (the words compose.blockReason uses). */
+  const problem = $derived(
+    langError
+      ? "Fix the subtitle languages"
+      : trimError === CLIP_PROXY_ERROR
+        ? "Clips need an http:// proxy"
+        : trimError
+          ? "Fix the time range"
+          : null,
+  );
 </script>
 
 <div class="format">
@@ -310,7 +321,7 @@
       onclick={() => (extrasOpen = !extrasOpen)}
     >
       More options
-      <span class="summary">{summary}</span>
+      <span class={["summary", { problem }]}>{problem ?? summary}</span>
       <Icon name="chevronDown" size={14} class={extrasOpen ? "chev open" : "chev"} />
     </button>
   </div>
@@ -578,6 +589,10 @@
     white-space: nowrap;
     color: var(--muted);
     font-weight: 400;
+  }
+
+  .summary.problem {
+    color: var(--danger);
   }
 
   .toggle :global(.chev) {
