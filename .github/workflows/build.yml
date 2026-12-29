@@ -62,26 +62,37 @@ jobs:
             os: macos-latest
             target: universal-apple-darwin
             bundle: target/universal-apple-darwin/release/bundle
-          # The oldest Ubuntu GitHub still runs: a program built against a newer
-          # glibc doesn't start on older systems, and INSTALL.md promises
-          # Ubuntu 22.04 (glibc 2.35). GitHub retires this runner by
-          # 17 April 2027; see docs/DEVELOPMENT.md › Releases.
+          # Built in an Ubuntu 22.04 container on a newer runner: a program built
+          # against a newer glibc doesn't start on older systems, and INSTALL.md
+          # promises Ubuntu 22.04 (glibc 2.35). See docs/DEVELOPMENT.md › Releases.
           - name: Linux (x64)
-            os: ubuntu-22.04
+            os: ubuntu-24.04
+            container: ubuntu:22.04
             target: ""
             bundle: target/release/bundle
     runs-on: ${{ matrix.os }}
+    # Only the Linux build names one; without one, a job runs on the runner itself.
+    container: ${{ matrix.container }}
     steps:
+      # The container has none of the runner's tools, so they come first: git for
+      # the checkout, curl for rustup, then what Tauri builds against. With no FUSE
+      # there, the AppImage tools unpack themselves instead of mounting.
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          if [ "$(id -u)" = 0 ]; then sudo=; else sudo=sudo; fi
+          $sudo apt-get update
+          $sudo apt-get install -y ca-certificates curl wget file git build-essential pkg-config xz-utils xdg-utils \
+            libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Nothing here pushes: no token left in .git/config for later steps.
           persist-credentials: false
-
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
 
       # A release is built from the tag alone: no npm or Rust cache, since those
       # are written by other runs, any of which could have put something in one.
