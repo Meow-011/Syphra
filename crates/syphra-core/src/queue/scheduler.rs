@@ -41,6 +41,11 @@ impl JobManager {
                             break;
                         }
                     };
+                    // Never twice at once: it starts once its last run has ended.
+                    if state.live.contains_key(&job.id) {
+                        tracing::warn!(job = %job.id, "a queued download is still stopping");
+                        break;
+                    }
                     job.status = JobStatus::Running;
                     job.updated_at = now_ms();
                     job.error = None;

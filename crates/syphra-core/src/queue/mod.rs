@@ -415,6 +415,10 @@ impl JobManager {
         })
     }
 
+    /// Stop a download for good, deleting its partial files. One that holds a
+    /// finished download not moved into its folder yet (a "Save again" waiting
+    /// its turn, or a download paused while being moved) keeps it instead, as a
+    /// failed move does: it is deleted only when the job is removed.
     pub async fn cancel(&self, id: &str) -> Result<(), SyphraError> {
         let mut drop_dir = false;
         self.update(id, |state, job| {
@@ -423,6 +427,18 @@ impl JobManager {
                 return Ok(false);
             }
             match job.status {
+                JobStatus::Queued | JobStatus::Paused
+                    if job::has_kept_download(&self.inner.jobs_root, id) =>
+                {
+                    state.paused_at.remove(id);
+                    job.status = JobStatus::Failed;
+                    job.error = Some(SyphraError::new(
+                        ErrorCode::NotSaved,
+                        "cancelled before the download was moved into its folder; the file is kept",
+                    ));
+                    job.finished_at = Some(now_ms());
+                    Ok(true)
+                }
                 JobStatus::Queued | JobStatus::Paused => {
                     state.paused_at.remove(id);
                     job.status = JobStatus::Cancelled;
@@ -445,7 +461,8 @@ impl JobManager {
     /// them first); a paused job's partial files are deleted with it. Downloaded
     /// files are never touched. For a while the jobs can be put back with
     /// [`Self::restore_removed`]. A download that wasn't moved into its folder
-    /// stays until the next start's sweep, so that brings it back whole.
+    /// (also one paused while being moved) stays until the next start's sweep,
+    /// so that brings it back whole.
     pub async fn remove(&self, ids: &[String]) -> Result<Vec<String>, SyphraError> {
         let mut kept = HashSet::new();
         let removable: Vec<String> = {
@@ -466,7 +483,10 @@ impl JobManager {
             kept.extend(
                 records
                     .iter()
-                    .filter(|job| job.holds_kept_download())
+                    .filter(|job| {
+                        job.holds_kept_download()
+                            || job::has_kept_download(&self.inner.jobs_root, &job.id)
+                    })
                     .map(|job| job.id.clone()),
             );
             self.inner.store.delete_jobs(&removable)?;
@@ -592,22 +612,32 @@ impl JobManager {
     /// files. They are stored as waiting, so the next start continues them, or
     /// pauses them, as "Resume unfinished downloads automatically" says
     /// ([`restore`](Self::restore)). Live recordings are ended and saved
-    /// instead: a stream can't be picked up where it was. Synchronous: the
-    /// process is about to end.
+    /// instead: a stream can't be picked up where it was. A job paused or
+    /// cancelled a moment before, and still stopping, ends as asked; it is
+    /// stored as paused meanwhile, so it never starts again by itself.
+    /// Synchronous: the process is about to end.
     pub fn shutdown(&self) {
         let mut state = self.lock();
         state.shutting_down = true;
         let now = now_ms();
         let mut paused = Vec::new();
         for (id, live) in &state.live {
-            if live.has_recorded() {
-                live.stop.stop(StopReason::Finish);
-                continue;
-            }
-            live.stop.stop(StopReason::Pause);
-            paused.push(id.clone());
+            let status = match live.stop.reason() {
+                Some(StopReason::Pause | StopReason::Cancel) => JobStatus::Paused,
+                // Asked to save its recording already.
+                Some(_) => continue,
+                None if live.has_recorded() => {
+                    live.stop.stop(StopReason::Finish);
+                    continue;
+                }
+                None => {
+                    live.stop.stop(StopReason::Pause);
+                    paused.push(id.clone());
+                    JobStatus::Queued
+                }
+            };
             if let Ok(Some(mut job)) = self.inner.store.get_job(id) {
-                job.status = JobStatus::Queued;
+                job.status = status;
                 job.updated_at = now;
                 let _ = self.inner.store.save_job(&job);
             }
@@ -617,13 +647,17 @@ impl JobManager {
 
     /// Closing can't wait any longer, after [`shutdown`](Self::shutdown): jobs
     /// still running stop where they are, even a recording being moved into its
-    /// folder, and keep their files for next time.
+    /// folder, and keep their files for next time. One paused or cancelled by
+    /// hand before closing stays so.
     pub fn abandon(&self) {
         let mut state = self.lock();
         let mut stopped = Vec::new();
         for (id, live) in &state.live {
+            let asked = live.stop.reason();
             live.stop.stop(StopReason::Abandon);
-            stopped.push(id.clone());
+            if !matches!(asked, Some(StopReason::Pause | StopReason::Cancel)) {
+                stopped.push(id.clone());
+            }
         }
         for id in stopped {
             if !state.paused_for_exit.contains(&id) {
@@ -634,7 +668,8 @@ impl JobManager {
 
     /// The exit [`shutdown`](Self::shutdown) made ready for didn't come, as when
     /// Windows' update installer couldn't start: downloads start again, and the
-    /// ones it paused continue. One still stopping stays paused, to resume by hand.
+    /// ones it paused continue. One still stopping stays paused, to resume by
+    /// hand: stored as waiting, it would start a second time beside itself.
     pub fn reopen(&self) {
         let paused: Vec<String> = {
             let mut state = self.lock();
@@ -643,9 +678,21 @@ impl JobManager {
             }
             state.shutting_down = false;
             let ids = std::mem::take(&mut state.paused_for_exit);
-            ids.into_iter()
-                .filter(|id| !state.live.contains_key(id))
-                .collect()
+            let (stopping, paused): (Vec<String>, Vec<String>) =
+                ids.into_iter().partition(|id| state.live.contains_key(id));
+            // Under the lock, before the scheduler can look at the queue again.
+            for id in stopping {
+                if let Ok(Some(mut job)) = self.inner.store.get_job(&id)
+                    && job.status == JobStatus::Queued
+                {
+                    job.status = JobStatus::Paused;
+                    job.updated_at = now_ms();
+                    if let Err(e) = self.inner.store.save_job(&job) {
+                        tracing::warn!(job = %id, error = %e, "could not keep a download paused");
+                    }
+                }
+            }
+            paused
         };
         for id in paused {
             // Back in its place, ahead of the downloads that were waiting behind it.
@@ -733,7 +780,8 @@ mod tests {
     };
 
     /// Behaviour by title: "ok" completes, "fail" fails, anything else runs until
-    /// stopped. "rec" records something first, and a finish saves it.
+    /// stopped. "rec" records something first, and a finish saves it. "slow"
+    /// takes a moment to stop.
     #[derive(Default)]
     struct FakeRunner {
         running: Arc<AtomicUsize>,
@@ -763,9 +811,10 @@ mod tests {
                     "fail" => JobOutcome::Failed(SyphraError::new(ErrorCode::Network, "boom")),
                     // Downloaded, but its folder's drive is full.
                     "unsaved" => {
-                        let out = ctx.jobs_root.join(&job.id).join("out");
-                        std::fs::create_dir_all(&out).unwrap();
-                        std::fs::write(out.join("x.mp4"), b"video").unwrap();
+                        let dir = ctx.jobs_root.join(&job.id);
+                        std::fs::create_dir_all(dir.join("out")).unwrap();
+                        std::fs::write(dir.join("out").join("x.mp4"), b"video").unwrap();
+                        std::fs::write(dir.join("kept.json"), br#"{"main":"out/x.mp4"}"#).unwrap();
                         JobOutcome::Failed(SyphraError::new(ErrorCode::NotSaved, "drive full"))
                     }
                     title => {
@@ -777,6 +826,9 @@ mod tests {
                             });
                         }
                         ctx.stop.stopped().await;
+                        if title == "slow" {
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                        }
                         match ctx.stop.reason() {
                             Some(StopReason::Finish) if title == "rec" => {
                                 JobOutcome::Completed(CompletedInfo {
@@ -1273,5 +1325,83 @@ mod tests {
         assert!(!m.owns_dir(&id));
         m.restore_removed(std::slice::from_ref(&id)).unwrap();
         assert!(m.owns_dir(&id));
+    }
+
+    #[tokio::test]
+    async fn cancelling_or_removing_a_download_kept_to_save_keeps_its_file() {
+        let (m, _updates, _max_running, tmp) = setup(1);
+        let id = m.enqueue(vec![new_job("unsaved")]).unwrap()[0].id.clone();
+        wait_for(|| status(&m, &id) == JobStatus::Failed).await;
+        wait_for(|| m.running_count() == 0).await;
+        let file = tmp.path().join(&id).join("out").join("x.mp4");
+
+        // "Save again" waits behind a download in the one slot, and is
+        // cancelled there: the file stays, to save again.
+        let long = m.enqueue(vec![new_job("long")]).unwrap()[0].id.clone();
+        wait_for(|| status(&m, &long) == JobStatus::Running).await;
+        m.retry(&id).unwrap();
+        assert_eq!(status(&m, &id), JobStatus::Queued);
+        m.cancel(&id).await.unwrap();
+        let job = m.store().get_job(&id).unwrap().unwrap();
+        assert_eq!(job.status, JobStatus::Failed);
+        assert!(job.holds_kept_download());
+        assert!(file.is_file());
+
+        // Paused while it was being moved: removed, it waits for Undo too.
+        let mut job = m.store().get_job(&id).unwrap().unwrap();
+        job.status = JobStatus::Paused;
+        job.error = None;
+        m.store().save_job(&job).unwrap();
+        assert_eq!(m.remove(std::slice::from_ref(&id)).await.unwrap().len(), 1);
+        assert!(file.is_file());
+        m.restore_removed(std::slice::from_ref(&id)).unwrap();
+        assert_eq!(status(&m, &id), JobStatus::Paused);
+        m.cancel(&long).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_download_paused_or_cancelled_just_before_closing_stays_so() {
+        for cancel in [false, true] {
+            let (m, _updates, _max_running, _tmp) = setup(2);
+            let ids = ids(m.enqueue(vec![new_job("slow"), new_job("a")]).unwrap());
+            wait_for(|| m.running_count() == 2).await;
+            if cancel {
+                m.cancel(&ids[0]).await.unwrap();
+            } else {
+                m.pause(&ids[0]).unwrap();
+            }
+            // Still stopping when Syphra closes, and gone before it ends.
+            m.shutdown();
+            assert_eq!(status(&m, &ids[0]), JobStatus::Paused, "cancel: {cancel}");
+            assert_eq!(status(&m, &ids[1]), JobStatus::Queued);
+            m.abandon();
+            wait_for(|| m.running_count() == 0).await;
+            let ended = if cancel {
+                JobStatus::Cancelled
+            } else {
+                JobStatus::Paused
+            };
+            assert_eq!(status(&m, &ids[0]), ended, "cancel: {cancel}");
+            assert_eq!(status(&m, &ids[1]), JobStatus::Queued);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_still_stopping_when_closing_is_called_off_runs_once() {
+        let (m, _updates, max_running, _tmp) = setup(2);
+        let id = m.enqueue(vec![new_job("slow")]).unwrap()[0].id.clone();
+        wait_for(|| status(&m, &id) == JobStatus::Running).await;
+        m.shutdown();
+        assert_eq!(status(&m, &id), JobStatus::Queued);
+        // Windows' update installer didn't start, while the job still stops.
+        m.reopen();
+        wait_for(|| m.running_count() == 0).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            max_running.load(Ordering::SeqCst),
+            1,
+            "never two runs at once"
+        );
+        assert_eq!(status(&m, &id), JobStatus::Paused, "to resume by hand");
     }
 }

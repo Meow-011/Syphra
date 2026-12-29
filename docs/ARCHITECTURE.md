@@ -78,7 +78,8 @@ Pausing ends the processes and keeps the job folder, so resuming carries on from
 the partial files. A live recording can't go on where it stopped: one cut off
 (the computer turned off, say) first saves what it has into the download folder
 when it starts again, then records anew. Cancelling ends the processes and
-deletes the folder.
+deletes the folder, unless it holds a finished download that wasn't moved in
+yet.
 
 ## Design rules
 
