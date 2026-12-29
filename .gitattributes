@@ -1,0 +1,3 @@
+# Text files are stored with LF line endings, whatever system they come from;
+# each checkout gets its own system's endings. Binary files are left as they are.
+* text=auto
