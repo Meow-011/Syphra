@@ -2,13 +2,15 @@
 //! room a download folder has.
 
 use std::{
+    borrow::Cow,
     io,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt;
 use ts_rs::TS;
 
 /// `len` random lowercase hex characters (at most 32), for the names of scratch
@@ -40,15 +42,38 @@ fn numbered(stem: &str, n: u32, rest: &str) -> String {
 /// `name` as it's saved: macOS and Linux hide a name that starts with a dot, and
 /// a title can start with one (a stream at `.../.m3u8` is called ".m3u8"). Those
 /// dots go, with any spaces among them, and a name that is nothing else becomes
-/// `_`. [`folder_name`] trims them from a playlist's folder too.
-fn unhidden(name: &str) -> &str {
-    if !name.starts_with('.') {
-        return name;
+/// `_`. A name that starts with one Windows keeps for a device (`con.mp4`, which
+/// `.con.mp4` would become) gets an `_` after it, as [`folder_name`] gives a
+/// playlist's folder.
+fn saved_name(name: &str) -> Cow<'_, str> {
+    let shown = if name.starts_with('.') {
+        match name.trim_start_matches(|c: char| c == '.' || c.is_whitespace()) {
+            "" => "_",
+            rest => rest,
+        }
+    } else {
+        name
+    };
+    match device_name_end(shown) {
+        Some(end) => {
+            let mut safe = shown.to_owned();
+            safe.insert(end, '_');
+            Cow::Owned(safe)
+        }
+        None => Cow::Borrowed(shown),
     }
-    match name.trim_start_matches(|c: char| c == '.' || c.is_whitespace()) {
-        "" => "_",
-        rest => rest,
-    }
+}
+
+/// Where the part of `name` before its first dot ends, if Windows takes that
+/// part for a device (`con` in `con.mp4`, `NUL ` in `NUL .txt`): a file named so
+/// can't be made or opened there.
+fn device_name_end(name: &str) -> Option<usize> {
+    let end = name.find('.').unwrap_or(name.len());
+    let stem = name[..end].trim_end();
+    DEVICE_NAMES
+        .iter()
+        .any(|device| device.eq_ignore_ascii_case(stem))
+        .then_some(end)
 }
 
 /// How many numbered names (" (1)", " (2)"...) are tried before giving up.
@@ -68,6 +93,141 @@ fn stopped() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "stopped while saving")
 }
 
+/// The steps a move into a download folder takes, written down in the job's
+/// folder as they are taken. A move cut short by a crash or a power cut leaves
+/// empty files holding names, a part copy, or some chapter files moved and some
+/// not: the next try takes all of that back first ([`MoveLog::undo`]), then
+/// moves the download again, under the names it would have had.
+#[derive(Debug, Clone, Default)]
+pub struct MoveLog {
+    /// None: nothing is written down (a move that needs no taking back).
+    path: Option<PathBuf>,
+}
+
+/// One step of a move, as [`MoveLog`] writes it down: each before it is taken.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Step {
+    /// An empty file made to hold a name, until the file moved in replaces it.
+    Placeholder(PathBuf),
+    /// A copy onto another drive, made under a scratch name first.
+    Scratch(PathBuf),
+    /// A folder made for chapter files.
+    Folder(PathBuf),
+    /// A file moved, or about to be, from the first path to the second.
+    Moved(PathBuf, PathBuf),
+}
+
+impl MoveLog {
+    /// A log kept in the file `path`.
+    pub fn at(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    /// No log.
+    pub fn off() -> Self {
+        Self::default()
+    }
+
+    /// Write `step` down, and onto the disk, before the move goes on. Best
+    /// effort: a move isn't failed for its log.
+    async fn note(&self, step: Step) {
+        let Some(path) = &self.path else { return };
+        let written = async {
+            let mut line = serde_json::to_vec(&step).map_err(io::Error::other)?;
+            line.push(b'\n');
+            let mut file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .await?;
+            file.write_all(&line).await?;
+            file.sync_data().await
+        }
+        .await;
+        if let Err(e) = written {
+            tracing::warn!(error = %e, "could not write down a step of the move");
+        }
+    }
+
+    /// Take back what a move cut short did, its last step first, and forget it.
+    /// Files are moved back. The only ones deleted are the move's own: an empty
+    /// file holding a name, a part copy, and a whole copy whose source is still
+    /// there.
+    pub async fn undo(&self) {
+        let Some(path) = &self.path else { return };
+        let Ok(text) = tokio::fs::read(path).await else {
+            return;
+        };
+        // A line the computer turned off in the middle of is skipped.
+        let steps: Vec<Step> = text
+            .split(|b| *b == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect();
+        if !steps.is_empty() {
+            tracing::info!(
+                steps = steps.len(),
+                "taking back a move into the download folder that was cut short"
+            );
+        }
+        let whole = uninterrupted();
+        for step in steps.iter().rev() {
+            match step {
+                Step::Moved(from, to) => {
+                    if !to.exists() {
+                        continue;
+                    }
+                    if from.exists() {
+                        // Before the move both are there, the second an empty
+                        // file holding its name (deleted below). After a copy
+                        // onto another drive that ended just before its source
+                        // was deleted, they are alike: the copy goes, as its
+                        // source stays.
+                        if same_size(from, to).await {
+                            let _ = tokio::fs::remove_file(to).await;
+                        }
+                        continue;
+                    }
+                    if let Err(e) = place(to, from, &whole, &MoveLog::off()).await {
+                        tracing::warn!(file = %to.display(), error = %e, "could not move a file back; it stays where it was moved");
+                    }
+                }
+                Step::Placeholder(path) => {
+                    if tokio::fs::metadata(path)
+                        .await
+                        .is_ok_and(|m| m.is_file() && m.len() == 0)
+                    {
+                        let _ = tokio::fs::remove_file(path).await;
+                    }
+                }
+                Step::Scratch(path) => {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+                // Only when nothing is left in it.
+                Step::Folder(path) => {
+                    let _ = tokio::fs::remove_dir(path).await;
+                }
+            }
+        }
+        self.clear().await;
+    }
+
+    /// Forget the steps written down: the move ended, done or taken back.
+    pub async fn clear(&self) {
+        if let Some(path) = &self.path {
+            let _ = tokio::fs::remove_file(path).await;
+        }
+    }
+}
+
+/// Both are files of the same size.
+async fn same_size(a: &Path, b: &Path) -> bool {
+    match (tokio::fs::metadata(a).await, tokio::fs::metadata(b).await) {
+        (Ok(a), Ok(b)) => a.is_file() && b.is_file() && a.len() == b.len(),
+        _ => false,
+    }
+}
+
 /// What a finished download left in its job folder, to be saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DownloadFiles {
@@ -78,6 +238,9 @@ pub struct DownloadFiles {
     pub chapters_dir: Option<PathBuf>,
     /// Files kept beside the main one, named after it (`v.en.srt`, `v.jpg`).
     pub sidecars: Vec<Sidecar>,
+    /// The name to save the main file under, when not its own: a recording cut
+    /// off is saved from FFmpeg's `v.mp4.part` as `v.ts`.
+    pub save_as: Option<String>,
 }
 
 /// A file that belongs to a download and is saved with it.
@@ -125,39 +288,60 @@ impl Placed {
 /// any of those names is taken. Chapter files go into a new folder instead
 /// (`name`, else `name (1)`...) with the thumbnail as `cover.<ext>` and the
 /// subtitles under their own names; the whole file is not saved then. A name
-/// that starts with a dot is saved without it ([`unhidden`]).
+/// that starts with a dot is saved without it ([`saved_name`]).
 ///
 /// The main file, or any chapter file, failing to move fails the whole move, as
 /// does `interrupt` saying stop; a sidecar that can't be moved is skipped. A move
-/// that fails leaves the files where they were, to be moved again.
+/// that fails leaves the files where they were, to be moved again. Each step is
+/// written down in `log` first, for a move cut short to be taken back.
 pub async fn place_download(
     files: &DownloadFiles,
     dest_dir: &Path,
     interrupt: &Interrupt,
+    log: &MoveLog,
 ) -> io::Result<Placed> {
     tokio::fs::create_dir_all(dest_dir).await?;
     if let Some(dir) = &files.chapters_dir {
         match files_in(dir).await {
             Ok(chapters) if !chapters.is_empty() => {
-                return place_chapters(dir, &chapters, &files.sidecars, dest_dir, interrupt).await;
+                return place_chapters(dir, &chapters, &files.sidecars, dest_dir, interrupt, log)
+                    .await;
             }
             Ok(_) => {}
             // The whole file is saved instead.
             Err(e) => tracing::warn!(error = %e, "cannot read the chapter files"),
         }
     }
-    place_group(&files.main, &files.sidecars, dest_dir, interrupt).await
+    // A name only, never a path out of `dest_dir`.
+    let main_name = match files.save_as.as_deref().filter(|name| {
+        let mut parts = Path::new(name).components();
+        matches!(parts.next(), Some(std::path::Component::Normal(n)) if n == *name)
+            && parts.next().is_none()
+    }) {
+        Some(name) => name.to_owned(),
+        None => name_of(&files.main)?,
+    };
+    place_group(
+        &files.main,
+        &main_name,
+        &files.sidecars,
+        dest_dir,
+        interrupt,
+        log,
+    )
+    .await
 }
 
-/// The main file and its sidecars, under one free stem.
+/// The main file, saved as `main_name`, and its sidecars, under one free stem.
 async fn place_group(
     main: &Path,
+    main_name: &str,
     sidecars: &[Sidecar],
     dest_dir: &Path,
     interrupt: &Interrupt,
+    log: &MoveLog,
 ) -> io::Result<Placed> {
-    let main_name = name_of(main)?;
-    let (stem, main_rest) = split_stem(&main_name);
+    let (stem, main_rest) = split_stem(main_name);
     // Each file's name after the shared stem: ".mp4", ".en.srt", ".jpg".
     let mut rests = vec![main_rest.to_owned()];
     let mut members = Vec::with_capacity(sidecars.len());
@@ -174,10 +358,15 @@ async fn place_group(
             None => tracing::warn!(file = %name, "not named after the download; left behind"),
         }
     }
-    let (targets, n) = reserve_group(dest_dir, unhidden(stem), &rests).await?;
+    let (targets, n) = reserve_group(dest_dir, &saved_name(stem), &rests).await?;
+    for target in &targets {
+        log.note(Step::Placeholder(target.clone())).await;
+    }
 
     // The main file first: without it the others mean nothing.
-    if let Err(e) = place(main, &targets[0], interrupt).await {
+    log.note(Step::Moved(main.to_owned(), targets[0].clone()))
+        .await;
+    if let Err(e) = place(main, &targets[0], interrupt, log).await {
         remove_files(&targets).await;
         return Err(e);
     }
@@ -192,7 +381,9 @@ async fn place_group(
     // Small, and the download is saved by now: they aren't stopped.
     let small = uninterrupted();
     for (sidecar, target) in members.into_iter().zip(&targets[1..]) {
-        match place(&sidecar.path, target, &small).await {
+        log.note(Step::Moved(sidecar.path.clone(), target.clone()))
+            .await;
+        match place(&sidecar.path, target, &small, log).await {
             Ok(()) => placed.add_sidecar(sidecar.kind, size_of(target).await),
             Err(e) => {
                 tracing::warn!(file = %target.display(), error = %e, "could not save a file beside the download");
@@ -252,9 +443,16 @@ async fn reserve(path: &Path) -> io::Result<()> {
 }
 
 /// Move `src` to `dst`, which must be free.
-async fn move_to_free(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::Result<()> {
+async fn move_to_free(
+    src: &Path,
+    dst: &Path,
+    interrupt: &Interrupt,
+    log: &MoveLog,
+) -> io::Result<()> {
     reserve(dst).await?;
-    if let Err(e) = place(src, dst, interrupt).await {
+    log.note(Step::Placeholder(dst.to_owned())).await;
+    log.note(Step::Moved(src.to_owned(), dst.to_owned())).await;
+    if let Err(e) = place(src, dst, interrupt, log).await {
         let _ = tokio::fs::remove_file(dst).await;
         return Err(e);
     }
@@ -269,12 +467,14 @@ async fn place_chapters(
     sidecars: &[Sidecar],
     dest_dir: &Path,
     interrupt: &Interrupt,
+    log: &MoveLog,
 ) -> io::Result<Placed> {
     let names = chapters
         .iter()
         .map(|c| name_of(c))
         .collect::<io::Result<Vec<String>>>()?;
-    let (folder, n) = create_free_dir(dest_dir, unhidden(&name_of(chapters_dir)?)).await?;
+    let (folder, n) = create_free_dir(dest_dir, &saved_name(&name_of(chapters_dir)?)).await?;
+    log.note(Step::Folder(folder.clone())).await;
     let mut placed = Placed {
         path: folder.clone(),
         renamed: n > 0,
@@ -289,7 +489,7 @@ async fn place_chapters(
         let result = if interrupt() {
             Err(stopped())
         } else {
-            move_to_free(src, &target, interrupt).await
+            move_to_free(src, &target, interrupt, log).await
         };
         if let Err(e) = result {
             // Leave nothing half done: put back what was moved, so the download
@@ -310,10 +510,10 @@ async fn place_chapters(
                 Some(ext) => format!("cover.{}", ext.to_string_lossy()),
                 None => "cover".to_owned(),
             },
-            SidecarKind::Subtitle => unhidden(&name_of(&sidecar.path)?).to_owned(),
+            SidecarKind::Subtitle => saved_name(&name_of(&sidecar.path)?).into_owned(),
         };
         let target = folder.join(name);
-        match move_to_free(&sidecar.path, &target, &uninterrupted()).await {
+        match move_to_free(&sidecar.path, &target, &uninterrupted(), log).await {
             Ok(()) => placed.add_sidecar(sidecar.kind, size_of(&target).await),
             Err(e) => {
                 tracing::warn!(file = %target.display(), error = %e, "could not save a file beside the chapters");
@@ -339,12 +539,17 @@ async fn create_free_dir(dest_dir: &Path, name: &str) -> io::Result<(PathBuf, u3
     ))
 }
 
-/// Regular files directly inside `dir`, by name.
+/// Regular files directly inside `dir`, by name, but a part copy a move back
+/// from another drive left there ([`put_back`] stopped by a crash).
 async fn files_in(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut entries = tokio::fs::read_dir(dir).await?;
     let mut files = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
-        if entry.file_type().await?.is_file() {
+        let scratch = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(SCRATCH_PREFIX);
+        if !scratch && entry.file_type().await?.is_file() {
             files.push(entry.path());
         }
     }
@@ -373,13 +578,13 @@ async fn remove_files(paths: &[PathBuf]) {
 async fn put_back(moved: &[(&Path, PathBuf)]) {
     let whole = uninterrupted();
     for (from, to) in moved.iter().rev() {
-        if let Err(e) = place(to, from, &whole).await {
+        if let Err(e) = place(to, from, &whole, &MoveLog::off()).await {
             tracing::warn!(file = %to.display(), error = %e, "could not put a file back; it stays where it was moved");
         }
     }
 }
 
-async fn place(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::Result<()> {
+async fn place(src: &Path, dst: &Path, interrupt: &Interrupt, log: &MoveLog) -> io::Result<()> {
     // Same volume: rename. Retry briefly, as antivirus scanners on Windows often
     // hold a freshly written file for a moment.
     for attempt in 1..=5u64 {
@@ -394,19 +599,37 @@ async fn place(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::Result<()> 
             Err(_) => tokio::time::sleep(Duration::from_millis(150 * attempt)).await,
         }
     }
-    copy_into_place(src, dst, interrupt).await
+    copy_into_place(src, dst, interrupt, log).await
 }
+
+/// How the scratch copies of a move onto another drive are named: `.syphra-`,
+/// a random id, `.part`.
+const SCRATCH_PREFIX: &str = ".syphra-";
 
 /// Move `src` onto another volume: copy it beside `dst` under a scratch name,
 /// flush it, then rename it over `dst`'s placeholder and delete the source. The
 /// file's own name never shows a partial copy, not even if Syphra, or the
-/// computer, stops halfway; at worst a `.syphra-….part` file is left beside it.
-/// A copy `interrupt` stops leaves nothing but the placeholder.
-async fn copy_into_place(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::Result<()> {
-    let part = dst.with_file_name(format!(".syphra-{}.part", random_id(12)));
+/// computer, stops halfway; then the scratch copy, written down in `log`, is
+/// deleted by the next try. A copy `interrupt` stops leaves nothing but the
+/// placeholder.
+async fn copy_into_place(
+    src: &Path,
+    dst: &Path,
+    interrupt: &Interrupt,
+    log: &MoveLog,
+) -> io::Result<()> {
+    let part = dst.with_file_name(format!("{SCRATCH_PREFIX}{}.part", random_id(12)));
+    let out = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)
+        .await?
+        .into_std()
+        .await;
+    log.note(Step::Scratch(part.clone())).await;
     let copied = async {
-        let (from, to, interrupt) = (src.to_owned(), part.clone(), interrupt.clone());
-        tokio::task::spawn_blocking(move || copy_file(&from, &to, &*interrupt))
+        let (from, interrupt) = (src.to_owned(), interrupt.clone());
+        tokio::task::spawn_blocking(move || copy_file(&from, out, &*interrupt))
             .await
             .map_err(io::Error::other)??;
         rename_retry(&part, dst).await
@@ -424,19 +647,16 @@ async fn copy_into_place(src: &Path, dst: &Path, interrupt: &Interrupt) -> io::R
 /// pieces it can be stopped.
 const COPY_PIECE: usize = 1 << 20;
 
-/// Copy `src` into the new file `to` piece by piece, asking `interrupt` before
-/// each, then flush it and give it `src`'s modification time, as a move keeps it.
+/// Copy `src` into the new, empty file `out` piece by piece, asking `interrupt`
+/// before each, then flush it and give it `src`'s modification time, as a move
+/// keeps it.
 fn copy_file(
     src: &Path,
-    to: &Path,
+    mut out: std::fs::File,
     interrupt: &(dyn Fn() -> bool + Send + Sync),
 ) -> io::Result<()> {
     use std::io::{Read, Write};
     let mut from = std::fs::File::open(src)?;
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)?;
     let mut piece = vec![0; COPY_PIECE];
     loop {
         if interrupt() {
@@ -554,10 +774,8 @@ pub fn folder_name(raw: &str) -> Option<String> {
     if name.chars().all(|c| c == '_' || c == '.' || c == ' ') {
         return None;
     }
-    let stem_len = name.find('.').unwrap_or(name.len());
-    let stem = name[..stem_len].trim_end().to_ascii_uppercase();
-    if DEVICE_NAMES.contains(&stem.as_str()) {
-        name.insert(stem_len, '_');
+    if let Some(end) = device_name_end(&name) {
+        name.insert(end, '_');
     }
     Some(name)
 }
@@ -1008,17 +1226,27 @@ mod tests {
     #[test]
     fn hidden_names_lose_their_dots() {
         assert_eq!(
-            unhidden(".m3u8 2026-12-29 00_57 [.m3u8]"),
+            saved_name(".m3u8 2026-12-29 00_57 [.m3u8]"),
             "m3u8 2026-12-29 00_57 [.m3u8]"
         );
-        assert_eq!(unhidden(". . .ไลฟ์สด"), "ไลฟ์สด");
+        assert_eq!(saved_name(". . .ไลฟ์สด"), "ไลฟ์สด");
         for nothing in [".", "...", ". . "] {
-            assert_eq!(unhidden(nothing), "_", "{nothing:?}");
+            assert_eq!(saved_name(nothing), "_", "{nothing:?}");
         }
         // Names macOS and Linux show stay as they are.
-        for shown in ["Talk [x]", "Mr. Bean", " .x", "_.x"] {
-            assert_eq!(unhidden(shown), shown);
+        for shown in ["Talk [x]", "Mr. Bean", " .x", "_.x", "Console", "con game"] {
+            assert_eq!(saved_name(shown), shown);
         }
+    }
+
+    #[test]
+    fn names_windows_keeps_for_devices_get_an_underscore() {
+        // A title of ".con" would be saved as "con", which Windows can't make.
+        assert_eq!(saved_name(".con"), "con_");
+        assert_eq!(saved_name("..NUL"), "NUL_");
+        assert_eq!(saved_name("aux"), "aux_");
+        assert_eq!(saved_name("Com1 .en"), "Com1 _.en");
+        assert_eq!(saved_name("lpt9.x"), "lpt9_.x");
     }
 
     /// Make `dir` with these files in it (name, contents).
@@ -1067,11 +1295,12 @@ mod tests {
         let src = tmp.path().join("v.mp4");
         std::fs::write(&src, b"new").unwrap();
         let files = DownloadFiles {
+            save_as: None,
             main: src.clone(),
             chapters_dir: None,
             sidecars: Vec::new(),
         };
-        let placed = place_download(&files, &dest, &uninterrupted())
+        let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
 
@@ -1094,7 +1323,9 @@ mod tests {
         let dst = dest.join("v.mp4");
         reserve(&dst).await.unwrap();
 
-        copy_into_place(&src, &dst, &uninterrupted()).await.unwrap();
+        copy_into_place(&src, &dst, &uninterrupted(), &MoveLog::off())
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"the whole video");
         assert!(!src.exists());
         assert_eq!(names(&dest), ["v.mp4"], "no scratch copy is left");
@@ -1104,7 +1335,7 @@ mod tests {
         reserve(&dst).await.unwrap();
         let missing = tmp.path().join("gone.mp4");
         assert!(
-            copy_into_place(&missing, &dst, &uninterrupted())
+            copy_into_place(&missing, &dst, &uninterrupted(), &MoveLog::off())
                 .await
                 .is_err()
         );
@@ -1128,7 +1359,9 @@ mod tests {
             let asked = asked.clone();
             Arc::new(move || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2)
         };
-        let err = copy_into_place(&src, &dst, &stop).await.unwrap_err();
+        let err = copy_into_place(&src, &dst, &stop, &MoveLog::off())
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
         assert_eq!(
             std::fs::metadata(&src).unwrap().len(),
@@ -1145,7 +1378,9 @@ mod tests {
             .unwrap()
             .set_modified(date)
             .unwrap();
-        copy_into_place(&src, &dst, &uninterrupted()).await.unwrap();
+        copy_into_place(&src, &dst, &uninterrupted(), &MoveLog::off())
+            .await
+            .unwrap();
         let copied = std::fs::metadata(&dst).unwrap();
         assert_eq!(copied.len(), COPY_PIECE as u64 * 3 + 5);
         assert_eq!(copied.modified().unwrap(), date);
@@ -1166,9 +1401,16 @@ mod tests {
         ];
 
         // The third is missing: the two moved go back, and the folder goes.
-        let err = place_chapters(&chapters, &list, &[], &dest, &uninterrupted())
-            .await
-            .unwrap_err();
+        let err = place_chapters(
+            &chapters,
+            &list,
+            &[],
+            &dest,
+            &uninterrupted(),
+            &MoveLog::off(),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
         assert_eq!(names(&chapters), ["01.mp4", "02.mp4"]);
         assert_eq!(
@@ -1183,7 +1425,7 @@ mod tests {
             let asked = asked.clone();
             Arc::new(move || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1)
         };
-        let err = place_chapters(&chapters, &list[..2], &[], &dest, &stop)
+        let err = place_chapters(&chapters, &list[..2], &[], &dest, &stop, &MoveLog::off())
             .await
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
@@ -1254,11 +1496,12 @@ mod tests {
             }
             let main = out.join("v.mp4");
             let files = DownloadFiles {
+                save_as: None,
                 sidecars: find_sidecars(&main, true, true),
                 chapters_dir: None,
                 main,
             };
-            let placed = place_download(&files, &dest, &uninterrupted())
+            let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
                 .await
                 .unwrap();
 
@@ -1312,12 +1555,13 @@ mod tests {
         assert_eq!(find_folder_with_files(&out), Some(chapters.clone()));
         let main = out.join("Talk [x].mp4");
         let files = DownloadFiles {
+            save_as: None,
             sidecars: find_sidecars(&main, true, true),
             chapters_dir: Some(chapters.clone()),
             main: main.clone(),
         };
         let dest = tmp.path().join("dest");
-        let placed = place_download(&files, &dest, &uninterrupted())
+        let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
         let folder = dest.join("Talk [x]");
@@ -1348,11 +1592,12 @@ mod tests {
         // Again: the folder's name is taken, so is a file's of that name elsewhere.
         write_files(&chapters, &[("01 - Intro.mp4", "intro")]);
         let again = DownloadFiles {
+            save_as: None,
             main: main.clone(),
             chapters_dir: Some(chapters.clone()),
             sidecars: Vec::new(),
         };
-        let placed = place_download(&again, &dest, &uninterrupted())
+        let placed = place_download(&again, &dest, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
         assert_eq!(placed.path, dest.join("Talk [x] (1)"));
@@ -1366,7 +1611,7 @@ mod tests {
         let blocked = tmp.path().join("blocked");
         write_files(&blocked, &[("Talk [x]", "a file, not a folder")]);
         write_files(&chapters, &[("01 - Intro.mp4", "intro")]);
-        let placed = place_download(&again, &blocked, &uninterrupted())
+        let placed = place_download(&again, &blocked, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
         assert_eq!(placed.path, blocked.join("Talk [x] (1)"));
@@ -1381,12 +1626,13 @@ mod tests {
         assert_eq!(find_folder_with_files(&out), None);
 
         let files = DownloadFiles {
+            save_as: None,
             main: out.join("v.mp4"),
             chapters_dir: Some(out.join("empty")),
             sidecars: Vec::new(),
         };
         let dest = tmp.path().join("dest");
-        let placed = place_download(&files, &dest, &uninterrupted())
+        let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
         assert_eq!((placed.path, placed.chapters), (dest.join("v.mp4"), None));
@@ -1407,11 +1653,12 @@ mod tests {
         );
         let main = out.join(".m3u8 2026-12-29 [.m3u8].mp4");
         let files = DownloadFiles {
+            save_as: None,
             sidecars: find_sidecars(&main, true, false),
             chapters_dir: None,
             main: main.clone(),
         };
-        let placed = place_download(&files, &dest, &uninterrupted())
+        let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
         assert_eq!(placed.path, dest.join("m3u8 2026-12-29 [.m3u8].mp4"));
@@ -1428,11 +1675,12 @@ mod tests {
         // Again: the number goes after the name as it's saved.
         write_files(&out, &[(".m3u8 2026-12-29 [.m3u8].mp4", "video")]);
         let again = DownloadFiles {
+            save_as: None,
             main,
             chapters_dir: None,
             sidecars: Vec::new(),
         };
-        let placed = place_download(&again, &dest, &uninterrupted())
+        let placed = place_download(&again, &dest, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
         assert_eq!(placed.path, dest.join("m3u8 2026-12-29 [.m3u8] (1).mp4"));
@@ -1448,15 +1696,149 @@ mod tests {
         write_files(&chapters, &[("01 - Intro.mp4", "intro")]);
         let main = out.join(".m3u8 [x].mp4");
         let files = DownloadFiles {
+            save_as: None,
             sidecars: find_sidecars(&main, true, false),
             chapters_dir: Some(chapters),
             main,
         };
-        let placed = place_download(&files, &dest, &uninterrupted())
+        let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
             .await
             .unwrap();
         assert_eq!(placed.path, dest.join("m3u8 [x]"));
         assert_eq!(names(&placed.path), ["01 - Intro.mp4", "m3u8 [x].en.srt"]);
+    }
+
+    #[tokio::test]
+    async fn a_file_can_be_saved_under_another_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        let out = tmp.path().join("out");
+        write_files(&out, &[("v.mp4.part", "recorded")]);
+        let files = DownloadFiles {
+            main: out.join("v.mp4.part"),
+            chapters_dir: None,
+            sidecars: Vec::new(),
+            save_as: Some("v.ts".into()),
+        };
+        let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
+            .await
+            .unwrap();
+        assert_eq!(placed.path, dest.join("v.ts"));
+        assert!(names(&out).is_empty());
+
+        // Never anywhere but the folder.
+        write_files(&out, &[("w.mp4.part", "recorded")]);
+        let files = DownloadFiles {
+            main: out.join("w.mp4.part"),
+            save_as: Some(format!("..{}w.ts", std::path::MAIN_SEPARATOR)),
+            ..files
+        };
+        let placed = place_download(&files, &dest, &uninterrupted(), &MoveLog::off())
+            .await
+            .unwrap();
+        assert_eq!(placed.path, dest.join("w.mp4.part"));
+    }
+
+    #[tokio::test]
+    async fn a_move_cut_short_is_taken_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("dest");
+        let out = tmp.path().join("out");
+        let log = MoveLog::at(tmp.path().join("moving.log"));
+        write_files(&out, &[("v.mp4", "video"), ("v.en.srt", "s")]);
+        let main = out.join("v.mp4");
+        let files = DownloadFiles {
+            sidecars: find_sidecars(&main, true, false),
+            chapters_dir: None,
+            main,
+            save_as: None,
+        };
+        // As if the computer turned off as the move ended: all of it is taken
+        // back, and the next try saves under the same names.
+        place_download(&files, &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        assert_eq!(names(&dest), ["v.en.srt", "v.mp4"]);
+        log.undo().await;
+        assert!(names(&dest).is_empty());
+        assert_eq!(std::fs::read_to_string(out.join("v.mp4")).unwrap(), "video");
+        assert_eq!(names(&out), ["v.en.srt", "v.mp4"]);
+        assert!(!tmp.path().join("moving.log").exists());
+        let placed = place_download(&files, &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        assert_eq!(placed.path, dest.join("v.mp4"));
+        log.clear().await;
+
+        // Chapter files, some moved: they go back, and so does their folder.
+        let chapters = out.join("Talk");
+        write_files(&chapters, &[("01.mp4", "one"), ("02.mp4", "two")]);
+        let files = DownloadFiles {
+            main: out.join("Talk.mp4"),
+            chapters_dir: Some(chapters.clone()),
+            sidecars: Vec::new(),
+            save_as: None,
+        };
+        place_download(&files, &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        std::fs::rename(dest.join("Talk").join("02.mp4"), chapters.join("02.mp4")).unwrap();
+        log.undo().await;
+        assert_eq!(names(&chapters), ["01.mp4", "02.mp4"]);
+        assert_eq!(names(&dest), ["v.en.srt", "v.mp4"]);
+
+        // Cut short before the file moved: the empty file holding its name and
+        // a part copy go, a file of the user's stays, and a torn last line is
+        // skipped.
+        write_files(&out, &[("w.mp4", "video")]);
+        let (held, part) = (dest.join("w.mp4"), dest.join(".syphra-0123456789ab.part"));
+        reserve(&held).await.unwrap();
+        log.note(Step::Placeholder(held.clone())).await;
+        log.note(Step::Moved(out.join("w.mp4"), held.clone())).await;
+        std::fs::write(&part, "vid").unwrap();
+        log.note(Step::Scratch(part)).await;
+        log.note(Step::Placeholder(dest.join("v.mp4"))).await;
+        let mut torn = std::fs::OpenOptions::new()
+            .append(true)
+            .open(tmp.path().join("moving.log"))
+            .unwrap();
+        std::io::Write::write_all(&mut torn, b"{\"moved\":[\"").unwrap();
+        drop(torn);
+        log.undo().await;
+        assert_eq!(names(&dest), ["v.en.srt", "v.mp4"]);
+        assert_eq!(std::fs::read_to_string(out.join("w.mp4")).unwrap(), "video");
+
+        // A copy onto another drive, cut short just before its source was
+        // deleted: the copy goes, the source stays, and the name is free again.
+        let copied = dest.join("w.mp4");
+        reserve(&copied).await.unwrap();
+        log.note(Step::Placeholder(copied.clone())).await;
+        log.note(Step::Moved(out.join("w.mp4"), copied.clone()))
+            .await;
+        std::fs::write(&copied, "video").unwrap();
+        log.undo().await;
+        assert_eq!(names(&dest), ["v.en.srt", "v.mp4"]);
+        assert_eq!(std::fs::read_to_string(out.join("w.mp4")).unwrap(), "video");
+        // A file unlike the source isn't that copy, and stays.
+        std::fs::write(&copied, "vid").unwrap();
+        log.note(Step::Moved(out.join("w.mp4"), copied.clone()))
+            .await;
+        log.undo().await;
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), "vid");
+        assert_eq!(std::fs::read_to_string(out.join("w.mp4")).unwrap(), "video");
+    }
+
+    #[tokio::test]
+    async fn a_part_copy_left_among_chapters_is_no_chapter() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_files(
+            tmp.path(),
+            &[("01.mp4", "one"), (".syphra-0123456789ab.part", "on")],
+        );
+        assert_eq!(
+            files_in(tmp.path()).await.unwrap(),
+            [tmp.path().join("01.mp4")]
+        );
     }
 
     #[test]

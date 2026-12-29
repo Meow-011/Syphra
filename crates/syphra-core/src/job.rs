@@ -50,6 +50,9 @@ pub const INFO_JSON_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 /// In a job's folder: the files of a finished download, until they are moved
 /// into the destination folder ([`KeptFiles`]).
 const KEPT_LIST: &str = "kept.json";
+/// In a job's folder: the steps of a move into the destination folder, while it
+/// goes on ([`fsutil::MoveLog`]).
+const MOVE_LOG: &str = "moving.log";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompletedInfo {
@@ -203,9 +206,15 @@ pub async fn run_download(
     emit: &(dyn Fn(ProgressSnapshot) + Send + Sync),
 ) -> JobOutcome {
     let job_dir = jobs_root.join(spec.job_id);
+    move_log(&job_dir).undo().await;
     let outcome = run_in_dir(tools, &job_dir, spec, &stop, emit).await;
     end_run(spec.job_id, &job_dir, &outcome).await;
     outcome
+}
+
+/// The record of a move out of `job_dir`, for one cut short to be taken back.
+fn move_log(job_dir: &Path) -> fsutil::MoveLog {
+    fsutil::MoveLog::at(job_dir.join(MOVE_LOG))
 }
 
 /// The job's folder holds a finished download that wasn't moved into its folder
@@ -218,9 +227,7 @@ pub fn has_kept_download(jobs_root: &Path, job_id: &str) -> bool {
 /// it in the file manager.
 pub fn kept_download_path(jobs_root: &Path, job_id: &str) -> Option<PathBuf> {
     let job_dir = jobs_root.join(job_id);
-    let text = std::fs::read(job_dir.join(KEPT_LIST)).ok()?;
-    let kept: KeptFiles = serde_json::from_slice(&text).ok()?;
-    let (files, _) = kept.files(&job_dir)?;
+    let (files, _) = KeptFiles::from_list(&job_dir, std::fs::read(job_dir.join(KEPT_LIST)))?;
     Some(
         files
             .chapters_dir
@@ -240,13 +247,16 @@ pub async fn save_kept_download(
     emit: &(dyn Fn(ProgressSnapshot) + Send + Sync),
 ) -> JobOutcome {
     let job_dir = jobs_root.join(job_id);
+    let log = move_log(&job_dir);
+    // A move cut short is taken back first, so the files are all where listed.
+    log.undo().await;
     let mut tracker = ProgressTracker::new();
     tracker.set_finalizing();
     emit(tracker.snapshot());
     let outcome = match KeptFiles::read(&job_dir).await {
         Some((files, height)) => {
             tracing::info!(job = job_id, "saving the download kept in the job folder");
-            place_files(&files, dest_dir, height, &stop).await
+            place_files(&files, dest_dir, height, &stop, &log).await
         }
         None => JobOutcome::Failed(SyphraError::new(
             ErrorCode::FileSystem,
@@ -255,6 +265,49 @@ pub async fn save_kept_download(
     };
     end_run(job_id, &job_dir, &outcome).await;
     outcome
+}
+
+/// A live recording that starts over (Syphra was closed without saving it, or
+/// the computer turned off) first saves what its earlier run recorded, as a
+/// file of its own, before FFmpeg writes over it. This comes before anything
+/// that could end the run, so nothing ends it with that recording deleted.
+///
+/// None when there was nothing to save, or it was saved: the recording goes
+/// on. Else how the job ends instead: with the earlier recording kept for its
+/// next run to move (it couldn't be moved, or the job was paused while it was),
+/// saved (the recording was asked to finish meanwhile), or cancelled.
+pub async fn save_earlier_recording(
+    jobs_root: &Path,
+    job_id: &str,
+    dest_dir: &Path,
+    stop: &StopSignal,
+    emit: &(dyn Fn(ProgressSnapshot) + Send + Sync),
+) -> Option<JobOutcome> {
+    let job_dir = jobs_root.join(job_id);
+    let log = move_log(&job_dir);
+    log.undo().await;
+    let found = recording_left_behind(&[&job_dir.join("tmp"), &job_dir.join("out")])?;
+    tracing::info!(job = job_id, file = %found.display(), "saving what the recording's earlier run recorded");
+    let mut tracker = ProgressTracker::new();
+    tracker.set_finalizing();
+    emit(tracker.snapshot());
+    let outcome = save_as_is(&job_dir, found, dest_dir, stop).await;
+    match &outcome {
+        JobOutcome::Completed(info) => {
+            tracing::info!(job = job_id, file = %info.file_path, "saved what the recording's earlier run recorded");
+            // The recording goes on: its own files are listed when it ends.
+            KeptFiles::forget(&job_dir).await;
+            if stop.reason() != Some(StopReason::Finish) {
+                return None;
+            }
+        }
+        // Found again by the next run, which then goes on recording: listed,
+        // it would only be moved, and the job end there.
+        JobOutcome::Paused => KeptFiles::forget(&job_dir).await,
+        _ => {}
+    }
+    end_run(job_id, &job_dir, &outcome).await;
+    Some(outcome)
 }
 
 /// Remove the job's folder unless it is still needed, and log how the run ended.
@@ -289,6 +342,9 @@ struct KeptFiles {
     #[serde(default)]
     thumbnails: Vec<PathBuf>,
     height: Option<u32>,
+    /// The name the main file is saved under, when not its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    save_as: Option<String>,
 }
 
 impl KeptFiles {
@@ -304,6 +360,7 @@ impl KeptFiles {
             subtitles: Vec::new(),
             thumbnails: Vec::new(),
             height,
+            save_as: files.save_as.clone(),
         };
         for sidecar in &files.sidecars {
             let path = inside(&sidecar.path)?;
@@ -351,6 +408,7 @@ impl KeptFiles {
                 main,
                 chapters_dir,
                 sidecars,
+                save_as: self.save_as,
             },
             self.height,
         ))
@@ -358,15 +416,21 @@ impl KeptFiles {
 
     /// List `files` in `job_dir`. Best effort: the move is tried either way.
     async fn write(job_dir: &Path, files: &fsutil::DownloadFiles, height: Option<u32>) {
+        use tokio::io::AsyncWriteExt;
         let Some(kept) = Self::new(files, height, job_dir) else {
             tracing::warn!("the download isn't inside its job folder; not listing it");
             return;
         };
         let written = async {
             let json = serde_json::to_vec(&kept).map_err(std::io::Error::other)?;
-            // Whole or not at all: a torn list would lose the download.
+            // Whole or not at all, and on the disk before it takes the name: a
+            // torn list, or an empty one left by a power cut, would lose the
+            // download.
             let scratch = job_dir.join(format!("{KEPT_LIST}.part"));
-            tokio::fs::write(&scratch, json).await?;
+            let mut file = tokio::fs::File::create(&scratch).await?;
+            file.write_all(&json).await?;
+            file.sync_all().await?;
+            drop(file);
             fsutil::rename_retry(&scratch, &job_dir.join(KEPT_LIST)).await
         }
         .await;
@@ -376,14 +440,60 @@ impl KeptFiles {
     }
 
     async fn read(job_dir: &Path) -> Option<(fsutil::DownloadFiles, Option<u32>)> {
-        let text = tokio::fs::read(job_dir.join(KEPT_LIST)).await.ok()?;
-        match serde_json::from_slice::<Self>(&text) {
-            Ok(kept) => kept.files(job_dir),
-            Err(e) => {
-                tracing::warn!(error = %e, "the list of the kept download can't be read");
-                None
-            }
+        Self::from_list(job_dir, tokio::fs::read(job_dir.join(KEPT_LIST)).await)
+    }
+
+    /// The files the list `text` names, if the download is still there. A list
+    /// that can't be read (the computer turned off as it was written) is made up
+    /// from what the job folder holds instead.
+    fn from_list(
+        job_dir: &Path,
+        text: std::io::Result<Vec<u8>>,
+    ) -> Option<(fsutil::DownloadFiles, Option<u32>)> {
+        let error = match text {
+            Ok(text) => match serde_json::from_slice::<Self>(&text) {
+                Ok(kept) => return kept.files(job_dir),
+                Err(e) => e.to_string(),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => e.to_string(),
+        };
+        tracing::warn!(%error, "the list of the kept download can't be read; looking for the download itself");
+        Self::found(job_dir).map(|files| (files, None))
+    }
+
+    /// The download in `job_dir`, unlisted: the biggest media file in its `out`
+    /// folder, with its chapter files, subtitles and thumbnail, else what a
+    /// recording left behind.
+    fn found(job_dir: &Path) -> Option<fsutil::DownloadFiles> {
+        let out = job_dir.join("out");
+        let finished = std::fs::read_dir(&out)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let path = entry.path();
+                let meta = entry.metadata().ok()?;
+                (meta.is_file() && meta.len() > 0 && fsutil::is_media_file(&path))
+                    .then_some((meta.len(), path))
+            })
+            .max_by_key(|(len, _)| *len)
+            .map(|(_, path)| path);
+        if let Some(main) = finished {
+            return Some(fsutil::DownloadFiles {
+                chapters_dir: fsutil::find_folder_with_files(&out),
+                sidecars: fsutil::find_sidecars(&main, true, true),
+                main,
+                save_as: None,
+            });
         }
+        let found = recording_left_behind(&[&job_dir.join("tmp"), &out])?;
+        Some(fsutil::DownloadFiles {
+            save_as: as_saved_recording(&found),
+            main: found,
+            chapters_dir: None,
+            sidecars: Vec::new(),
+        })
     }
 
     async fn forget(job_dir: &Path) {
@@ -393,14 +503,19 @@ impl KeptFiles {
 
 /// Move a finished download into `dest_dir`. A pause or cancel stops a move onto
 /// another drive, and the job ends as that stop says; any other failure keeps
-/// the files, for the job's next run to move.
+/// the files, for the job's next run to move. The steps are written down in
+/// `log` meanwhile, for a move a crash cuts short to be taken back.
 async fn place_files(
     files: &fsutil::DownloadFiles,
     dest_dir: &Path,
     height: Option<u32>,
     stop: &StopSignal,
+    log: &fsutil::MoveLog,
 ) -> JobOutcome {
-    match fsutil::place_download(files, dest_dir, &stop.saving_interrupt()).await {
+    let placed = fsutil::place_download(files, dest_dir, &stop.saving_interrupt(), log).await;
+    // Done, or taken back by the move itself.
+    log.clear().await;
+    match placed {
         Ok(placed) => JobOutcome::Completed(CompletedInfo {
             file_name: placed
                 .path
@@ -455,6 +570,8 @@ async fn run_in_dir(
     if let Err(e) = tokio::fs::create_dir_all(spec.dest_dir).await {
         return JobOutcome::Failed(SyphraError::io("cannot create the destination folder", e));
     }
+    // A recording that starts over saved its earlier part already
+    // (`save_earlier_recording`).
     let out_dir = job_dir.join("out");
     let temp_dir = job_dir.join("tmp");
     let attempt = Attempt {
@@ -483,10 +600,6 @@ async fn run_in_dir(
         .is_ok(),
         None => is_fresh(&info_path).await,
     };
-
-    if spec.options.is_live() {
-        attempt.keep_earlier_recording().await;
-    }
 
     let mut use_cookies = spec.network.cookies_upfront(spec.use_cookies);
     let mut sources = Vec::with_capacity(2);
@@ -768,6 +881,7 @@ impl Attempt<'_> {
                 options.thumbnail_file,
             ),
             main,
+            save_as: None,
         };
 
         tracker.set_finalizing();
@@ -778,27 +892,6 @@ impl Attempt<'_> {
             .await
     }
 
-    /// A recording that started over (Syphra was closed without saving it, or
-    /// the computer turned off) finds what its first run recorded: that is saved
-    /// as a file of its own, as it is, before FFmpeg writes over it.
-    async fn keep_earlier_recording(&self) {
-        if recording_left_behind(&[self.paths.temp_dir, self.paths.out_dir]).is_none() {
-            return;
-        }
-        let saved = self.save_recording_as_is().await;
-        // The recording goes on: its own files will be listed when it ends.
-        KeptFiles::forget(self.job_dir).await;
-        match saved {
-            JobOutcome::Completed(info) => {
-                tracing::info!(job = self.spec.job_id, file = %info.file_path, "saved what the recording's earlier run recorded");
-            }
-            JobOutcome::Failed(e) => {
-                tracing::warn!(job = self.spec.job_id, error = %e.message, "could not save what the recording's earlier run recorded");
-            }
-            _ => {}
-        }
-    }
-
     /// The recording couldn't be ended the usual way: stop yt-dlp and save what
     /// FFmpeg wrote so far as it is.
     async fn cut_recording(&self, child: &mut Child) -> JobOutcome {
@@ -807,10 +900,7 @@ impl Attempt<'_> {
         self.save_recording_as_is().await
     }
 
-    /// Save the recording yt-dlp left behind without its last steps: the `.part`
-    /// FFmpeg was writing, named for what it holds (an HLS stream is recorded as
-    /// MPEG-TS, which every player reads: `.ts`), or the file it had become. The
-    /// cover and details may be missing from it.
+    /// Save the recording yt-dlp left behind without its last steps.
     async fn save_recording_as_is(&self) -> JobOutcome {
         let Some(found) = recording_left_behind(&[self.paths.temp_dir, self.paths.out_dir]) else {
             return JobOutcome::Failed(SyphraError::new(
@@ -818,31 +908,48 @@ impl Attempt<'_> {
                 "the recording left no file to save",
             ));
         };
-        let main = match as_saved_recording(&found) {
-            Some(named) => match tokio::fs::rename(&found, &named).await {
-                Ok(()) => named,
-                Err(e) => {
-                    return JobOutcome::Failed(SyphraError::io("could not save the recording", e));
-                }
-            },
-            None => found,
-        };
-        tracing::info!(job = self.spec.job_id, file = %main.display(), "saving the recording as it is");
-        let files = fsutil::DownloadFiles {
-            main,
-            chapters_dir: None,
-            sidecars: Vec::new(),
-        };
-        self.place(&files, None).await
+        tracing::info!(job = self.spec.job_id, file = %found.display(), "saving the recording as it is");
+        save_as_is(self.job_dir, found, self.spec.dest_dir, self.stop).await
     }
 
-    /// Move what was made into the destination folder, listing it in the job
-    /// folder first: if it can't be moved, or Syphra stops meanwhile, it is kept
-    /// for the job's next run to move.
     async fn place(&self, files: &fsutil::DownloadFiles, height: Option<u32>) -> JobOutcome {
-        KeptFiles::write(self.job_dir, files, height).await;
-        place_files(files, self.spec.dest_dir, height, self.stop).await
+        keep_and_place(self.job_dir, files, height, self.spec.dest_dir, self.stop).await
     }
+}
+
+/// Move what was made into the destination folder, listing it in the job
+/// folder first: if it can't be moved, or Syphra stops meanwhile, it is kept for
+/// the job's next run to move.
+async fn keep_and_place(
+    job_dir: &Path,
+    files: &fsutil::DownloadFiles,
+    height: Option<u32>,
+    dest_dir: &Path,
+    stop: &StopSignal,
+) -> JobOutcome {
+    KeptFiles::write(job_dir, files, height).await;
+    place_files(files, dest_dir, height, stop, &move_log(job_dir)).await
+}
+
+/// Save `found`, a recording yt-dlp left behind without its last steps: the
+/// `.part` FFmpeg was writing, saved under a name for what it holds (an HLS
+/// stream is recorded as MPEG-TS, which every player reads: `.ts`), or the file
+/// it had become. The cover and details may be missing from it. It is moved
+/// straight into the destination folder under that name, so nothing but the
+/// move can fail, and a move that fails keeps it.
+async fn save_as_is(
+    job_dir: &Path,
+    found: PathBuf,
+    dest_dir: &Path,
+    stop: &StopSignal,
+) -> JobOutcome {
+    let files = fsutil::DownloadFiles {
+        save_as: as_saved_recording(&found),
+        main: found,
+        chapters_dir: None,
+        sidecars: Vec::new(),
+    };
+    keep_and_place(job_dir, &files, None, dest_dir, stop).await
 }
 
 /// The biggest media file, or `.part` of one, directly inside these folders: a
@@ -872,10 +979,10 @@ fn finished_name(path: &Path) -> Option<&Path> {
 /// The name to save a cut-off recording (`v.mp4.part`) under, by what it holds:
 /// FFmpeg records an HLS stream as MPEG-TS whatever its final name (`v.ts`), and
 /// others in their own format (`v.flv`, `v.mp3`). Else the name it would have had.
-fn as_saved_recording(path: &Path) -> Option<PathBuf> {
+fn as_saved_recording(path: &Path) -> Option<String> {
     let finished = finished_name(path)?;
     let ext = container_of(path).or_else(|| finished.extension()?.to_str())?;
-    Some(path.with_file_name(finished.with_extension(ext)))
+    Some(finished.with_extension(ext).to_str()?.to_owned())
 }
 
 /// The kind of media file `path` holds, by its first bytes, as an extension.
@@ -997,7 +1104,7 @@ mod tests {
         std::fs::write(out.join("Ep. 3 [x].jpg"), vec![0u8; 9000]).unwrap();
         let found = recording_left_behind(&[&tmp, &out]).unwrap();
         assert_eq!(found, tmp.join("Ep. 3 [x].mp4.part"));
-        assert_eq!(as_saved_recording(&found), Some(tmp.join("Ep. 3 [x].ts")));
+        assert_eq!(as_saved_recording(&found).as_deref(), Some("Ep. 3 [x].ts"));
         // A finished file keeps its name; anything else isn't a recording.
         assert_eq!(as_saved_recording(&out.join("Ep. 3 [x].mp4")), None);
         assert_eq!(as_saved_recording(&out.join("notes.txt.part")), None);
@@ -1011,7 +1118,7 @@ mod tests {
         ] {
             let part = out.join(name);
             std::fs::write(&part, head).unwrap();
-            assert_eq!(as_saved_recording(&part), Some(out.join(saved)), "{name}");
+            assert_eq!(as_saved_recording(&part).as_deref(), Some(saved), "{name}");
             std::fs::remove_file(part).unwrap();
         }
         std::fs::write(out.join("Ep. 3 [x].mp4"), vec![0u8; 5000]).unwrap();
@@ -1033,6 +1140,7 @@ mod tests {
             main: out.join("v.mp4"),
             chapters_dir: None,
             sidecars: fsutil::find_sidecars(&out.join("v.mp4"), true, false),
+            save_as: None,
         };
         KeptFiles::write(&job_dir, &files, Some(720)).await;
         assert!(has_kept_download(root.path(), "job1"));
@@ -1076,6 +1184,130 @@ mod tests {
         assert!(!outcome.keeps_files());
     }
 
+    #[tokio::test]
+    async fn a_move_cut_short_is_taken_back_and_saved_again() {
+        let root = tempfile::tempdir().unwrap();
+        let job_dir = root.path().join("job1");
+        let out = job_dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("v.mp4"), b"video").unwrap();
+        let files = fsutil::DownloadFiles {
+            main: out.join("v.mp4"),
+            chapters_dir: None,
+            sidecars: Vec::new(),
+            save_as: None,
+        };
+        KeptFiles::write(&job_dir, &files, None).await;
+        // The computer turned off once the file was moved, before the job ended.
+        let dest = root.path().join("dest");
+        fsutil::place_download(&files, &dest, &fsutil::uninterrupted(), &move_log(&job_dir))
+            .await
+            .unwrap();
+        let outcome =
+            save_kept_download(root.path(), "job1", &dest, StopSignal::new(), &|_| {}).await;
+        let JobOutcome::Completed(info) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(info.file_name, "v.mp4", "not numbered after itself");
+        assert_eq!(std::fs::read(dest.join("v.mp4")).unwrap(), b"video");
+        assert!(!job_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_list_still_finds_the_download() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("dest");
+        // A download, its list left empty by a power cut.
+        let out = root.path().join("job1").join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("v.mp4"), b"video").unwrap();
+        std::fs::write(out.join("v.en.srt"), b"subs").unwrap();
+        std::fs::write(out.join("v.info.json"), b"{}").unwrap();
+        std::fs::write(root.path().join("job1").join(KEPT_LIST), b"").unwrap();
+        assert_eq!(
+            kept_download_path(root.path(), "job1"),
+            Some(out.join("v.mp4"))
+        );
+        let outcome =
+            save_kept_download(root.path(), "job1", &dest, StopSignal::new(), &|_| {}).await;
+        let JobOutcome::Completed(info) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(
+            (info.file_name.as_str(), info.saved.subtitle_files),
+            ("v.mp4", 1)
+        );
+
+        // A recording cut off, its list torn.
+        let tmp = root.path().join("job2").join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("Live.mp4.part"), [0x47; 200]).unwrap();
+        std::fs::write(root.path().join("job2").join(KEPT_LIST), b"{\"main\":\"tm").unwrap();
+        let outcome =
+            save_kept_download(root.path(), "job2", &dest, StopSignal::new(), &|_| {}).await;
+        let JobOutcome::Completed(info) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(info.file_name, "Live.ts");
+    }
+
+    #[tokio::test]
+    async fn an_earlier_recording_is_saved_before_the_recording_starts_over() {
+        let root = tempfile::tempdir().unwrap();
+        let tmp = root.path().join("job1").join("tmp");
+        let write_part = || {
+            std::fs::create_dir_all(&tmp).unwrap();
+            std::fs::write(tmp.join("Live [x].mp4.part"), [0x47; 400]).unwrap();
+        };
+        let save = |dest: PathBuf, stop: StopSignal| {
+            let root = root.path().to_path_buf();
+            async move { save_earlier_recording(&root, "job1", &dest, &stop, &|_| {}).await }
+        };
+        let dest = root.path().join("dest");
+
+        // Nothing recorded yet: the recording just starts.
+        assert!(save(dest.clone(), StopSignal::new()).await.is_none());
+
+        // Saved as what it holds, straight into the folder: the recording goes on.
+        write_part();
+        assert!(save(dest.clone(), StopSignal::new()).await.is_none());
+        assert_eq!(
+            std::fs::read(dest.join("Live [x].ts")).unwrap(),
+            [0x47; 400]
+        );
+        assert!(!has_kept_download(root.path(), "job1"));
+        assert!(!tmp.join("Live [x].mp4.part").exists());
+
+        // It can't be moved: the job ends, keeping it to save again.
+        write_part();
+        let blocked = root.path().join("blocked");
+        std::fs::write(&blocked, b"a file").unwrap();
+        let outcome = save(blocked, StopSignal::new()).await;
+        assert!(
+            matches!(&outcome, Some(JobOutcome::Failed(e)) if e.code == ErrorCode::NotSaved),
+            "{outcome:?}"
+        );
+        assert!(tmp.join("Live [x].mp4.part").is_file());
+        assert!(has_kept_download(root.path(), "job1"));
+        let outcome =
+            save_kept_download(root.path(), "job1", &dest, StopSignal::new(), &|_| {}).await;
+        let JobOutcome::Completed(info) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(info.file_name, "Live [x] (1).ts");
+
+        // Asked to finish meanwhile: what was saved ends the job.
+        write_part();
+        let stop = StopSignal::new();
+        stop.stop(StopReason::Finish);
+        let outcome = save(dest.clone(), stop).await;
+        assert!(
+            matches!(outcome, Some(JobOutcome::Completed(_))),
+            "{outcome:?}"
+        );
+        assert!(!root.path().join("job1").exists());
+    }
+
     #[test]
     fn the_kept_list_names_only_files_inside_the_job_folder() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1087,6 +1319,7 @@ mod tests {
             main: job_dir.join("out").join("v.mp4"),
             chapters_dir: None,
             sidecars: Vec::new(),
+            save_as: Some("v.ts".into()),
         };
         let kept = KeptFiles::new(&files, None, &job_dir).unwrap();
         assert_eq!(kept.main, Path::new("out").join("v.mp4"));
@@ -1097,6 +1330,11 @@ mod tests {
             ..files
         };
         assert!(KeptFiles::new(&elsewhere, None, &job_dir).is_none());
+        // Older lists have no name to save under.
+        let old: KeptFiles =
+            serde_json::from_str(r#"{"main":"out/v.mp4","chaptersDir":null,"height":720}"#)
+                .unwrap();
+        assert_eq!(old.save_as, None);
         // A list naming a path outside the folder is refused.
         let sneaky = KeptFiles {
             main: Path::new("..").join("v.mp4"),
@@ -1104,6 +1342,7 @@ mod tests {
             subtitles: Vec::new(),
             thumbnails: Vec::new(),
             height: None,
+            save_as: None,
         };
         assert!(sneaky.files(&job_dir).is_none());
     }

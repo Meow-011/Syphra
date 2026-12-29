@@ -64,12 +64,21 @@ flowchart LR
 6. **Finishing.** FFmpeg merges, converts and embeds as needed. `fsutil.rs` moves
    the finished files into the download folder, giving a new name such as
    `Title (1).mp4` if one is taken, and deletes the job folder. No saved name
-   starts with a dot, which would hide it on macOS and Linux. The job is
-   recorded as completed, along with what was saved: the resolution, chapter
-   files, subtitle files and so on.
+   starts with a dot, which would hide it on macOS and Linux, and a name
+   Windows keeps for devices (`CON`, `NUL` and the like) gets an underscore.
+   Each step of the move is written to `moving.log` in the job folder before
+   it's taken, so a move cut short, by Syphra or the computer stopping, is
+   taken back before the next try. A download that can't be moved in (the
+   drive full, unplugged or read-only) stays in the job folder, its files
+   listed in `kept.json`, for **Save again**. The job is recorded as
+   completed, along with what was saved: the resolution, chapter files,
+   subtitle files and so on.
 
 Pausing ends the processes and keeps the job folder, so resuming carries on from
-the partial files. Cancelling ends the processes and deletes the folder.
+the partial files. A live recording can't go on where it stopped: one cut off
+(the computer turned off, say) first saves what it has into the download folder
+when it starts again, then records anew. Cancelling ends the processes and
+deletes the folder.
 
 ## Design rules
 
@@ -169,7 +178,7 @@ crates/syphra-core/       The engine, not tied to the window
   src/ytdlp/channel.rs      Channel pictures and verified badges from YouTube channel pages (no cookies)
   src/ytdlp/json.rs         Runs yt-dlp for JSON, and reads fields flexibly, since every site fills them differently
   src/url.rs                Checks links, and finds them in pasted or dropped text
-  src/fsutil.rs             Moves files into place, renames on clashes, removes job folders
+  src/fsutil.rs             Moves files into place, renames on clashes, takes back a move cut short, removes job folders
   src/process.rs            Runs child processes without console windows, can end the whole process tree, and sends Ctrl+C to end a live recording
   src/sync.rs, time.rs      Lock helpers, and date arithmetic in UTC without a date library
   examples/cli.rs           A command-line tool for trying the engine without the window
