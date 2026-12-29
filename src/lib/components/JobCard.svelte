@@ -93,22 +93,21 @@
   let confirmButton = $state<HTMLButtonElement>();
   let row = $state<HTMLElement>();
 
-  /** The question has had the focus since it was asked. */
-  let questionFocused = false;
-
   // The question takes the focus when it's asked, so Enter answers it and Esc
-  // keeps the download. When the row draws it again (running, then paused), it
-  // takes the focus back only if that went with the old one, never from elsewhere.
+  // keeps the download. When the row draws it again (running, then paused, or
+  // the list drawn anew), it takes the focus back, unless that has gone
+  // elsewhere since: the row never takes it from the link box or another row.
   $effect(() => {
-    if (!confirming) {
-      questionFocused = false;
-      return;
-    }
-    if (!confirmButton) return;
-    const lost = !document.activeElement || document.activeElement === document.body;
-    if (!questionFocused || lost) confirmButton.focus();
-    questionFocused = true;
+    if (confirming && confirmButton && jobs.confirmFocus) confirmButton.focus();
   });
+
+  /** The focus left the question: for good, unless the question went with it. */
+  function onQuestionFocusOut(event: FocusEvent) {
+    const question = event.currentTarget as HTMLElement;
+    queueMicrotask(() => {
+      if (question.isConnected && !question.contains(document.activeElement)) jobs.confirmFocus = false;
+    });
+  }
 
   function keep() {
     jobs.confirmCancel = null;
@@ -215,7 +214,7 @@
 </script>
 
 {#snippet confirmCancel()}
-  <p class="confirm">
+  <p class="confirm" onfocusout={onQuestionFocusOut}>
     <span class="confirm-text">
       {live ? "Cancel and delete what's been recorded so far?" : "Cancel and delete what's downloaded so far?"}
     </span>

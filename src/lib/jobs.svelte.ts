@@ -169,6 +169,9 @@ class JobStore {
   stopping = $state<Record<string, "pause" | "cancel" | "finish">>({});
   /** The download whose row asks "cancel and delete what's downloaded?". */
   confirmCancel = $state<string | null>(null);
+  /** The question keeps the focus: from when it's asked until the focus goes
+   *  elsewhere, also when its row draws it again (JobCard.svelte). */
+  confirmFocus = false;
   undo = $state<Undo | null>(null);
   /** A short message for the status bar ("Link copied"), and its icon: a tick
    *  for something done, or "info" for something that can't be. */
@@ -484,8 +487,12 @@ class JobStore {
 
   /** Cancel, or first ask in the row when something has been downloaded already. */
   requestCancel(view: JobView): void {
-    if (cancelNeedsConfirm(view)) this.confirmCancel = view.job.id;
-    else void this.cancel(view);
+    if (cancelNeedsConfirm(view)) {
+      this.confirmCancel = view.job.id;
+      this.confirmFocus = true;
+    } else {
+      void this.cancel(view);
+    }
   }
 
   async cancel(view: JobView): Promise<void> {
