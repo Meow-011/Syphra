@@ -25,10 +25,14 @@ export function jobMenu(opened: JobView, row: HTMLElement, remove: () => void): 
   /** `anyState`: an item that fits whatever state the download is in by then. */
   const add = (item: MenuItem, anyState = false) =>
     items.push(anyState ? item : { ...item, run: () => ifUnchanged(item.run) });
-  /** Runs `act` if the download is still in the state the menu was made for. */
+  /** Runs `act` if the download is still listed, in the state the menu was made for. */
   const ifUnchanged = (act: () => unknown) => {
-    if (now().job.status !== job.status) {
-      jobs.showNotice("That download has changed since the menu opened.", "info");
+    const current = jobs.find(job.id);
+    if (current?.job.status !== job.status) {
+      jobs.showNotice(
+        current ? "That download has changed since the menu opened." : "That download is no longer in the list.",
+        "info",
+      );
       return;
     }
     return act();
