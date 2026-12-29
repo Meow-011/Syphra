@@ -142,12 +142,30 @@ fn window_state_flags() -> StateFlags {
 
 /// Save the window's size and place now. The plugin saves them as Syphra exits,
 /// but Windows' update installer ends Syphra without that exit.
+///
+/// Done on the main thread, and waited for a moment at most. From any other
+/// thread the plugin would hold its lock while it asks the window, an answer
+/// that comes from the main thread, which may be waiting for that same lock to
+/// note the window being moved: then neither goes on, and Syphra freezes.
 pub fn save_window_state(app: &AppHandle) {
     use tauri_plugin_window_state::AppHandleExt;
-    if let Err(e) = app.save_window_state(window_state_flags()) {
+    let (done, saved) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    let asked = app.run_on_main_thread(move || {
+        if let Err(e) = handle.save_window_state(window_state_flags()) {
+            tracing::warn!(error = %e, "could not save the window's size and place");
+        }
+        let _ = done.send(());
+    });
+    if let Err(e) = asked {
         tracing::warn!(error = %e, "could not save the window's size and place");
+    } else if saved.recv_timeout(WINDOW_SAVE_WAIT).is_err() {
+        tracing::warn!("the window's size and place weren't saved in time");
     }
 }
+
+/// How long [`save_window_state`] waits for the main thread.
+const WINDOW_SAVE_WAIT: Duration = Duration::from_secs(2);
 
 /// The file's name in the app's config folder. A debug build run with
 /// `SYPHRA_DATA_DIR` keeps it in that folder instead (an absolute path replaces the
