@@ -112,6 +112,10 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   low in a tab showed at the top, out of sight. The tab now scrolls up to it.
 - **The window opens where it was after a Windows update.** Windows' update
   installer closed Syphra before it saved the window's size and place.
+- **The logo looks as drawn again on Windows.** Since 1.2.0, the flower in the
+  logo, at the top of the window and in About, came out dimmer than drawn, a
+  grid showing between its stitches. It's as bright as before, and the files
+  stay small.
 - The status bar no longer says "Removed 1 downloads".
 
 ### Security
