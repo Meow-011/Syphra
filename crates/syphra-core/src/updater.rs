@@ -376,47 +376,87 @@ fn is_newer(tool: Tool, installed: &str, release: &Release, asset: Option<&Asset
     }
 }
 
+/// What [`sweep_leftovers`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Swept {
+    /// Leftovers deleted.
+    pub removed: usize,
+    /// Tools put back.
+    pub restored: usize,
+}
+
 /// Delete what tool updates left in `bin_dir`: the staging folder of an install
-/// Syphra was closed during, and old copies that couldn't be deleted (a scanner
-/// held them, say). An old copy whose tool is missing (Syphra stopped between
-/// the two renames of [`swap_into`]) is the only one left, and is put back
-/// instead. Returns how many went. The caller must hold exclusive use of the
-/// tools, so no install is under way (see `ToolBox::sweep_leftovers`).
-pub async fn sweep_leftovers(bin_dir: &Path) -> usize {
+/// Syphra was closed during, old copies that couldn't be deleted (a scanner
+/// held them, say), and what was being deleted. An old copy whose tool is
+/// missing (Syphra stopped between the two renames of [`swap_into`]) is the
+/// only one left, and is put back instead: of two, the one set aside last. The
+/// caller must keep installs from starting meanwhile (see
+/// `ToolBox::sweep_leftovers`).
+pub async fn sweep_leftovers(bin_dir: &Path) -> Swept {
+    let mut swept = Swept::default();
     let Ok(mut entries) = tokio::fs::read_dir(bin_dir).await else {
-        return 0;
+        return swept;
     };
-    let mut removed = 0;
+    let mut leftovers = Vec::new();
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !(name.starts_with(".staging-") || name.starts_with(".old-")) {
-            continue;
+        if [".staging-", ".old-", ".trash-"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            let modified = entry.metadata().await.and_then(|m| m.modified()).ok();
+            leftovers.push((name, entry.path(), modified));
         }
-        let path = entry.path();
-        if let Some(tool) = name.strip_prefix(".old-").and_then(set_aside_from) {
-            let target = bin_dir.join(tool);
-            if tokio::fs::symlink_metadata(&target).await.is_err() {
-                match rename_retry(&path, &target).await {
-                    Ok(()) => tracing::info!(tool, "put back a tool an update had set aside"),
-                    Err(e) => {
-                        tracing::warn!(error = %e, path = %path.display(), "could not put back a tool an update had set aside");
+    }
+    // The newest first.
+    leftovers.sort_by_key(|(_, _, modified)| std::cmp::Reverse(*modified));
+    for (name, path, _) in leftovers {
+        let gone = match name.strip_prefix(".old-") {
+            Some(rest) => {
+                if let Some(tool) = set_aside_from(rest) {
+                    let target = bin_dir.join(tool);
+                    if tokio::fs::symlink_metadata(&target).await.is_err() {
+                        match rename_retry(&path, &target).await {
+                            Ok(()) => {
+                                tracing::info!(tool, "put back a tool an update had set aside");
+                                swept.restored += 1;
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, path = %path.display(), "could not put back a tool an update had set aside");
+                            }
+                        }
+                        continue;
                     }
                 }
-                continue;
+                discard_old(&path).await
             }
-        }
-        let gone = match entry.file_type().await {
-            Ok(kind) if kind.is_dir() => fsutil::remove_dir_all_retry(&path).await,
-            _ => tokio::fs::remove_file(&path).await,
+            None => remove_any(&path).await,
         };
         match gone {
-            Ok(()) => removed += 1,
+            Ok(()) => swept.removed += 1,
             Err(e) => {
                 tracing::warn!(error = %e, path = %path.display(), "could not delete what a tool update left")
             }
         }
     }
-    removed
+    swept
+}
+
+/// Delete an old copy of a tool, renamed `.trash-…` first: one deleted in part
+/// is then never put back for its tool. One that can't be renamed is left
+/// whole, for [`sweep_leftovers`] to try again.
+async fn discard_old(old: &Path) -> io::Result<()> {
+    let trash = old.with_file_name(format!(".trash-{}", random_id(8)));
+    rename_retry(old, &trash).await?;
+    remove_any(&trash).await
+}
+
+/// Delete a file, or a folder with all it holds.
+async fn remove_any(path: &Path) -> io::Result<()> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) if meta.is_dir() => fsutil::remove_dir_all_retry(path).await,
+        _ => tokio::fs::remove_file(path).await,
+    }
 }
 
 /// Download, verify and install the latest release of `tool` into `bin_dir`.
@@ -772,15 +812,8 @@ async fn swap_into(new: &Path, target: &Path) -> io::Result<()> {
         }
         return Err(e);
     }
-    if had_old {
-        let removed = if backup.is_dir() {
-            fsutil::remove_dir_all_retry(&backup).await
-        } else {
-            tokio::fs::remove_file(&backup).await
-        };
-        if let Err(e) = removed {
-            tracing::warn!(error = %e, path = %backup.display(), "could not delete the old copy");
-        }
+    if had_old && let Err(e) = discard_old(&backup).await {
+        tracing::warn!(error = %e, path = %backup.display(), "could not delete the old copy");
     }
     Ok(())
 }
@@ -943,16 +976,45 @@ mod tests {
         // Stopped between an update's two renames: the old copy is all there is.
         std::fs::create_dir_all(bin.join(".old-ffmpeg-9abcdef0").join("bin")).unwrap();
         std::fs::write(bin.join(MANIFEST), b"{}").unwrap();
-        assert_eq!(sweep_leftovers(&bin).await, 3);
-        let mut left: Vec<String> = std::fs::read_dir(&bin)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["deno.exe", "ffmpeg", MANIFEST, "yt-dlp"]);
+        let swept = Swept {
+            removed: 3,
+            restored: 1,
+        };
+        assert_eq!(sweep_leftovers(&bin).await, swept);
+        let left = || {
+            let mut left: Vec<String> = std::fs::read_dir(&bin)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            left.sort();
+            left
+        };
+        assert_eq!(left(), ["deno.exe", "ffmpeg", MANIFEST, "yt-dlp"]);
         assert_eq!(std::fs::read(bin.join("deno.exe")).unwrap(), b"new");
         assert!(bin.join("ffmpeg").join("bin").is_dir());
-        assert_eq!(sweep_leftovers(&tmp.path().join("none")).await, 0);
+        assert_eq!(
+            sweep_leftovers(&tmp.path().join("none")).await,
+            Swept::default()
+        );
+
+        // Two old copies of a missing tool: the one set aside last goes back.
+        // What was being deleted never does.
+        std::fs::remove_file(bin.join("deno.exe")).unwrap();
+        let day = |d: u64| std::time::UNIX_EPOCH + Duration::from_secs(1_790_000_000 + d * 86_400);
+        for (id, body, d) in [("11111111", "older", 1), ("22222222", "newer", 2)] {
+            let old = bin.join(format!(".old-deno.exe-{id}"));
+            std::fs::write(&old, body).unwrap();
+            let file = std::fs::File::options().write(true).open(&old).unwrap();
+            file.set_modified(day(d)).unwrap();
+        }
+        std::fs::write(bin.join(".trash-33333333"), b"half").unwrap();
+        let swept = Swept {
+            removed: 2,
+            restored: 1,
+        };
+        assert_eq!(sweep_leftovers(&bin).await, swept);
+        assert_eq!(std::fs::read(bin.join("deno.exe")).unwrap(), b"newer");
+        assert_eq!(left(), ["deno.exe", "ffmpeg", MANIFEST, "yt-dlp"]);
         assert_eq!(set_aside_from("yt-dlp.exe-1a2b3c4d"), Some("yt-dlp.exe"));
         assert_eq!(set_aside_from("yt-dlp"), None);
         assert_eq!(set_aside_from("-1a2b3c4d"), None);

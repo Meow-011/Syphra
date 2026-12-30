@@ -144,14 +144,19 @@ impl ToolBox {
         self.in_use.clone().try_write_owned().ok()
     }
 
-    /// Delete what tool updates left behind ([`crate::updater::sweep_leftovers`]),
-    /// unless the tools are in use or being replaced right now: then it waits for
-    /// another start.
+    /// Delete what tool updates left behind, and put back a tool one set aside
+    /// ([`crate::updater::sweep_leftovers`]). It waits for an install under way,
+    /// and keeps one from starting meanwhile, but not downloads: they run the
+    /// tools in their places, never what is swept. Returns how many leftovers
+    /// went.
     pub async fn sweep_leftovers(&self) -> usize {
-        let Some(_exclusive) = self.try_exclusive() else {
-            return 0;
-        };
-        crate::updater::sweep_leftovers(&self.bin_dir).await
+        let _no_install = self.in_use.clone().read_owned().await;
+        let swept = crate::updater::sweep_leftovers(&self.bin_dir).await;
+        if swept.restored > 0 {
+            // Looked for without it, maybe.
+            self.refresh().await;
+        }
+        swept.removed
     }
 }
 
@@ -371,5 +376,33 @@ mod tests {
         );
         assert_eq!(ffmpeg_build_date("7.1.1"), None);
         assert_eq!(ffmpeg_build_date("n7.1-12345678"), None);
+    }
+
+    #[tokio::test]
+    async fn leftovers_are_swept_while_downloads_run_but_not_during_an_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir_all(bin.join(".staging-1a2b3c4d")).unwrap();
+        std::fs::write(bin.join(".old-deno.exe-12345678"), b"old").unwrap();
+        std::fs::write(bin.join("deno.exe"), b"new").unwrap();
+        let tools = std::sync::Arc::new(ToolBox::new(bin.clone()));
+
+        // An install under way: the sweep waits for it.
+        let install = tools.try_exclusive().unwrap();
+        let sweep = tokio::spawn({
+            let tools = tools.clone();
+            async move { tools.sweep_leftovers().await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!sweep.is_finished());
+        assert!(bin.join(".old-deno.exe-12345678").exists());
+        drop(install);
+        assert_eq!(sweep.await.unwrap(), 2);
+
+        // A download running the tools doesn't hold it up.
+        std::fs::write(bin.join(".old-deno.exe-9abcdef0"), b"old").unwrap();
+        let _download = tools.in_use.clone().read_owned().await;
+        assert_eq!(tools.sweep_leftovers().await, 1);
+        assert_eq!(std::fs::read(bin.join("deno.exe")).unwrap(), b"new");
     }
 }
