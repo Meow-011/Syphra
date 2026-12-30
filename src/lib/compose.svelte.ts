@@ -6,7 +6,6 @@ import { SvelteSet } from "svelte/reactivity";
 import { api, toSyphraError } from "./api";
 import { batch } from "./batch.svelte";
 import type { DownloadOptions } from "./bindings/DownloadOptions";
-import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { FetchResponse } from "./bindings/FetchResponse";
 import type { JobRecord } from "./bindings/JobRecord";
 import type { JobView } from "./bindings/JobView";
@@ -16,8 +15,9 @@ import { disk } from "./disk.svelte";
 import { formatBytes } from "./format";
 import { isActive, jobs } from "./jobs.svelte";
 import { canRecord, isLiveStatus, isLongRateLimit, plural } from "./messages";
-import { CLIP_PROXY_ERROR, estimatedBytes, ffmpegCanUseProxy, fileNumberWidth, formatSummary } from "./options";
+import { CLIP_PROXY_ERROR, estimatedBytes, ffmpegCanUseProxy, formatSummary } from "./options";
 import { shortcut } from "./platform";
+import { PER_VIDEO, downloadRequests } from "./requests";
 import { settings } from "./settings.svelte";
 import { tools } from "./tools.svelte";
 import { ui } from "./ui.svelte";
@@ -578,64 +578,9 @@ function playlistLink(input: string): string | null {
   }
 }
 
-/** The options remembered for next time: all but the time range. */
-/** Choices that belong to one video, so the next one doesn't start with them. */
-const PER_VIDEO = { trim: null, splitChapters: false } satisfies Partial<DownloadOptions>;
-
 /** The options as they're remembered for next time. */
 function defaultsKey(options: DownloadOptions): string {
   return JSON.stringify({ ...($state.snapshot(options) as DownloadOptions), ...PER_VIDEO });
-}
-
-/** What to queue: the fetched video, or the chosen videos of a playlist. */
-function downloadRequests(
-  info: FetchResponse,
-  options: DownloadOptions,
-  chosen: ReadonlySet<number>,
-  destDir: string,
-  ownFolder: boolean,
-): DownloadRequest[] {
-  const common = { destDir, useCookies: info.usedCookies };
-  if (info.result.kind === "video") {
-    const video = info.result.data;
-    // A live stream is recorded whole, and has no chapters yet.
-    const live = canRecord(video.liveStatus) ? { startsAt: video.startsAt } : null;
-    // Split only what has chapters to split by (the box is hidden otherwise).
-    const splitChapters = !live && options.splitChapters && video.chapters.length > 1;
-    return [
-      {
-        url: video.webpageUrl,
-        playlistItem: null,
-        title: video.title,
-        thumbnail: video.thumbnail,
-        probeId: info.probeId,
-        options: { ...options, splitChapters, ...(live ? { trim: null, live } : {}) },
-        ...common,
-      },
-    ];
-  }
-  const playlist = info.result.data;
-  // Its own folder, the files numbered in playlist order: "01 - ...", or "001 - ..."
-  // for a playlist of a hundred or more.
-  const width = fileNumberWidth(Math.max(playlist.count ?? 0, ...playlist.entries.map((e) => e.index)));
-  const subfolder = ownFolder ? (playlist.title ?? playlist.id) : null;
-  return playlist.entries
-    .filter((e) => e.available && chosen.has(e.index))
-    .map((e) => ({
-      url: e.url,
-      playlistItem: e.playlistItem,
-      title: e.title,
-      thumbnail: e.thumbnail,
-      probeId: null,
-      options: {
-        ...options,
-        trim: null,
-        splitChapters: false,
-        ...(ownFolder ? { number: { value: e.index, width } } : {}),
-      },
-      ...(subfolder ? { subfolder } : {}),
-      ...common,
-    }));
 }
 
 /** A download's row in the queue, once the list shows it (its update can arrive just after the reply). */

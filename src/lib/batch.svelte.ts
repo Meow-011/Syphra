@@ -7,6 +7,7 @@ import type { DownloadOptions } from "./bindings/DownloadOptions";
 import type { SyphraError } from "./bindings/SyphraError";
 import { jobs } from "./jobs.svelte";
 import { isLiveStatus, plural } from "./messages";
+import { PER_VIDEO, videoRequest } from "./requests";
 import { tools } from "./tools.svelte";
 
 export type BatchState = "pending" | "fetching" | "queued" | "failed" | "playlist" | "live" | "ended";
@@ -100,19 +101,8 @@ class BatchStore {
             item.state = video.liveStatus === "post_live" ? "ended" : "live";
             continue;
           }
-          await api.enqueueDownloads([
-            {
-              url: video.webpageUrl,
-              playlistItem: null,
-              title: video.title,
-              thumbnail: video.thumbnail,
-              probeId: info.probeId,
-              // A time range, or splitting by chapter, belongs to one video.
-              options: { ...options, trim: null, splitChapters: false },
-              destDir,
-              useCookies: info.usedCookies,
-            },
-          ]);
+          // A time range, or splitting by chapter, belongs to one video.
+          await api.enqueueDownloads([videoRequest(info, video, { ...options, ...PER_VIDEO }, destDir)]);
           item.state = "queued";
           if (!revealed) {
             revealed = true;

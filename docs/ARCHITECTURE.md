@@ -213,6 +213,7 @@ src/                      The interface (Svelte 5)
   lib/api.ts                Typed wrappers for every Rust command
   lib/channels.ts           Channel pictures, fetched once per channel
   lib/options.ts            Size estimates, option summaries, playlist number widths
+  lib/requests.ts           What Download queues: a video, a playlist's chosen videos, each link of a list
   lib/messages.ts           Text on screen: format names, states, error explanations
   lib/format.ts             Numbers, sizes, times and dates
   lib/platform.ts           The shortcut key (⌘ or Ctrl), tray names, copying text
