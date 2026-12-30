@@ -9,7 +9,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
-use super::{place::place, uninterrupted};
+use super::{place::place, retry::remove_file_retry, uninterrupted};
 
 /// The steps a move into a download folder takes, written down in the job's
 /// folder as they are taken. A move cut short by a crash or a power cut leaves
@@ -34,6 +34,9 @@ pub(super) enum Step {
     Folder(PathBuf),
     /// A file moved, or about to be, from the first path to the second.
     Moved(PathBuf, PathBuf),
+    /// The move ended, but its log couldn't be deleted: the steps before this
+    /// are never taken back.
+    Ended,
 }
 
 impl MoveLog {
@@ -82,6 +85,12 @@ impl MoveLog {
             .split(|b| *b == b'\n')
             .filter_map(|line| serde_json::from_slice(line).ok())
             .collect();
+        // Only what came after the last move that ended.
+        let start = steps
+            .iter()
+            .rposition(|step| matches!(step, Step::Ended))
+            .map_or(0, |i| i + 1);
+        let steps = &steps[start..];
         if !steps.is_empty() {
             tracing::info!(
                 steps = steps.len(),
@@ -125,15 +134,20 @@ impl MoveLog {
                 Step::Folder(path) => {
                     let _ = tokio::fs::remove_dir(path).await;
                 }
+                Step::Ended => {}
             }
         }
         self.clear().await;
     }
 
-    /// Forget the steps written down: the move ended, done or taken back.
+    /// Forget the steps written down: the move ended, done or taken back. A log
+    /// that can't be deleted is marked as ended instead: taken back later, its
+    /// steps would move a saved download out of its folder again.
     pub async fn clear(&self) {
-        if let Some(path) = &self.path {
-            let _ = tokio::fs::remove_file(path).await;
+        let Some(path) = &self.path else { return };
+        if let Err(e) = remove_file_retry(path).await {
+            tracing::warn!(error = %e, "could not delete the record of a move; marking it as ended");
+            self.note(Step::Ended).await;
         }
     }
 }
@@ -243,5 +257,72 @@ mod tests {
         log.undo().await;
         assert_eq!(std::fs::read_to_string(&copied).unwrap(), "vid");
         assert_eq!(std::fs::read_to_string(out.join("w.mp4")).unwrap(), "video");
+    }
+
+    fn one_file(main: PathBuf) -> DownloadFiles {
+        DownloadFiles {
+            main,
+            chapters_dir: None,
+            sidecars: Vec::new(),
+            save_as: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_move_that_ended_is_never_taken_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, out) = (tmp.path().join("dest"), tmp.path().join("out"));
+        let log = MoveLog::at(tmp.path().join("moving.log"));
+        write_files(&out, &[("v.mp4", "video")]);
+        place_download(&one_file(out.join("v.mp4")), &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        // Its log outlived it, marked as ended: a later try (a recording going
+        // on after saving its earlier part) leaves the saved file in its folder.
+        log.note(Step::Ended).await;
+        log.undo().await;
+        assert_eq!(names(&dest), ["v.mp4"]);
+        assert!(names(&out).is_empty());
+
+        // A move after it is still taken back when cut short.
+        write_files(&out, &[("w.mp4", "other")]);
+        place_download(&one_file(out.join("w.mp4")), &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        log.note(Step::Ended).await;
+        write_files(&out, &[("x.mp4", "third")]);
+        place_download(&one_file(out.join("x.mp4")), &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        log.undo().await;
+        assert_eq!(names(&dest), ["v.mp4", "w.mp4"]);
+        assert_eq!(names(&out), ["x.mp4"]);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_log_that_cant_be_deleted_is_marked_as_ended() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, out) = (tmp.path().join("dest"), tmp.path().join("out"));
+        let path = tmp.path().join("moving.log");
+        let log = MoveLog::at(path.clone());
+        write_files(&out, &[("v.mp4", "video")]);
+        place_download(&one_file(out.join("v.mp4")), &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        // Held by a scanner that lets it be read and written, not deleted.
+        const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ_WRITE)
+            .open(&path)
+            .unwrap();
+        log.clear().await;
+        assert!(path.exists());
+        drop(held);
+        log.undo().await;
+        assert_eq!(names(&dest), ["v.mp4"]);
+        assert!(!path.exists(), "deleted once it can be");
     }
 }

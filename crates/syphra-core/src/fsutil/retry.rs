@@ -21,6 +21,24 @@ pub async fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
     unreachable!()
 }
 
+/// `remove_file` that waits out brief locks, as [`rename_retry`] does. A file
+/// that isn't there counts as removed.
+pub(super) async fn remove_file_retry(path: &Path) -> io::Result<()> {
+    let mut delay = 100;
+    for attempt in 1..=5 {
+        match tokio::fs::remove_file(path).await {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if attempt == 5 => return Err(e),
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                delay *= 2;
+            }
+        }
+    }
+    unreachable!()
+}
+
 /// `remove_dir_all` that tolerates files still briefly locked by just-killed processes.
 pub async fn remove_dir_all_retry(path: &Path) -> io::Result<()> {
     let mut delay = 100;
