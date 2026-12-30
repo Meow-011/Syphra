@@ -6,6 +6,21 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-30
+
+This version fixes ways a download could be lost, or leave files behind,
+while it was moved into its folder: a cancelled **Save again**, a power cut,
+or a drive pulled out. It also puts back a tool an interrupted update set
+aside, and fixes a security problem on Linux. Coming from 1.1.0 or newer,
+press **Update** in Syphra. Coming from 1.0.0, or on a Linux system where
+1.1.0 didn't start, install it from the release page once.
+
+### Changed
+
+- **Linux releases are built in an Ubuntu 22.04 container,** as GitHub
+  retires its Ubuntu 22.04 machines in April 2027. They run where they did:
+  on systems with glibc 2.35 or newer, such as Ubuntu 22.04 and Debian 12.
+
 ### Fixed
 
 - **Cancelling a Save again keeps the download.** Cancelling one while it
@@ -359,7 +374,8 @@ License, version 3 or later.
   announcements for screen readers.
 - Installers for Windows, macOS and Linux.
 
-[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/Meow-011/Syphra/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/Meow-011/Syphra/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Meow-011/Syphra/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Meow-011/Syphra/compare/v1.0.0...v1.1.0
