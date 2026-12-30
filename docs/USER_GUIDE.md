@@ -128,9 +128,9 @@ order they'll start, then paused ones, then finished downloads grouped by day.
 | **Pause**, **Resume** | Pause a download, or carry on from where it stopped |
 | **Stop** | End a live recording and save it |
 | **Move to top** (the up arrow) | Move a waiting download to the top, so it starts next |
-| **Cancel** (×) | Cancel a download. If part of it is already downloaded, the row asks you to confirm |
+| **Cancel** (×) | Cancel a download. If that deletes what's downloaded so far, the row asks you to confirm |
 | **Retry** | Try a failed download again |
-| **Save again**, **Show file** | For a download that couldn't be moved into its folder (the drive was full or unplugged): move it there now, or show where Syphra keeps it. Nothing is downloaded again |
+| **Save again**, **Show file** | For a download that couldn't be moved into its folder (the drive was full or unplugged): move it there now, or show where Syphra keeps it. Nothing is downloaded again. Cancelling keeps the file too: only removing the download from the list deletes it |
 | **Open**, **Show in folder** (the folder) | Open the finished file, or show it in its folder |
 | **Remove** (the trash can) | Remove the download from the list. The file itself is kept |
 

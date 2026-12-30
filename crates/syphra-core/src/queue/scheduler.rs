@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{JobManager, JobProgress, JobUpdate, Live, ProgressFn, RunContext};
 use crate::{
     error::{ErrorCode, SyphraError},
-    job::{JobOutcome, StopSignal},
+    job::{JobOutcome, StopReason, StopSignal},
     store::{JobRecord, JobStatus},
     time::now_ms,
     ytdlp::progress::ProgressSnapshot,
@@ -126,14 +126,19 @@ impl JobManager {
     /// Record how a run ended, report an end to the finish sink, and free the slot.
     async fn finish(&self, id: &str, outcome: JobOutcome) {
         let finished = !matches!(outcome, JobOutcome::Paused);
+        let completed = matches!(outcome, JobOutcome::Completed(_));
         let keeps_files = outcome.keeps_files();
-        let view = {
+        let (view, cancelled) = {
             let mut state = self.lock();
-            let last = state.live.remove(id).and_then(|l| l.progress);
+            let live = state.live.remove(id);
+            let cancelled = live
+                .as_ref()
+                .is_some_and(|l| l.stop.reason() == Some(StopReason::Cancel));
+            let last = live.and_then(|l| l.progress);
             // Stopped by closing Syphra: stored as waiting, as `shutdown` left it,
             // so the next start continues it if the settings say so.
             let exiting = state.shutting_down && state.paused_for_exit.iter().any(|p| p == id);
-            match self.inner.store.get_job(id) {
+            let view = match self.inner.store.get_job(id) {
                 Ok(Some(mut job)) => {
                     apply_outcome(&mut job, outcome, now_ms());
                     if exiting && job.status == JobStatus::Paused {
@@ -154,14 +159,17 @@ impl JobManager {
                     tracing::error!(job = %id, error = %e, "cannot load the finished job");
                     None
                 }
-            }
+            };
+            (view, cancelled)
         };
         if !keeps_files {
             // Normally done by the job itself; this covers a crashed task.
             self.drop_job_dir(id).await;
         }
         if let Some(view) = view {
-            if finished {
+            // One cancelled by hand ends quietly, also when it failed meanwhile
+            // or kept its download to save again.
+            if finished && (completed || !cancelled) {
                 (self.inner.on_finish)(&view.job);
             }
             self.upsert(view);

@@ -169,10 +169,13 @@ impl JobManager {
                 .as_deref()
                 .is_some_and(|p| Path::new(p).exists())
         });
+        let kept_download = matches!(job.status, JobStatus::Queued | JobStatus::Paused)
+            && job::has_kept_download(&self.inner.jobs_root, &job.id);
         JobView {
             job,
             progress,
             file_exists,
+            kept_download,
         }
     }
 
@@ -417,8 +420,9 @@ impl JobManager {
 
     /// Stop a download for good, deleting its partial files. One that holds a
     /// finished download not moved into its folder yet (a "Save again" waiting
-    /// its turn, or a download paused while being moved) keeps it instead, as a
-    /// failed move does: it is deleted only when the job is removed.
+    /// its turn or being moved, or a download paused while being moved) keeps
+    /// it instead, as a failed move does: it is deleted only when the job is
+    /// removed.
     pub async fn cancel(&self, id: &str) -> Result<(), SyphraError> {
         let mut drop_dir = false;
         self.update(id, |state, job| {
@@ -432,10 +436,7 @@ impl JobManager {
                 {
                     state.paused_at.remove(id);
                     job.status = JobStatus::Failed;
-                    job.error = Some(SyphraError::new(
-                        ErrorCode::NotSaved,
-                        "cancelled before the download was moved into its folder; the file is kept",
-                    ));
+                    job.error = Some(job::cancelled_with_download_kept());
                     job.finished_at = Some(now_ms());
                     Ok(true)
                 }
@@ -781,7 +782,8 @@ mod tests {
 
     /// Behaviour by title: "ok" completes, "fail" fails, anything else runs until
     /// stopped. "rec" records something first, and a finish saves it. "slow"
-    /// takes a moment to stop.
+    /// takes a moment to stop. "moving" keeps its download when cancelled, as a
+    /// "Save again" does.
     #[derive(Default)]
     struct FakeRunner {
         running: Arc<AtomicUsize>,
@@ -837,6 +839,9 @@ mod tests {
                                     size_bytes: Some(1.0),
                                     saved: SavedFiles::default(),
                                 })
+                            }
+                            Some(StopReason::Cancel) if title == "moving" => {
+                                JobOutcome::Failed(job::cancelled_with_download_kept())
                             }
                             _ => ctx.stop.outcome(),
                         }
@@ -1201,19 +1206,31 @@ mod tests {
     #[tokio::test]
     async fn only_real_finishes_are_reported() {
         let (m, updates, finishes, _max_running, _tmp) = setup_full(1);
-        let ids: Vec<String> = m
-            .enqueue(vec![new_job("ok"), new_job("fail"), new_job("long")])
-            .unwrap()
-            .into_iter()
-            .map(|j| j.id)
-            .collect();
-        wait_for(|| status(&m, &ids[2]) == JobStatus::Running).await;
-        m.cancel(&ids[2]).await.unwrap();
-        wait_for(|| finishes.lock().unwrap().len() == 3).await;
+        let ids = ids(m
+            .enqueue(vec![
+                new_job("ok"),
+                new_job("fail"),
+                new_job("long"),
+                new_job("moving"),
+            ])
+            .unwrap());
+        // Cancelled by hand: they end quietly, also the one that keeps its
+        // download and so ends as failed.
+        for id in &ids[2..] {
+            wait_for(|| status(&m, id) == JobStatus::Running).await;
+            m.cancel(id).await.unwrap();
+        }
+        wait_for(|| {
+            updates.lock().unwrap().iter().any(|u| {
+                matches!(u, JobUpdate::Upsert(v) if v.job.id == ids[3] && v.job.status.is_finished())
+            })
+        })
+        .await;
+        assert_eq!(status(&m, &ids[2]), JobStatus::Cancelled);
+        assert!(m.get(&ids[3]).unwrap().holds_kept_download());
         let ended = vec![
             (ids[0].clone(), JobStatus::Completed),
             (ids[1].clone(), JobStatus::Failed),
-            (ids[2].clone(), JobStatus::Cancelled),
         ];
         assert_eq!(*finishes.lock().unwrap(), ended);
 
@@ -1329,11 +1346,19 @@ mod tests {
 
     #[tokio::test]
     async fn cancelling_or_removing_a_download_kept_to_save_keeps_its_file() {
-        let (m, _updates, _max_running, tmp) = setup(1);
+        let (m, updates, _max_running, tmp) = setup(1);
         let id = m.enqueue(vec![new_job("unsaved")]).unwrap()[0].id.clone();
         wait_for(|| status(&m, &id) == JobStatus::Failed).await;
         wait_for(|| m.running_count() == 0).await;
         let file = tmp.path().join(&id).join("out").join("x.mp4");
+        // What the window last heard: whether the job keeps its download when
+        // cancelled, so it doesn't ask "Cancel and delete" first.
+        let kept = |id: &str| {
+            updates.lock().unwrap().iter().rev().find_map(|u| match u {
+                JobUpdate::Upsert(v) if v.job.id == id => Some(v.kept_download),
+                _ => None,
+            })
+        };
 
         // "Save again" waits behind a download in the one slot, and is
         // cancelled there: the file stays, to save again.
@@ -1341,6 +1366,8 @@ mod tests {
         wait_for(|| status(&m, &long) == JobStatus::Running).await;
         m.retry(&id).unwrap();
         assert_eq!(status(&m, &id), JobStatus::Queued);
+        assert_eq!(kept(&id), Some(true));
+        assert_eq!(kept(&long), Some(false));
         m.cancel(&id).await.unwrap();
         let job = m.store().get_job(&id).unwrap().unwrap();
         assert_eq!(job.status, JobStatus::Failed);
@@ -1356,6 +1383,7 @@ mod tests {
         assert!(file.is_file());
         m.restore_removed(std::slice::from_ref(&id)).unwrap();
         assert_eq!(status(&m, &id), JobStatus::Paused);
+        assert_eq!(kept(&id), Some(true));
         m.cancel(&long).await.unwrap();
     }
 

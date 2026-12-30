@@ -97,10 +97,10 @@ let seq = 0;
 /** A download in the history, `minutesAgo` old. */
 export function job(
   status: JobStatus,
-  changes: Partial<JobRecord> & { progress?: ProgressSnapshot | null; minutesAgo?: number } = {},
+  changes: Partial<JobRecord> & { progress?: ProgressSnapshot | null; minutesAgo?: number; keptDownload?: boolean } = {},
 ): JobView {
   const n = ++seq;
-  const { progress: snapshot = null, minutesAgo = n, ...record } = changes;
+  const { progress: snapshot = null, minutesAgo = n, keptDownload = false, ...record } = changes;
   const id = record.id ?? `job-${n}-${status}`;
   const created = Date.now() - minutesAgo * MINUTE;
   const done = status === "completed" || status === "failed" || status === "cancelled";
@@ -131,6 +131,7 @@ export function job(
     },
     progress: snapshot,
     fileExists: status === "completed" ? true : null,
+    keptDownload,
   };
 }
 
@@ -355,7 +356,12 @@ export class FakeBackend {
     },
     cancel_job: (args) => {
       const view = this.find(String(args.id));
-      if (view.job.status === "queued" || view.job.status === "paused") {
+      if (view.keptDownload) {
+        // A finished download waiting to be moved is kept, to save again.
+        view.keptDownload = false;
+        const kept = error("notSaved", "cancelled before the download was moved into its folder; the file is kept");
+        this.update(view.job.id, { status: "failed", error: kept, finishedAt: Date.now() }, null);
+      } else if (view.job.status === "queued" || view.job.status === "paused") {
         this.update(view.job.id, { status: "cancelled", finishedAt: Date.now() }, null);
       }
       return null;

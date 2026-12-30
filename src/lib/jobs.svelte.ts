@@ -135,8 +135,11 @@ export interface Undo {
 const ASKS_BEFORE_CANCEL: ReadonlySet<JobStatus> = new Set(["running", "paused"]);
 
 /** Cancelling deletes what's downloaded so far: worth asking first when there is some.
- *  A paused download may have kept files from an earlier session, so it always asks. */
+ *  A paused download may have kept files from an earlier session, so it always asks,
+ *  but one holding a finished download not moved into its folder yet: cancelling
+ *  keeps that, to save again. */
 function cancelNeedsConfirm(view: JobView): boolean {
+  if (view.keptDownload) return false;
   if (view.job.status === "paused") return true;
   return view.job.status === "running" && (view.progress?.downloadedBytes ?? 0) > 0;
 }
@@ -324,8 +327,9 @@ class JobStore {
           this.#recording.delete(view.job.id);
         }
         // The question shows on running and paused rows only: one that finished,
-        // or went back to waiting, has no question left to answer.
-        if (this.confirmCancel === view.job.id && !ASKS_BEFORE_CANCEL.has(view.job.status)) {
+        // or went back to waiting, has no question left to answer. Nor has one
+        // paused while being moved into its folder: a cancel keeps its file now.
+        if (this.confirmCancel === view.job.id && (!ASKS_BEFORE_CANCEL.has(view.job.status) || view.keptDownload)) {
           this.confirmCancel = null;
         }
         this.announce(view);

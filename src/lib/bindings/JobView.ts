@@ -13,4 +13,9 @@ progress: ProgressSnapshot | null,
 /**
  * Completed jobs: whether the file is still where it was saved.
  */
-fileExists: boolean | null, };
+fileExists: boolean | null, 
+/**
+ * Waiting and paused jobs: the job holds a finished download not moved
+ * into its folder yet, which cancelling keeps (see `JobManager::cancel`).
+ */
+keptDownload: boolean, };

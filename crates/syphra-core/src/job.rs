@@ -238,7 +238,7 @@ pub fn kept_download_path(jobs_root: &Path, job_id: &str) -> Option<PathBuf> {
 
 /// Move a kept download into `dest_dir`: what a run made but couldn't move (the
 /// drive was full or gone), or didn't get to (Syphra stopped meanwhile). Nothing
-/// is downloaded again.
+/// is downloaded again, and a cancel keeps the download.
 pub async fn save_kept_download(
     jobs_root: &Path,
     job_id: &str,
@@ -256,7 +256,7 @@ pub async fn save_kept_download(
     let outcome = match KeptFiles::read(&job_dir).await {
         Some((files, height)) => {
             tracing::info!(job = job_id, "saving the download kept in the job folder");
-            place_files(&files, dest_dir, height, &stop, &log).await
+            kept_when_cancelled(place_files(&files, dest_dir, height, &stop, &log).await)
         }
         None => JobOutcome::Failed(SyphraError::new(
             ErrorCode::FileSystem,
@@ -274,8 +274,8 @@ pub async fn save_kept_download(
 ///
 /// None when there was nothing to save, or it was saved: the recording goes
 /// on. Else how the job ends instead: with the earlier recording kept for its
-/// next run to move (it couldn't be moved, or the job was paused while it was),
-/// saved (the recording was asked to finish meanwhile), or cancelled.
+/// next run to move (it couldn't be moved, or the job was paused or cancelled
+/// while it was), or saved (the recording was asked to finish meanwhile).
 pub async fn save_earlier_recording(
     jobs_root: &Path,
     job_id: &str,
@@ -291,7 +291,7 @@ pub async fn save_earlier_recording(
     let mut tracker = ProgressTracker::new();
     tracker.set_finalizing();
     emit(tracker.snapshot());
-    let outcome = save_as_is(&job_dir, found, dest_dir, stop).await;
+    let outcome = kept_when_cancelled(save_as_is(&job_dir, found, dest_dir, stop).await);
     match &outcome {
         JobOutcome::Completed(info) => {
             tracing::info!(job = job_id, file = %info.file_path, "saved what the recording's earlier run recorded");
@@ -308,6 +308,25 @@ pub async fn save_earlier_recording(
     }
     end_run(job_id, &job_dir, &outcome).await;
     Some(outcome)
+}
+
+/// How a job ends that was cancelled while it held a finished download not
+/// moved into its folder yet: that is kept, to save again. Only removing the
+/// job deletes it.
+pub fn cancelled_with_download_kept() -> SyphraError {
+    SyphraError::new(
+        ErrorCode::NotSaved,
+        "cancelled before the download was moved into its folder; the file is kept",
+    )
+}
+
+/// A cancel stops a move of what an earlier run made, and the job ends, but
+/// what it was moving stays (see [`cancelled_with_download_kept`]).
+fn kept_when_cancelled(outcome: JobOutcome) -> JobOutcome {
+    match outcome {
+        JobOutcome::Cancelled => JobOutcome::Failed(cancelled_with_download_kept()),
+        other => other,
+    }
 }
 
 /// Remove the job's folder unless it is still needed, and log how the run ended.
@@ -1211,6 +1230,39 @@ mod tests {
         assert_eq!(info.file_name, "v.mp4", "not numbered after itself");
         assert_eq!(std::fs::read(dest.join("v.mp4")).unwrap(), b"video");
         assert!(!job_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn cancelling_the_move_of_a_kept_download_keeps_it() {
+        let root = tempfile::tempdir().unwrap();
+        let job_dir = root.path().join("job1");
+        let chapters = job_dir.join("out").join("Talk");
+        std::fs::create_dir_all(&chapters).unwrap();
+        std::fs::write(job_dir.join("out").join("Talk.mp4"), b"whole").unwrap();
+        std::fs::write(chapters.join("01.mp4"), b"one").unwrap();
+        std::fs::write(chapters.join("02.mp4"), b"two").unwrap();
+        let files = fsutil::DownloadFiles {
+            main: job_dir.join("out").join("Talk.mp4"),
+            chapters_dir: Some(chapters.clone()),
+            sidecars: Vec::new(),
+            save_as: None,
+        };
+        KeptFiles::write(&job_dir, &files, None).await;
+        // "Save again", cancelled: chapter files are moved one by one, and a
+        // cancel stops them before the next (a file onto another drive, within
+        // its copy).
+        let stop = StopSignal::new();
+        stop.stop(StopReason::Cancel);
+        let dest = root.path().join("dest");
+        let outcome = save_kept_download(root.path(), "job1", &dest, stop, &|_| {}).await;
+        assert!(
+            matches!(&outcome, JobOutcome::Failed(e) if e.code == ErrorCode::NotSaved),
+            "{outcome:?}"
+        );
+        assert!(outcome.keeps_files());
+        assert!(chapters.join("01.mp4").is_file() && chapters.join("02.mp4").is_file());
+        assert!(has_kept_download(root.path(), "job1"));
+        assert!(!dest.join("Talk").exists());
     }
 
     #[tokio::test]

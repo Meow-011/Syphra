@@ -39,3 +39,27 @@ test("the cancel question keeps the focus it was given, and never takes it back"
   await expect.element(screen.getByRole("button", { name: "Cancel download" })).not.toBeInTheDocument();
   expect(backend.sent("cancel_job")).toEqual([]);
 });
+
+test("a download paused while being moved into its folder is cancelled without asking, as it keeps its file", async () => {
+  await page.viewport(1360, 860);
+  const running = job("running", { title: "Spring", progress: progress() });
+  const backend = new FakeBackend({ jobs: [running] });
+  const screen = await render(App);
+  const row = screen.getByRole("article", { name: "Spring" });
+  const cancel = row.getByRole("button", { name: "Cancel", exact: true });
+  const question = screen.getByRole("button", { name: "Cancel download" });
+
+  // Asked while it downloads, then paused while being moved: a cancel keeps
+  // the file now, so the question goes.
+  await userEvent.click(cancel);
+  await expect.element(question).toBeVisible();
+  backend.find(running.job.id).keptDownload = true;
+  backend.update(running.job.id, { status: "paused" }, null);
+  await expect.element(row.getByRole("button", { name: "Resume" })).toBeVisible();
+  await expect.element(question).not.toBeInTheDocument();
+
+  // Nothing is deleted, so nothing is asked: the file waits to be saved again.
+  await userEvent.click(cancel);
+  await expect.element(row.getByRole("button", { name: "Save again" })).toBeVisible();
+  expect(backend.sent("cancel_job")).toEqual([{ id: running.job.id }]);
+});
