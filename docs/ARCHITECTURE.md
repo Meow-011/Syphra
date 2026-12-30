@@ -61,7 +61,7 @@ flowchart LR
 5. **Updates.** Every change of state is saved to the database first, then sent
    to the window through one channel. The window never has a state the database
    doesn't.
-6. **Finishing.** FFmpeg merges, converts and embeds as needed. `fsutil.rs` moves
+6. **Finishing.** FFmpeg merges, converts and embeds as needed. `fsutil/` moves
    the finished files into the download folder, giving a new name such as
    `Title (1).mp4` if one is taken, and deletes the job folder. No saved name
    starts with a dot, which would hide it on macOS and Linux, and a name
@@ -179,7 +179,13 @@ crates/syphra-core/       The engine, not tied to the window
   src/ytdlp/channel.rs      Channel pictures and verified badges from YouTube channel pages (no cookies)
   src/ytdlp/json.rs         Runs yt-dlp for JSON, and reads fields flexibly, since every site fills them differently
   src/url.rs                Checks links, and finds them in pasted or dropped text
-  src/fsutil.rs             Moves files into place, renames on clashes, takes back a move cut short, removes job folders
+  src/fsutil/place.rs       Moves a finished download into its folder, never overwriting: "Title (1).mp4" on a clash
+  src/fsutil/copy.rs        Moves a file onto another drive: a copy under a scratch name, then a rename
+  src/fsutil/journal.rs     Writes down each step of a move (moving.log), and takes back a move cut short
+  src/fsutil/names.rs       Saved names: numbered when taken, no leading dot, no name Windows keeps for a device
+  src/fsutil/scan.rs        Finds a download's files: the subtitles and picture beside it, the chapter files
+  src/fsutil/retry.rs       Renames and deletes that wait out brief locks, and removing job folders
+  src/fsutil/space.rs       Free space, and the kind of drive a download folder is on
   src/process.rs            Runs child processes without console windows, can end the whole process tree, and sends Ctrl+C to end a live recording
   src/sync.rs, time.rs      Lock helpers, and date arithmetic in UTC without a date library
   examples/cli.rs           A command-line tool for trying the engine without the window
