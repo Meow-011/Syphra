@@ -50,11 +50,19 @@ press **Update** in Syphra. Coming from 1.0.0, or on a Linux system where
   download's names, and the folder for its chapter files, were written down
   only after they were made, so a crash in between could leave one for good,
   and the download was then saved as "(1)".
+- **A fault during a move keeps the download.** If a fault in Syphra stopped
+  a download while its file was moved into its folder, as **Save again**
+  does, the finished file was deleted with the rest of the download's files.
+  It's now kept, as when the move fails, and **Save again** can try once
+  more.
 - **A tool an update set aside comes back.** If Syphra stopped in the middle
   of updating a tool, the next start puts the old copy back, but not when a
   download started at once, as resumed ones do, so FFmpeg could stay missing
   until another start. It's now put back either way, and downloads use it
   right away. An old copy deleted only in part is never put back.
+- **Stop and save is greyed out while a recording is being saved.** The
+  right-click menu still offered it then, though the row's **Stop** button
+  was greyed out.
 
 ### Security
 
