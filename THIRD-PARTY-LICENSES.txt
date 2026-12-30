@@ -2145,7 +2145,7 @@ Used by:
   servo_arc 0.5.0, syn 2.0.119, syn 3.0.10, thiserror 2.0.24,
   thiserror-impl 2.0.24, typed-path 0.13.0, typeid 1.0.3,
   unicode-ident 1.0.27, x11 2.21.0, x11-dl 2.21.0, zmij 1.0.23,
-  zvariant_utils 4.2.0
+  zvariant_utils 4.2.1
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -7449,8 +7449,8 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-  zbus 5.19.1, zbus 6.9.0, zbus_macros 5.19.1, zbus_macros 6.9.0,
-  zbus_names 4.3.5, zbus_utils 6.2.0, zvariant 5.15.1, zvariant_derive 5.15.1
+  zbus 5.19.2, zbus 6.11.1, zbus_macros 5.19.2, zbus_macros 6.11.1,
+  zbus_names 4.3.5, zbus_utils 6.2.2, zvariant 5.15.2, zvariant_derive 5.15.1
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 
@@ -7546,7 +7546,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-  zocket 0.2.1
+  zocket 0.3.0
 
 Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
 
@@ -7578,7 +7578,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-  zruntime 0.2.5
+  zruntime 0.3.1
 
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
 
@@ -7606,9 +7606,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-The broadcast channel (`src/broadcast.rs`), its tests (`src/tests/broadcast.rs`) and its
-benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
-(https://github.com/smol-rs/async-broadcast), under the license above and this notice:
+The broadcast channel (`src/broadcast/` and `src/sync/broadcast.rs`), its tests
+(`src/tests/broadcast.rs`) and its benchmark (`benches/broadcast.rs`) come from the
+async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the license above and
+this notice:
 
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 
