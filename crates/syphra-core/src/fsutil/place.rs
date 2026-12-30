@@ -132,10 +132,7 @@ async fn place_group(
             None => tracing::warn!(file = %name, "not named after the download; left behind"),
         }
     }
-    let (targets, n) = reserve_group(dest_dir, &saved_name(stem), &rests).await?;
-    for target in &targets {
-        log.note(Step::Placeholder(target.clone())).await;
-    }
+    let (targets, n) = reserve_group(dest_dir, &saved_name(stem), &rests, log).await?;
 
     // The main file first: without it the others mean nothing.
     log.note(Step::Moved(main.to_owned(), targets[0].clone()))
@@ -175,13 +172,14 @@ async fn reserve_group(
     dest_dir: &Path,
     stem: &str,
     rests: &[String],
+    log: &MoveLog,
 ) -> io::Result<(Vec<PathBuf>, u32)> {
     for n in 0..MAX_NUMBERED {
         let targets: Vec<PathBuf> = rests
             .iter()
             .map(|rest| dest_dir.join(numbered(stem, n, rest)))
             .collect();
-        if reserve_all(&targets).await? {
+        if reserve_all(&targets, log).await? {
             return Ok((targets, n));
         }
     }
@@ -190,11 +188,11 @@ async fn reserve_group(
     ))
 }
 
-/// Reserve every path with an empty placeholder. If one is taken, the ones made
-/// so far are removed again and `false` is returned.
-async fn reserve_all(paths: &[PathBuf]) -> io::Result<bool> {
+/// Reserve every path with an empty placeholder ([`reserve_noted`]). If one is
+/// taken, the ones made so far are removed again and `false` is returned.
+async fn reserve_all(paths: &[PathBuf], log: &MoveLog) -> io::Result<bool> {
     for (i, path) in paths.iter().enumerate() {
-        if let Err(e) = reserve(path).await {
+        if let Err(e) = reserve_noted(path, log).await {
             remove_files(&paths[..i]).await;
             return match e.kind() {
                 io::ErrorKind::AlreadyExists => Ok(false),
@@ -216,6 +214,38 @@ pub(super) async fn reserve(path: &Path) -> io::Result<()> {
         .map(drop)
 }
 
+/// [`reserve`] `path`, written down in `log` first: a crash between the two
+/// can't leave a placeholder nothing knows of.
+async fn reserve_noted(path: &Path, log: &MoveLog) -> io::Result<()> {
+    noted_unless_taken(path, Step::Placeholder(path.to_owned()), log, || {
+        reserve(path)
+    })
+    .await
+}
+
+/// Make `path` (`make`), with `step` written down first. A name plainly taken
+/// is skipped unwritten; one that another program takes in between is written
+/// down as such, so what it has there is never taken for the move's.
+async fn noted_unless_taken<F: Future<Output = io::Result<()>>>(
+    path: &Path,
+    step: Step,
+    log: &MoveLog,
+    make: impl FnOnce() -> F,
+) -> io::Result<()> {
+    if tokio::fs::symlink_metadata(path).await.is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    log.note(step).await;
+    let made = make().await;
+    if made
+        .as_ref()
+        .is_err_and(|e| e.kind() == io::ErrorKind::AlreadyExists)
+    {
+        log.note(Step::Taken(path.to_owned())).await;
+    }
+    made
+}
+
 /// Move `src` to `dst`, which must be free.
 async fn move_to_free(
     src: &Path,
@@ -223,8 +253,7 @@ async fn move_to_free(
     interrupt: &Interrupt,
     log: &MoveLog,
 ) -> io::Result<()> {
-    reserve(dst).await?;
-    log.note(Step::Placeholder(dst.to_owned())).await;
+    reserve_noted(dst, log).await?;
     log.note(Step::Moved(src.to_owned(), dst.to_owned())).await;
     if let Err(e) = place(src, dst, interrupt, log).await {
         let _ = tokio::fs::remove_file(dst).await;
@@ -247,8 +276,7 @@ async fn place_chapters(
         .iter()
         .map(|c| name_of(c))
         .collect::<io::Result<Vec<String>>>()?;
-    let (folder, n) = create_free_dir(dest_dir, &saved_name(&name_of(chapters_dir)?)).await?;
-    log.note(Step::Folder(folder.clone())).await;
+    let (folder, n) = create_free_dir(dest_dir, &saved_name(&name_of(chapters_dir)?), log).await?;
     let mut placed = Placed {
         path: folder.clone(),
         renamed: n > 0,
@@ -298,11 +326,15 @@ async fn place_chapters(
 }
 
 /// Make a new folder `name` in `dest_dir`, or `name (1)`, `name (2)`... when
-/// that is taken. Returns it and the number used.
-async fn create_free_dir(dest_dir: &Path, name: &str) -> io::Result<(PathBuf, u32)> {
+/// that is taken, written down in `log` first. Returns it and the number used.
+async fn create_free_dir(dest_dir: &Path, name: &str, log: &MoveLog) -> io::Result<(PathBuf, u32)> {
     for n in 0..MAX_NUMBERED {
         let dir = dest_dir.join(numbered(name, n, ""));
-        match tokio::fs::create_dir(&dir).await {
+        let made = noted_unless_taken(&dir, Step::Folder(dir.clone()), log, || {
+            tokio::fs::create_dir(&dir)
+        })
+        .await;
+        match made {
             Ok(()) => return Ok((dir, n)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

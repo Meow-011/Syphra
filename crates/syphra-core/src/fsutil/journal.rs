@@ -2,6 +2,7 @@
 //! for a move cut short to be taken back.
 
 use std::{
+    collections::HashSet,
     io,
     path::{Path, PathBuf},
 };
@@ -38,6 +39,9 @@ pub(super) enum Step {
     /// The move ended, but its log couldn't be deleted: the steps before this
     /// are never taken back.
     Ended,
+    /// The placeholder or folder just written down for this path wasn't made:
+    /// another program took the name first, and what is there isn't the move's.
+    Taken(PathBuf),
 }
 
 impl MoveLog {
@@ -112,8 +116,14 @@ impl MoveLog {
             })
             .collect();
         let mut left = false;
+        let mut taken = HashSet::new();
         for (i, step) in steps.iter().enumerate().rev() {
             match step {
+                Step::Taken(path) => {
+                    taken.insert(path.as_path());
+                }
+                // Another program's: left as it is.
+                Step::Placeholder(path) | Step::Folder(path) if taken.remove(path.as_path()) => {}
                 Step::Moved(from, to) => {
                     if !to.exists() {
                         left |= out_of_reach(to, &made);
@@ -439,6 +449,49 @@ mod tests {
         assert!(log.undo().await);
         assert_eq!(std::fs::read_to_string(out.join("v.mp4")).unwrap(), "video");
         assert!(names(&dest).is_empty());
+    }
+
+    #[tokio::test]
+    async fn what_has_a_name_the_move_wanted_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, out) = (tmp.path().join("dest"), tmp.path().join("out"));
+        let log = MoveLog::at(tmp.path().join("moving.log"));
+        // An empty file and an empty folder of the user's, with the names the
+        // downloads would have had.
+        std::fs::create_dir_all(dest.join("Talk")).unwrap();
+        std::fs::write(dest.join("v.mp4"), b"").unwrap();
+        write_files(&out, &[("v.mp4", "video")]);
+        place_download(&one_file(out.join("v.mp4")), &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        let chapters = out.join("Talk");
+        write_files(&chapters, &[("01.mp4", "one")]);
+        let files = DownloadFiles {
+            main: out.join("Talk.mp4"),
+            chapters_dir: Some(chapters),
+            sidecars: Vec::new(),
+            save_as: None,
+        };
+        place_download(&files, &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        assert_eq!(names(&dest), ["Talk", "Talk (1)", "v (1).mp4", "v.mp4"]);
+        // Cut short: what the moves made goes, what the user had stays.
+        log.undo().await;
+        assert_eq!(names(&dest), ["Talk", "v.mp4"]);
+        assert_eq!(names(&out), ["Talk", "v.mp4"]);
+
+        // Taken by another program between the look and the making: written
+        // down as such, what it has there stays, however empty.
+        let (file, folder) = (dest.join("w.mp4"), dest.join("Show"));
+        log.note(Step::Placeholder(file.clone())).await;
+        std::fs::write(&file, b"").unwrap();
+        log.note(Step::Taken(file.clone())).await;
+        log.note(Step::Folder(folder.clone())).await;
+        std::fs::create_dir(&folder).unwrap();
+        log.note(Step::Taken(folder.clone())).await;
+        assert!(log.undo().await);
+        assert!(file.is_file() && folder.is_dir());
     }
 
     #[cfg(windows)]

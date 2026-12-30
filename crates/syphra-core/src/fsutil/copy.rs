@@ -26,6 +26,9 @@ pub(super) async fn copy_into_place(
     log: &MoveLog,
 ) -> io::Result<()> {
     let part = dst.with_file_name(format!("{SCRATCH_PREFIX}{}.part", random_id(12)));
+    // Written down before it's made, and its name is random: nothing else has
+    // it.
+    log.note(Step::Scratch(part.clone())).await;
     let out = tokio::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -33,7 +36,6 @@ pub(super) async fn copy_into_place(
         .await?
         .into_std()
         .await;
-    log.note(Step::Scratch(part.clone())).await;
     let copied = async {
         let (from, interrupt) = (src.to_owned(), interrupt.clone());
         tokio::task::spawn_blocking(move || copy_file(&from, out, &*interrupt))
