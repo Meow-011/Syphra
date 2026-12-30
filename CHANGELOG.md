@@ -6,6 +6,48 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cancelling a Save again keeps the download.** Cancelling one while it
+  was being moved into its folder, which takes a while on another drive,
+  deleted the finished download without asking. It's now kept, as it is when
+  a waiting one is cancelled, and only removing it from the list deletes it.
+  The same goes for the part a recording saves when it starts over. A
+  download paused while being moved is cancelled without asking "Cancel and
+  delete what's downloaded so far?", since nothing is deleted.
+- **A recording that starts over keeps the part it saved.** If the record of
+  that move couldn't be deleted, such as while a scanner held it, the new
+  recording moved the part back out of the download folder, and it was
+  deleted with the recording's own files.
+- **A power cut during a move onto another drive loses nothing.** If the
+  power went as a download was moved to another drive, the next try could
+  delete the copy and save an empty file in its place, marked as done. The
+  move now makes sure the file's new name is on the disk before deleting the
+  original, and the next try puts a whole copy back where it came from.
+- **A drive pulled out during a move is cleaned up once it's back.** If a USB
+  drive or network share went away while a download was moved onto it, empty
+  files with the download's names and a hidden part copy stayed in the
+  folder, and **Save again** saved the download as "(1)". They're now removed
+  once the drive is back, and the download keeps its own name. If **Save
+  again** finds its download on a drive that's away, the row says to connect
+  the drive instead of saying the download is gone.
+- **A crash during a move leaves nothing behind.** The empty files holding a
+  download's names, and the folder for its chapter files, were written down
+  only after they were made, so a crash in between could leave one for good,
+  and the download was then saved as "(1)".
+- **A tool an update set aside comes back.** If Syphra stopped in the middle
+  of updating a tool, the next start puts the old copy back, but not when a
+  download started at once, as resumed ones do, so FFmpeg could stay missing
+  until another start. It's now put back either way, and downloads use it
+  right away. An old copy deleted only in part is never put back.
+
+### Security
+
+- **D-Bus messages can't cut Syphra off on Linux.** Another program on the
+  same computer could send one that cut Syphra off from D-Bus or used up its
+  memory (RUSTSEC-2026-0740, RUSTSEC-2026-0741). zbus is updated to 5.19.2
+  and 6.11.1, and zvariant to 5.15.2, which fix them.
+
 ## [1.3.0] - 2026-12-29
 
 This version makes downloads and recordings harder to lose: a download that
