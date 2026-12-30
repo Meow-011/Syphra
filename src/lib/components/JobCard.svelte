@@ -14,7 +14,16 @@
   } from "../format";
   import { clock } from "../clock.svelte";
   import { imageSrc } from "../images";
-  import { canOpen, endedAt, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
+  import {
+    canOpen,
+    endedAt,
+    isActive,
+    isLiveJob,
+    isRecording,
+    isSavingRecording,
+    jobs,
+    rowActions,
+  } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
     errorInfo,
@@ -44,6 +53,8 @@
     tabbable?: boolean;
   } = $props();
 
+  /** The words for starting a download that isn't running again. */
+  const AGAIN = { retry: "Retry", saveAgain: "Save again", downloadAgain: "Download again" } as const;
   /** Errors a newer yt-dlp or a missing tool can explain. */
   const TOOL_ERRORS: ErrorCode[] = ["dependencyMissing", "ffmpegMissing", "forbidden", "unknown"];
 
@@ -56,9 +67,9 @@
   const live = $derived(isLiveJob(job));
   const recording = $derived(isRecording(view));
   /** A live recording being made into its file, after the stream ended or Stop. */
-  const saving = $derived(
-    live && job.status === "running" && (progress?.stage === "processing" || progress?.stage === "finalizing"),
-  );
+  const saving = $derived(isSavingRecording(view));
+  /** What its buttons offer (the same as its menu and keys). */
+  const actions = $derived(rowActions(view, { position, stopping }));
   /** A live recording whose stream hasn't started: when it's due, if the site said. */
   const startsAt = $derived(live && !recording && !saving ? (job.options.live?.startsAt ?? null) : null);
   const fileName = $derived(job.filePath?.split(/[\\/]/).pop() ?? "");
@@ -116,7 +127,7 @@
 
   function onDoubleClick(event: MouseEvent) {
     if ((event.target as HTMLElement).closest("button, a, input")) return;
-    if (canOpen(view)) void jobs.open(view);
+    if (actions.open) void jobs.open(view);
   }
 
   /** "MP4 · 1080p · Trim 1:00–2:00" */
@@ -339,7 +350,7 @@
 
   <div class="actions">
     {#if active}
-      {#if job.status === "queued" && position != null && position > 0}
+      {#if actions.moveToTop}
         <button
           type="button"
           class="btn btn-ghost btn-icon"
@@ -350,26 +361,26 @@
           <Icon name="arrowUp" size={16} />
         </button>
       {/if}
-      {#if recording}
+      {#if actions.toggle?.action === "stop"}
         <button
           type="button"
           class="btn btn-sm"
           onclick={() => jobs.stopRecording(view)}
-          disabled={stopping != null || saving}
+          disabled={actions.toggle.disabled}
           title="End the recording and save it"
         >
           <Icon name="stop" size={13} /> Stop
         </button>
-      {:else if job.status === "paused"}
+      {:else if actions.toggle?.action === "resume"}
         <button type="button" class="btn btn-sm" onclick={() => jobs.resume(view)}>
           <Icon name="play" size={13} /> Resume
         </button>
-      {:else}
+      {:else if actions.toggle}
         <button
           type="button"
           class="btn btn-ghost btn-icon"
           onclick={() => jobs.pause(view)}
-          disabled={stopping != null}
+          disabled={actions.toggle.disabled}
           title="Pause"
           aria-label="Pause"
         >
@@ -380,14 +391,14 @@
         type="button"
         class="btn btn-ghost btn-icon"
         onclick={() => jobs.requestCancel(view)}
-        disabled={stopping === "cancel" || confirming}
+        disabled={actions.cancel?.disabled || confirming}
         title="Cancel"
         aria-label="Cancel"
       >
         <Icon name="close" size={16} />
       </button>
     {:else}
-      {#if canOpen(view)}
+      {#if actions.open}
         <button type="button" class="btn btn-sm" onclick={() => jobs.open(view)}>
           <Icon name="play" size={13} /> Open
         </button>
@@ -403,7 +414,7 @@
       {:else}
         <button type="button" class="btn btn-sm" onclick={() => jobs.retry(view)}>
           <Icon name="retry" size={13} />
-          {job.status === "completed" ? "Download again" : kept ? "Save again" : "Retry"}
+          {AGAIN[actions.again ?? "retry"]}
         </button>
       {/if}
       <button

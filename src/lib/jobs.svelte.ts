@@ -81,9 +81,77 @@ export function isRecording(view: JobView): boolean {
   return view.job.status === "running" && isLiveJob(view.job) && view.progress?.recordedSecs != null;
 }
 
+/** A live recording being made into its file, after the stream ended or Stop. */
+export function isSavingRecording(view: JobView): boolean {
+  const stage = view.progress?.stage;
+  return (
+    isLiveJob(view.job) && view.job.status === "running" && (stage === "processing" || stage === "finalizing")
+  );
+}
+
 /** Finished, and its file is still there to open. */
 export function canOpen(view: JobView): boolean {
   return view.job.status === "completed" && view.fileExists !== false;
+}
+
+/** What a download being paused, cancelled or ended is waiting for. */
+export type Stopping = "pause" | "cancel" | "finish";
+
+/** What can be done with a download in the queue now, and what is greyed out:
+ *  the one rule for its row's buttons (JobCard), its right-click menu (jobmenu)
+ *  and its keys (JobList). Each words and lays it out its own way. */
+export interface RowActions {
+  /** Start next: it waits behind others. */
+  moveToTop: boolean;
+  /** Pause a download, resume a paused one, or end a recording and save it. */
+  toggle: { action: "pause" | "resume" | "stop"; disabled: boolean } | null;
+  /** Cancel it: greyed out while that's under way. */
+  cancel: { disabled: boolean } | null;
+  /** Open the saved file, and show it in its folder. */
+  open: boolean;
+  /** Start it again: retry a failure, save a kept download again, or download a
+   *  finished one again. */
+  again: "retry" | "saveAgain" | "downloadAgain" | null;
+  /** Show the download Syphra kept, to copy it elsewhere by hand. */
+  showKept: boolean;
+  /** Take it off the list: only finished ones, the others are cancelled first. */
+  remove: boolean;
+}
+
+/** The actions of a download, at `position` in line (0: starts next) and while
+ *  `stopping`. */
+export function rowActions(view: JobView, at: { position?: number | null; stopping?: Stopping }): RowActions {
+  const { status } = view.job;
+  const { position, stopping } = at;
+  if (isActive(view.job)) {
+    let toggle: RowActions["toggle"];
+    if (isRecording(view)) {
+      // Not while it's being saved: that already ends it.
+      toggle = { action: "stop", disabled: stopping != null || isSavingRecording(view) };
+    } else if (status === "paused") {
+      toggle = { action: "resume", disabled: false };
+    } else {
+      toggle = { action: "pause", disabled: stopping != null };
+    }
+    return {
+      moveToTop: status === "queued" && position != null && position > 0,
+      toggle,
+      cancel: { disabled: stopping === "cancel" },
+      open: false,
+      again: null,
+      showKept: false,
+      remove: false,
+    };
+  }
+  return {
+    moveToTop: false,
+    toggle: null,
+    cancel: null,
+    open: canOpen(view),
+    again: status === "completed" ? "downloadAgain" : view.keptDownload ? "saveAgain" : "retry",
+    showKept: view.keptDownload,
+    remove: true,
+  };
 }
 
 function matchesFilter(job: JobRecord, filter: StatusFilter, search: string): boolean {
@@ -163,7 +231,7 @@ class JobStore {
   /** A failed action on one row (open, show in folder...), shown in that row. */
   rowErrors = $state<Record<string, SyphraError>>({});
   /** Jobs asked to stop that haven't stopped yet. */
-  stopping = $state<Record<string, "pause" | "cancel" | "finish">>({});
+  stopping = $state<Record<string, Stopping>>({});
   /** The download whose row asks "cancel and delete what's downloaded?". */
   confirmCancel = $state<string | null>(null);
   /** The question keeps the focus: from when it's asked until the focus goes

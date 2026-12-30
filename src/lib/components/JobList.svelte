@@ -5,7 +5,7 @@
   import { contextMenu } from "../contextmenu.svelte";
   import { formatCount } from "../format";
   import { jobMenu } from "../jobmenu";
-  import { byDay, canOpen, isActive, jobs } from "../jobs.svelte";
+  import { byDay, jobs, rowActions } from "../jobs.svelte";
   import ErrorBox from "./ErrorBox.svelte";
   import JobCard from "./JobCard.svelte";
   import QueueToolbar from "./QueueToolbar.svelte";
@@ -74,7 +74,11 @@
     if (!view) return;
     const all = rows();
     const at = all.indexOf(row);
-    const status = view.job.status;
+    // What its buttons and menu offer too.
+    const actions = rowActions(view, {
+      position: jobs.positions.get(view.job.id),
+      stopping: jobs.stopping[view.job.id],
+    });
     switch (event.key) {
       case "ArrowDown":
         focusRow(all[at + 1]);
@@ -90,17 +94,17 @@
         break;
       case " ":
         // A live recording says how to end it instead (jobs.pause).
-        if (status === "running" || status === "queued") void jobs.pause(view);
-        else if (status === "paused") void jobs.resume(view);
+        if (actions.toggle?.action === "resume") void jobs.resume(view);
+        else if (actions.toggle) void jobs.pause(view);
         else return;
         break;
       case "Enter":
-        if (canOpen(view)) void jobs.open(view);
+        if (actions.open) void jobs.open(view);
         else return;
         break;
       case "Delete":
-        if (isActive(view.job)) jobs.requestCancel(view);
-        else removeRow(view, row);
+        if (actions.cancel) jobs.requestCancel(view);
+        else if (actions.remove) removeRow(view, row);
         break;
       default:
         return;
