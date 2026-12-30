@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use super::{JobManager, JobProgress, JobUpdate, Live, ProgressFn, RunContext};
 use crate::{
-    error::{ErrorCode, SyphraError},
-    job::{JobOutcome, StopReason, StopSignal},
+    job::{self, JobOutcome, StopReason, StopSignal},
     store::{JobRecord, JobStatus},
     time::now_ms,
     ytdlp::progress::ProgressSnapshot,
@@ -99,10 +98,7 @@ impl JobManager {
                 Ok(outcome) => outcome,
                 Err(e) => {
                     tracing::error!(job = %id, error = %e, "download task crashed");
-                    JobOutcome::Failed(SyphraError::new(
-                        ErrorCode::Unknown,
-                        "the download stopped unexpectedly",
-                    ))
+                    job::crashed(&this.inner.jobs_root, &id)
                 }
             };
             this.finish(&id, outcome).await;

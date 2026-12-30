@@ -819,6 +819,19 @@ mod tests {
                         std::fs::write(dir.join("kept.json"), br#"{"main":"out/x.mp4"}"#).unwrap();
                         JobOutcome::Failed(SyphraError::new(ErrorCode::NotSaved, "drive full"))
                     }
+                    // A bug ends the run: while it downloads, or while it moves
+                    // what it downloaded into its folder.
+                    "crash" | "crash-moving" => {
+                        let dir = ctx.jobs_root.join(&job.id);
+                        std::fs::create_dir_all(dir.join("out")).unwrap();
+                        std::fs::write(dir.join("out").join("x.mp4"), b"video").unwrap();
+                        if job.title == "crash-moving" {
+                            std::fs::write(dir.join("kept.json"), br#"{"main":"out/x.mp4"}"#)
+                                .unwrap();
+                        }
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        panic!("a bug in the job");
+                    }
                     title => {
                         if title == "rec" {
                             (ctx.progress)(ProgressSnapshot {
@@ -1342,6 +1355,33 @@ mod tests {
         assert!(!m.owns_dir(&id));
         m.restore_removed(std::slice::from_ref(&id)).unwrap();
         assert!(m.owns_dir(&id));
+    }
+
+    #[tokio::test]
+    async fn a_crash_keeps_a_finished_download_it_was_moving() {
+        let (m, _updates, _max_running, tmp) = setup(1);
+        let ids: Vec<String> = m
+            .enqueue(vec![new_job("crash"), new_job("crash-moving")])
+            .unwrap()
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        for id in &ids {
+            wait_for(|| status(&m, id) == JobStatus::Failed).await;
+        }
+        let error = |id: &str| m.get(id).unwrap().error.unwrap().code;
+
+        // Crashed while it downloaded: a failure, and its folder goes.
+        assert_eq!(error(&ids[0]), ErrorCode::Unknown);
+        wait_for(|| !tmp.path().join(&ids[0]).exists()).await;
+
+        // Crashed while it moved what it downloaded: kept, to save again.
+        assert_eq!(error(&ids[1]), ErrorCode::NotSaved);
+        assert!(m.get(&ids[1]).unwrap().holds_kept_download());
+        wait_for(|| m.running_count() == 0).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(tmp.path().join(&ids[1]).join("out").join("x.mp4").is_file());
+        assert!(job::has_kept_download(tmp.path(), &ids[1]));
     }
 
     #[tokio::test]

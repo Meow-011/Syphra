@@ -122,6 +122,23 @@ fn move_log(job_dir: &Path) -> fsutil::MoveLog {
     fsutil::MoveLog::at(job_dir.join(MOVE_LOG))
 }
 
+/// How a job ends whose run crashed (its task panicked). A download kept to
+/// save again stays, with the record of a move cut short for its next run to
+/// take back: deleting it would lose a finished download. Anything else is a
+/// failure, and the job's folder goes.
+pub fn crashed(jobs_root: &Path, job_id: &str) -> JobOutcome {
+    if has_kept_download(jobs_root, job_id) {
+        return JobOutcome::Failed(SyphraError::new(
+            ErrorCode::NotSaved,
+            "the download stopped unexpectedly while it was moved into its folder; the file is kept",
+        ));
+    }
+    JobOutcome::Failed(SyphraError::new(
+        ErrorCode::Unknown,
+        "the download stopped unexpectedly",
+    ))
+}
+
 /// Remove the job's folder unless it is still needed, and log how the run ended.
 async fn end_run(job_id: &str, job_dir: &Path, outcome: &JobOutcome) {
     if !outcome.keeps_files()
