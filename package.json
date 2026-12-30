@@ -18,7 +18,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "tauri": "tauri",
-    "bindings": "cargo test -p syphra-core export_bindings",
+    "bindings": "cargo test -p syphra-core export_bindings && cargo test -p syphra export_commands",
     "licenses": "node scripts/third-party-licenses.mjs"
   },
   "devDependencies": {

@@ -7,23 +7,28 @@
 // What Rust would decide by itself later (a running download stopping, a stream
 // starting) the test plays with `update`, `progress` and `remove`.
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { ArgsOf, Command } from "../lib/api";
 import type { AppInfo } from "../lib/bindings/AppInfo";
+import type { ChannelDetails } from "../lib/bindings/ChannelDetails";
 import type { DependencyReport } from "../lib/bindings/DependencyReport";
 import type { DownloadOptions } from "../lib/bindings/DownloadOptions";
 import type { DownloadRequest } from "../lib/bindings/DownloadRequest";
 import type { FetchResponse } from "../lib/bindings/FetchResponse";
 import type { FolderSpace } from "../lib/bindings/FolderSpace";
+import type { InstalledTool } from "../lib/bindings/InstalledTool";
 import type { JobPage } from "../lib/bindings/JobPage";
 import type { JobQuery } from "../lib/bindings/JobQuery";
 import type { JobRecord } from "../lib/bindings/JobRecord";
 import type { JobStatus } from "../lib/bindings/JobStatus";
 import type { JobUpdate } from "../lib/bindings/JobUpdate";
 import type { JobView } from "../lib/bindings/JobView";
+import type { PasswordPlace } from "../lib/bindings/PasswordPlace";
 import type { ProgressSnapshot } from "../lib/bindings/ProgressSnapshot";
 import type { RecordingPlace } from "../lib/bindings/RecordingPlace";
 import type { Settings } from "../lib/bindings/Settings";
 import type { StatusCounts } from "../lib/bindings/StatusCounts";
 import type { SyphraError } from "../lib/bindings/SyphraError";
+import type { Tool } from "../lib/bindings/Tool";
 import type { ToolStatus } from "../lib/bindings/ToolStatus";
 import type { VideoInfo } from "../lib/bindings/VideoInfo";
 
@@ -198,16 +203,19 @@ function tool(name: string, version: string): ToolStatus {
 }
 
 type Args = Record<string, unknown>;
-type Handler = (args: Args) => unknown;
+/** How the fake answers a command: what Rust would return. */
+type Answer<C extends Command> = (args: ArgsOf<C>) => unknown;
+/** An answer to every command the window can call (bindings/Commands.ts). */
+type Answers = { [C in Command]: Answer<C> };
 type Internals = { runCallback(id: number, data: unknown): void };
 
 export class FakeBackend {
   jobs: JobView[];
   settings: Settings;
   /** Every command the page sent, in order. */
-  readonly calls: { cmd: string; args: Args }[] = [];
+  readonly calls: { cmd: Command; args: Args }[] = [];
   /** Answers that replace the usual ones, by command. */
-  readonly answers: Record<string, Handler> = {};
+  readonly answers: Partial<Answers> = {};
   #channel: { id: number } | null = null;
   #index = 0;
   #trash: JobView[] = [];
@@ -222,8 +230,8 @@ export class FakeBackend {
   }
 
   /** The arguments of each time the page sent `cmd`. */
-  sent(cmd: string): Args[] {
-    return this.calls.filter((c) => c.cmd === cmd).map((c) => c.args);
+  sent<C extends Command>(cmd: C): ArgsOf<C>[] {
+    return this.calls.filter((c) => c.cmd === cmd).map((c) => c.args as ArgsOf<C>);
   }
 
   find(id: string): JobView {
@@ -311,10 +319,34 @@ export class FakeBackend {
   }
 
   #invoke(cmd: string, args: Args): unknown {
-    this.calls.push({ cmd, args });
-    const handler = this.answers[cmd] ?? this.#commands[cmd];
-    // Commands that open windows, files or folders do nothing here.
-    return handler ? handler(args) : null;
+    // The window calls commands through api.ts, typed against Rust's list; this
+    // catches a call made some other way.
+    if (!Object.hasOwn(this.#commands, cmd)) throw new Error(`the window called ${cmd}, which Rust doesn't have`);
+    const command = cmd as Command;
+    this.calls.push({ cmd: command, args });
+    const answer = (this.answers[command] ?? this.#commands[command]) as (args: Args) => unknown;
+    return answer(args);
+  }
+
+  // A running download only gets the signal: it stops a moment later, and then
+  // Rust announces it (the test plays that part with `update`).
+  #pause(id: string): void {
+    if (this.find(id).job.status === "queued") this.update(id, { status: "paused" });
+  }
+
+  #resume(id: string): void {
+    if (this.find(id).job.status === "paused") this.update(id, { status: "queued", queuedAt: Date.now() });
+  }
+
+  #retry(id: string): void {
+    this.update(id, { status: "queued", error: null, finishedAt: null, queuedAt: Date.now() }, null);
+  }
+
+  /** Take finished downloads off the list, into the trash Undo takes them back from. */
+  #remove(ids: string[]): string[] {
+    this.#trash.push(...this.jobs.filter((v) => ids.includes(v.job.id)));
+    if (ids.length) this.remove(ids);
+    return ids;
   }
 
   #enqueue(requests: DownloadRequest[]): string[] {
@@ -327,12 +359,14 @@ export class FakeBackend {
     });
   }
 
-  readonly #commands: Record<string, Handler> = {
+  readonly #commands: Answers = {
     get_settings: () => structuredClone(this.settings),
     save_settings: (args) => {
       this.settings = structuredClone(args.settings as Settings);
       return structuredClone(this.settings);
     },
+    proxy_password_place: (): PasswordPlace => "none",
+    forget_proxy_password: () => structuredClone(this.settings),
     app_info: (): AppInfo => ({
       version: "1.2.0",
       dataDir: DATA_DIR,
@@ -353,6 +387,18 @@ export class FakeBackend {
       binDir: `${DATA_DIR}\\bin`,
     }),
     check_tool_updates: () => [],
+    // Syphra is up to date.
+    check_app_update: () => null,
+    install_app_update: () => null,
+    cancel_app_update: () => false,
+    install_tool: (args): InstalledTool => ({
+      tool: args.tool as Tool,
+      version: "2026.12.20",
+      asset: "yt-dlp.exe",
+      sha256: "0".repeat(64),
+      installedAt: Date.now(),
+    }),
+    cancel_install: () => false,
     subscribe_jobs: (args) => {
       this.#channel = args.channel as { id: number };
       this.#index = 0;
@@ -363,20 +409,17 @@ export class FakeBackend {
       const url = String(args.url);
       return { probeId: "probe-1", usedCookies: false, result: { kind: "video", data: video(url) } };
     },
+    fetch_channel: (): ChannelDetails => ({ avatar: null, verified: false, handle: null, followers: null }),
     extract_links: (args) => [...new Set(String(args.text).match(/https?:\/\/[^\s"'<>]+/g) ?? [])],
     clipboard_links: () => [],
     previous_downloads: () => [],
     enqueue_downloads: (args) => this.#enqueue(args.requests as DownloadRequest[]),
-    // A running download only gets the signal: it stops a moment later, and then
-    // Rust announces it (the test plays that part with `update`).
     pause_job: (args) => {
-      const view = this.find(String(args.id));
-      if (view.job.status === "queued") this.update(view.job.id, { status: "paused" });
+      this.#pause(String(args.id));
       return null;
     },
     resume_job: (args) => {
-      const view = this.find(String(args.id));
-      if (view.job.status === "paused") this.update(view.job.id, { status: "queued", queuedAt: Date.now() });
+      this.#resume(String(args.id));
       return null;
     },
     cancel_job: (args) => {
@@ -390,8 +433,30 @@ export class FakeBackend {
       }
       return null;
     },
+    // Like a pause: it is saved a moment later.
+    stop_recording: () => null,
     retry_job: (args) => {
-      this.update(String(args.id), { status: "queued", error: null, finishedAt: null, queuedAt: Date.now() }, null);
+      this.#retry(String(args.id));
+      return null;
+    },
+    retry_failed: () => {
+      const failed = this.jobs.filter((v) => v.job.status === "failed");
+      for (const view of failed) this.#retry(view.job.id);
+      return failed.length;
+    },
+    move_job_to_front: (args) => {
+      const waiting = this.jobs.filter((v) => v.job.status === "queued");
+      const first = Math.min(...waiting.map((v) => v.job.queuedAt));
+      const view = this.find(String(args.id));
+      if (view.job.status === "queued" && view.job.queuedAt > first) this.update(view.job.id, { queuedAt: first - 1 });
+      return null;
+    },
+    pause_all: () => {
+      for (const view of this.jobs) this.#pause(view.job.id);
+      return null;
+    },
+    resume_all: () => {
+      for (const view of this.jobs) this.#resume(view.job.id);
       return null;
     },
     remove_jobs: (args) => {
@@ -399,10 +464,11 @@ export class FakeBackend {
         const view = this.jobs.find((v) => v.job.id === id);
         return view && !ACTIVE.includes(view.job.status);
       });
-      this.#trash.push(...this.jobs.filter((v) => ids.includes(v.job.id)));
-      if (ids.length) this.remove(ids);
-      return ids;
+      return this.#remove(ids);
     },
+    // A download kept to save again stays.
+    clear_finished: () =>
+      this.#remove(this.jobs.filter((v) => FINISHED.includes(v.job.status) && !v.keptDownload).map((v) => v.job.id)),
     undo_remove: (args) => {
       const back = this.#trash.filter((v) => (args.ids as string[]).includes(v.job.id));
       this.#trash = this.#trash.filter((v) => !back.includes(v));
@@ -412,6 +478,7 @@ export class FakeBackend {
       }
       return back.map((v) => v.job.id);
     },
+    copy_job_link: () => null,
     folder_space: (): FolderSpace => ({ reachable: true, free: 120_000_000_000, scratchFree: null }),
     check_recording_place: (): RecordingPlace => ({
       writable: true,
@@ -420,5 +487,20 @@ export class FakeBackend {
       scratchFree: null,
       sameDrive: true,
     }),
+    // Nothing opens here: no window, file, folder or web page, and a dialog is
+    // closed without a choice.
+    open_job_page: () => null,
+    pick_folder: () => null,
+    pick_cookie_file: () => null,
+    reveal_path: () => null,
+    reveal_kept_download: () => null,
+    open_job_file: () => null,
+    drag_job_file: () => null,
+    open_folder: () => null,
+    open_github: () => null,
+    open_repository: () => null,
+    open_releases_page: () => null,
+    open_sponsor_page: () => null,
+    open_bug_report: () => null,
   };
 }

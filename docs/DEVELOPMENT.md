@@ -73,7 +73,7 @@ The installers end up under `target/release/bundle/`. They aren't signed; see
 | `npm test` | Tests the interface (see [Interface tests](#interface-tests)) |
 | `npm run build` | Builds the interface into `dist/` |
 | `cargo test -p syphra-core` | Tests the engine, and writes the TypeScript bindings again |
-| `npm run bindings` | Writes only the TypeScript bindings again |
+| `npm run bindings` | Writes only the TypeScript bindings again, the list of commands included (run `npm run build` once first) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints the Rust code (run `npm run build` once first, since the shell embeds `dist/`) |
 | `cargo fmt --all` | Formats the Rust code |
 | `npx tauri build` | Builds the installers for the system you're on |

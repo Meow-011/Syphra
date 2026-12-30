@@ -21,7 +21,7 @@ use std::{
 };
 
 use syphra_core::fsutil;
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent, generate_handler};
 
 use crate::state::AppState;
 
@@ -114,6 +114,68 @@ fn data_dirs(app: &tauri::App) -> tauri::Result<(PathBuf, PathBuf)> {
     Ok((app.path().app_local_data_dir()?, app.path().app_log_dir()?))
 }
 
+/// Calls the macro `$then` with every command the window can call. The one list
+/// feeds the window's handler in [`run`] and the test that writes
+/// `src/lib/bindings/Commands.ts`, which `src/lib/api.ts` and the interface
+/// tests' fake backend are typed against: the window can't call a command that
+/// isn't listed here, or send one arguments it doesn't take, and the fake backend
+/// has to answer each one.
+macro_rules! window_commands {
+    ($then:ident) => {
+        $then![
+            commands::settings::get_settings,
+            commands::settings::save_settings,
+            commands::settings::proxy_password_place,
+            commands::settings::forget_proxy_password,
+            commands::settings::app_info,
+            commands::settings::default_download_dir,
+            commands::tools::check_dependencies,
+            commands::tools::check_tool_updates,
+            commands::tools::check_app_update,
+            commands::tools::install_app_update,
+            commands::tools::cancel_app_update,
+            commands::tools::install_tool,
+            commands::tools::cancel_install,
+            commands::lookup::fetch_info,
+            commands::lookup::fetch_channel,
+            commands::lookup::extract_links,
+            commands::lookup::clipboard_links,
+            commands::jobs::subscribe_jobs,
+            commands::jobs::list_jobs,
+            commands::jobs::enqueue_downloads,
+            commands::jobs::previous_downloads,
+            commands::jobs::pause_job,
+            commands::jobs::resume_job,
+            commands::jobs::cancel_job,
+            commands::jobs::stop_recording,
+            commands::jobs::retry_job,
+            commands::jobs::retry_failed,
+            commands::jobs::move_job_to_front,
+            commands::jobs::remove_jobs,
+            commands::jobs::undo_remove,
+            commands::jobs::copy_job_link,
+            commands::jobs::open_job_page,
+            commands::jobs::clear_finished,
+            commands::jobs::pause_all,
+            commands::jobs::resume_all,
+            commands::system::pick_folder,
+            commands::system::pick_cookie_file,
+            commands::system::reveal_path,
+            commands::system::reveal_kept_download,
+            commands::system::open_job_file,
+            commands::system::drag_job_file,
+            commands::system::folder_space,
+            commands::system::check_recording_place,
+            commands::system::open_folder,
+            commands::system::open_github,
+            commands::system::open_repository,
+            commands::system::open_releases_page,
+            commands::system::open_sponsor_page,
+            commands::system::open_bug_report,
+        ]
+    };
+}
+
 pub fn run() {
     let builder = tauri::Builder::default()
         // Registered first. A second launch focuses the running window instead:
@@ -177,57 +239,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(desktop::on_window_event)
-        .invoke_handler(tauri::generate_handler![
-            commands::settings::get_settings,
-            commands::settings::save_settings,
-            commands::settings::proxy_password_place,
-            commands::settings::forget_proxy_password,
-            commands::settings::app_info,
-            commands::settings::default_download_dir,
-            commands::tools::check_dependencies,
-            commands::tools::check_tool_updates,
-            commands::tools::check_app_update,
-            commands::tools::install_app_update,
-            commands::tools::cancel_app_update,
-            commands::tools::install_tool,
-            commands::tools::cancel_install,
-            commands::lookup::fetch_info,
-            commands::lookup::fetch_channel,
-            commands::lookup::extract_links,
-            commands::lookup::clipboard_links,
-            commands::jobs::subscribe_jobs,
-            commands::jobs::list_jobs,
-            commands::jobs::enqueue_downloads,
-            commands::jobs::previous_downloads,
-            commands::jobs::pause_job,
-            commands::jobs::resume_job,
-            commands::jobs::cancel_job,
-            commands::jobs::stop_recording,
-            commands::jobs::retry_job,
-            commands::jobs::retry_failed,
-            commands::jobs::move_job_to_front,
-            commands::jobs::remove_jobs,
-            commands::jobs::undo_remove,
-            commands::jobs::copy_job_link,
-            commands::jobs::open_job_page,
-            commands::jobs::clear_finished,
-            commands::jobs::pause_all,
-            commands::jobs::resume_all,
-            commands::system::pick_folder,
-            commands::system::pick_cookie_file,
-            commands::system::reveal_path,
-            commands::system::reveal_kept_download,
-            commands::system::open_job_file,
-            commands::system::drag_job_file,
-            commands::system::folder_space,
-            commands::system::check_recording_place,
-            commands::system::open_folder,
-            commands::system::open_github,
-            commands::system::open_repository,
-            commands::system::open_releases_page,
-            commands::system::open_sponsor_page,
-            commands::system::open_bug_report,
-        ]);
+        .invoke_handler(window_commands!(generate_handler));
     // Cmd+Q asks first too, as closing the window does.
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -248,4 +260,72 @@ pub fn run() {
         } => desktop::show_main_window(app),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+
+    use crate::commands;
+
+    /// Where the test writes the list of commands, beside the types ts-rs writes.
+    const COMMANDS_TS: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../src/lib/bindings/Commands.ts"
+    );
+    /// The arguments Tauri gives a command itself, by the names Syphra's commands
+    /// give them: the app, its state and the window. The window sends the others.
+    const INJECTED: [&str; 3] = ["app", "state", "window"];
+
+    /// What `tauri::command_metadata!` says of each command in a list.
+    macro_rules! metadata {
+        ($($($segment:ident)::+),* $(,)?) => {
+            [$(tauri::command_metadata!($($segment)::+)),*]
+        };
+    }
+
+    /// Writes `src/lib/bindings/Commands.ts`: every command the window can call,
+    /// and the names of the arguments it sends each one. It is committed, like
+    /// the types ts-rs writes, and CI fails when it no longer matches.
+    #[test]
+    fn export_commands() {
+        let mut ts = String::from(
+            "// This file was generated by `cargo test -p syphra export_commands`. \
+             Do not edit this file manually.\n\n\
+             /**\n \
+             * Every command the window can call (`window_commands!` in src-tauri/src/lib.rs),\n \
+             * and the names of the arguments it sends each one: `never` for none.\n \
+             */\n\
+             export type Commands = {\n",
+        );
+        let mut seen = std::collections::HashSet::new();
+        for command in window_commands!(metadata) {
+            assert!(
+                seen.insert(command.name),
+                "{} is listed twice",
+                command.name
+            );
+            let sent: Vec<String> = command
+                .arguments
+                .iter()
+                .filter(|key| !INJECTED.contains(key))
+                .map(|key| {
+                    assert!(
+                        !key.is_empty(),
+                        "{} has an argument the window can't name",
+                        command.name
+                    );
+                    format!("\"{key}\"")
+                })
+                .collect();
+            let sent = if sent.is_empty() {
+                "never".to_owned()
+            } else {
+                sent.join(" | ")
+            };
+            writeln!(ts, "  {}: {sent};", command.name).unwrap();
+        }
+        ts.push_str("};\n");
+        std::fs::write(COMMANDS_TS, ts).unwrap();
+    }
 }

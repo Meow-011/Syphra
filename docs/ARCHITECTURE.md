@@ -235,6 +235,19 @@ The generated files are committed, and must never be edited by hand. They're
 written again by `npm run bindings` (or any `cargo test -p syphra-core`), and CI
 fails if they don't match the Rust code.
 
+The commands are listed once too, in `window_commands!` in
+`src-tauri/src/lib.rs`. That list makes the window's handler, and a test writes
+it into `src/lib/bindings/Commands.ts` with the names of the arguments each
+command reads. `src/lib/api.ts` calls commands only through that list, so a
+command Rust doesn't have, or an argument it doesn't read, doesn't type-check.
+The interface tests' fake backend has to answer every command on it. To add a
+command:
+
+1. Write it in `src-tauri/src/commands/`, and add it to `window_commands!`.
+2. Run `npm run bindings` to write it into `Commands.ts`.
+3. Call it from `src/lib/api.ts`, and answer it in `src/test/fake-backend.ts`
+   the way Rust would.
+
 Errors cross as a code plus the technical message. The window turns the code into
 plain words and a suggestion (`src/lib/messages.ts`); the technical message stays
 available under **Details** and in the logs.
