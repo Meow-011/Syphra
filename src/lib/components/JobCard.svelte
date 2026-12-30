@@ -14,7 +14,7 @@
   } from "../format";
   import { clock } from "../clock.svelte";
   import { imageSrc } from "../images";
-  import { canOpen, endedAt, holdsKeptDownload, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
+  import { canOpen, endedAt, isActive, isLiveJob, isRecording, jobs } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
     errorInfo,
@@ -64,7 +64,7 @@
   const fileName = $derived(job.filePath?.split(/[\\/]/).pop() ?? "");
   const missingFile = $derived(job.status === "completed" && view.fileExists === false);
   /** Downloaded, but not moved into its folder: Save again moves it. */
-  const kept = $derived(holdsKeptDownload(job));
+  const kept = $derived(view.keptDownload);
   const confirming = $derived(jobs.confirmCancel === job.id);
   const rowError = $derived(jobs.rowErrors[job.id]);
   const placeText = $derived(

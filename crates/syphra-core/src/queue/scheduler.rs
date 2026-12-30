@@ -166,7 +166,7 @@ impl JobManager {
             // One cancelled by hand ends quietly, also when it failed meanwhile
             // or kept its download to save again.
             if finished && (completed || !cancelled) {
-                (self.inner.on_finish)(&view.job);
+                (self.inner.on_finish)(&view);
             }
             self.upsert(view);
         }

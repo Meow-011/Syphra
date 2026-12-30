@@ -94,9 +94,10 @@ pub struct JobRecord {
 }
 
 impl JobRecord {
-    /// Downloaded, but not moved into its folder: its files wait in the job's
-    /// folder, and its next run moves them.
-    pub fn holds_kept_download(&self) -> bool {
+    /// Failed as "not saved": downloaded, but not moved into its folder, so its
+    /// files wait in the job's folder for its next run to move. Only part of
+    /// whether a job holds a kept download: ask `JobManager::holds_kept`.
+    pub(crate) fn failed_unsaved(&self) -> bool {
         self.status == JobStatus::Failed
             && self
                 .error

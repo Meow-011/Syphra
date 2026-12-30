@@ -8,9 +8,9 @@ use std::{
 };
 
 use syphra_core::{
-    AppUpdate, DownloadPrefs, ErrorCode, HistoryProblem, JobManager, JobRecord, JobStatus,
-    JobUpdate, NetworkOptions, OpenFailure, PasswordPlace, PasswordStore, ProxyAuth, Settings,
-    Store, SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
+    AppUpdate, DownloadPrefs, ErrorCode, HistoryProblem, JobManager, JobStatus, JobUpdate, JobView,
+    NetworkOptions, OpenFailure, PasswordPlace, PasswordStore, ProxyAuth, Settings, Store,
+    SyphraError, ToolBox, ToolUpdate, YtDlpRunner,
     fsutil::random_id,
     images::Images,
     job, proxy_auth,
@@ -239,14 +239,15 @@ impl AppState {
             })
         };
         // Each download that ends, once; jobs put back by "Undo" are not among them.
-        let on_finish: FinishSink = Arc::new(move |job: &JobRecord| {
+        let on_finish: FinishSink = Arc::new(move |view: &JobView| {
+            let job = &view.job;
             // A cancelled download ends quietly.
             if matches!(job.status, JobStatus::Completed | JobStatus::Failed) {
                 let _ = finished_tx.send(Finished {
                     title: job.title.clone(),
                     ok: job.status == JobStatus::Completed,
                     recording: job.options.is_live(),
-                    kept: job.holds_kept_download(),
+                    kept: view.kept_download,
                 });
             }
         });

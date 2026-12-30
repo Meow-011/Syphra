@@ -16,10 +16,10 @@ use crate::{
 
 pub type UpdateSink = Arc<dyn Fn(JobUpdate) + Send + Sync>;
 /// Told about each run that ends (completed, failed or cancelled), once, with the
-/// job as saved. A pause is not an end, a run cancelled by hand ends quietly
-/// unless it completed meanwhile, and jobs put back by "Undo" are not reported
-/// again.
-pub type FinishSink = Arc<dyn Fn(&JobRecord) + Send + Sync>;
+/// job as saved and as the window is sent it. A pause is not an end, a run
+/// cancelled by hand ends quietly unless it completed meanwhile, and jobs put
+/// back by "Undo" are not reported again.
+pub type FinishSink = Arc<dyn Fn(&JobView) + Send + Sync>;
 
 /// A job with what the UI needs beyond the stored record.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -31,8 +31,9 @@ pub struct JobView {
     pub progress: Option<ProgressSnapshot>,
     /// Completed jobs: whether the file is still where it was saved.
     pub file_exists: Option<bool>,
-    /// Waiting and paused jobs: the job holds a finished download not moved
-    /// into its folder yet, which cancelling keeps (see `JobManager::cancel`).
+    /// The job holds a finished download not moved into its folder yet, for
+    /// Save again to move: it couldn't be saved, or it waits or is paused on
+    /// its way. Cancelling it keeps the download (see `JobManager::holds_kept`).
     pub kept_download: bool,
 }
 

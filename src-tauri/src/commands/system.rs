@@ -85,7 +85,7 @@ pub async fn reveal_path(path: String) -> CmdResult<()> {
 /// files that job's folder lists, never a path from the page.
 #[tauri::command]
 pub async fn reveal_kept_download(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    if !state.manager.get(&id)?.holds_kept_download() {
+    if !state.manager.holds_kept(&state.manager.get(&id)?) {
         return Err(SyphraError::invalid_state(
             "this download isn't waiting to be saved",
         ));

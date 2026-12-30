@@ -81,12 +81,6 @@ export function isRecording(view: JobView): boolean {
   return view.job.status === "running" && isLiveJob(view.job) && view.progress?.recordedSecs != null;
 }
 
-/** Downloaded, but not moved into its folder: Syphra keeps it, and its next run
- *  (Save again) only moves it. */
-export function holdsKeptDownload(job: JobRecord): boolean {
-  return job.status === "failed" && job.error?.code === "notSaved";
-}
-
 /** Finished, and its file is still there to open. */
 export function canOpen(view: JobView): boolean {
   return view.job.status === "completed" && view.fileExists !== false;
@@ -397,7 +391,7 @@ class JobStore {
       this.say(`${live ? "Recording saved" : "Download finished"}: ${title}`);
       // It took up space: the free space shown is out of date.
       void disk.refresh(true);
-    } else if (holdsKeptDownload(view.job)) {
+    } else if (view.keptDownload) {
       this.say(`${live ? "Recorded" : "Downloaded"}, but not moved into its folder: ${title}`);
     } else if (status === "failed") this.say(`${live ? "Recording" : "Download"} failed: ${title}`);
   }

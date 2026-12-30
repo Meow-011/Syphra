@@ -94,18 +94,27 @@ export function error(code: SyphraError["code"], message: string): SyphraError {
 
 let seq = 0;
 
-/** A download in the history, `minutesAgo` old. */
+/** Rust's rule for `JobView.keptDownload` (`JobManager::holds_kept`): failed as
+ *  "not saved", or waiting or paused while its folder holds a finished download
+ *  not moved into its folder yet (`onDisk`). */
+function holdsKept(job: JobRecord, onDisk: boolean): boolean {
+  if (job.status === "failed") return job.error?.code === "notSaved";
+  return (job.status === "queued" || job.status === "paused") && onDisk;
+}
+
+/** A download in the history, `minutesAgo` old. `keptDownload`: its folder holds
+ *  a finished download not moved into its folder yet. */
 export function job(
   status: JobStatus,
   changes: Partial<JobRecord> & { progress?: ProgressSnapshot | null; minutesAgo?: number; keptDownload?: boolean } = {},
 ): JobView {
   const n = ++seq;
-  const { progress: snapshot = null, minutesAgo = n, keptDownload = false, ...record } = changes;
+  const { progress: snapshot = null, minutesAgo = n, keptDownload: onDisk = false, ...record } = changes;
   const id = record.id ?? `job-${n}-${status}`;
   const created = Date.now() - minutesAgo * MINUTE;
   const done = status === "completed" || status === "failed" || status === "cancelled";
   const title = record.title ?? `Video ${n}`;
-  return {
+  const view: JobView = {
     job: {
       id,
       url: `https://example.org/watch/${id}`,
@@ -131,8 +140,10 @@ export function job(
     },
     progress: snapshot,
     fileExists: status === "completed" ? true : null,
-    keptDownload,
+    keptDownload: false,
   };
+  view.keptDownload = holdsKept(view.job, onDisk);
+  return view;
 }
 
 /** The details of a video, as fetch_info returns them. */
@@ -179,6 +190,7 @@ export function video(url: string, changes: Partial<VideoInfo> = {}): VideoInfo 
 }
 
 const ACTIVE: JobStatus[] = ["queued", "running", "paused"];
+const FINISHED: JobStatus[] = ["completed", "failed", "cancelled"];
 const RANK: Partial<Record<JobStatus, number>> = { running: 0, queued: 1, paused: 2 };
 
 function tool(name: string, version: string): ToolStatus {
@@ -199,9 +211,12 @@ export class FakeBackend {
   #channel: { id: number } | null = null;
   #index = 0;
   #trash: JobView[] = [];
+  /** Jobs whose folder holds a finished download not moved into its folder yet. */
+  #keptOnDisk = new Set<string>();
 
   constructor(init: { jobs?: JobView[]; settings?: Settings } = {}) {
     this.jobs = init.jobs ?? [];
+    for (const view of this.jobs) if (view.keptDownload) this.#keptOnDisk.add(view.job.id);
     this.settings = init.settings ?? settings();
     mockIPC((cmd, args) => this.#invoke(cmd, (args ?? {}) as Args));
   }
@@ -224,11 +239,21 @@ export class FakeBackend {
     internals.runCallback(this.#channel.id, { message: structuredClone(update), index: this.#index++ });
   }
 
+  /** The job's folder now holds a finished download not moved into its folder
+   *  yet, as while a download is moved there or saved again. */
+  keep(id: string): void {
+    this.#keptOnDisk.add(id);
+  }
+
   /** Change a job the way Rust does: the stored record first, then an upsert. */
   update(id: string, changes: Partial<JobRecord>, snapshot?: ProgressSnapshot | null): JobView {
     const view = this.find(id);
     Object.assign(view.job, changes, { updatedAt: Math.max(Date.now(), view.job.updatedAt + 1) });
     if (snapshot !== undefined) view.progress = snapshot;
+    // Not saved, the download stays; any other end takes the job's folder with it.
+    if (holdsKept(view.job, false)) this.#keptOnDisk.add(id);
+    else if (FINISHED.includes(view.job.status)) this.#keptOnDisk.delete(id);
+    view.keptDownload = holdsKept(view.job, this.#keptOnDisk.has(id));
     this.push({ type: "upsert", data: view });
     return view;
   }
@@ -358,7 +383,6 @@ export class FakeBackend {
       const view = this.find(String(args.id));
       if (view.keptDownload) {
         // A finished download waiting to be moved is kept, to save again.
-        view.keptDownload = false;
         const kept = error("notSaved", "cancelled before the download was moved into its folder; the file is kept");
         this.update(view.job.id, { status: "failed", error: kept, finishedAt: Date.now() }, null);
       } else if (view.job.status === "queued" || view.job.status === "paused") {

@@ -169,8 +169,7 @@ impl JobManager {
                 .as_deref()
                 .is_some_and(|p| Path::new(p).exists())
         });
-        let kept_download = matches!(job.status, JobStatus::Queued | JobStatus::Paused)
-            && job::has_kept_download(&self.inner.jobs_root, &job.id);
+        let kept_download = self.holds_kept(&job);
         JobView {
             job,
             progress,
@@ -219,6 +218,24 @@ impl JobManager {
         Ok(count)
     }
 
+    /// Whether `job` holds a finished download that wasn't moved into its folder
+    /// yet, for Save again to move: one that couldn't be saved, or one waiting
+    /// or paused on its way to be saved again. Cancelling it, or clearing the
+    /// list, keeps that; only removing the job deletes it. A running job's own
+    /// run decides what becomes of its files (`job::crashed` too).
+    ///
+    /// The one rule for this: every action on a job that keeps or deletes its
+    /// files asks here, and the window reads it as `JobView::kept_download`.
+    pub fn holds_kept(&self, job: &JobRecord) -> bool {
+        match job.status {
+            JobStatus::Failed => job.failed_unsaved(),
+            JobStatus::Queued | JobStatus::Paused => {
+                job::has_kept_download(&self.inner.jobs_root, &job.id)
+            }
+            JobStatus::Running | JobStatus::Completed | JobStatus::Cancelled => false,
+        }
+    }
+
     /// Whether `<jobs_root>/<name>` belongs to a job that may still need it: an
     /// unfinished one, or one whose download wasn't moved into its folder.
     pub fn owns_dir(&self, name: &str) -> bool {
@@ -227,7 +244,7 @@ impl JobManager {
         }
         matches!(
             self.inner.store.get_job(name),
-            Ok(Some(job)) if JobStatus::UNFINISHED.contains(&job.status) || job.holds_kept_download()
+            Ok(Some(job)) if JobStatus::UNFINISHED.contains(&job.status) || self.holds_kept(&job)
         )
     }
 
@@ -431,9 +448,7 @@ impl JobManager {
                 return Ok(false);
             }
             match job.status {
-                JobStatus::Queued | JobStatus::Paused
-                    if job::has_kept_download(&self.inner.jobs_root, id) =>
-                {
+                JobStatus::Queued | JobStatus::Paused if self.holds_kept(job) => {
                     state.paused_at.remove(id);
                     job.status = JobStatus::Failed;
                     job.error = Some(job::cancelled_with_download_kept());
@@ -484,10 +499,7 @@ impl JobManager {
             kept.extend(
                 records
                     .iter()
-                    .filter(|job| {
-                        job.holds_kept_download()
-                            || job::has_kept_download(&self.inner.jobs_root, &job.id)
-                    })
+                    .filter(|job| self.holds_kept(job))
                     .map(|job| job.id.clone()),
             );
             self.inner.store.delete_jobs(&removable)?;
@@ -561,7 +573,7 @@ impl JobManager {
             .store
             .jobs_with_status(&JobStatus::FINISHED)?
             .into_iter()
-            .filter(|j| !j.holds_kept_download())
+            .filter(|j| !self.holds_kept(j))
             .map(|j| j.id)
             .collect();
         self.remove(&ids).await
@@ -894,8 +906,11 @@ mod tests {
         let finishes: Finishes = Arc::new(Mutex::new(Vec::new()));
         let on_finish: FinishSink = {
             let finishes = finishes.clone();
-            Arc::new(move |job: &JobRecord| {
-                finishes.lock().unwrap().push((job.id.clone(), job.status));
+            Arc::new(move |view: &JobView| {
+                finishes
+                    .lock()
+                    .unwrap()
+                    .push((view.job.id.clone(), view.job.status));
             })
         };
         let tmp = tempfile::tempdir().unwrap();
@@ -1240,7 +1255,7 @@ mod tests {
         })
         .await;
         assert_eq!(status(&m, &ids[2]), JobStatus::Cancelled);
-        assert!(m.get(&ids[3]).unwrap().holds_kept_download());
+        assert!(m.holds_kept(&m.get(&ids[3]).unwrap()));
         let ended = vec![
             (ids[0].clone(), JobStatus::Completed),
             (ids[1].clone(), JobStatus::Failed),
@@ -1377,7 +1392,7 @@ mod tests {
 
         // Crashed while it moved what it downloaded: kept, to save again.
         assert_eq!(error(&ids[1]), ErrorCode::NotSaved);
-        assert!(m.get(&ids[1]).unwrap().holds_kept_download());
+        assert!(m.holds_kept(&m.get(&ids[1]).unwrap()));
         wait_for(|| m.running_count() == 0).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(tmp.path().join(&ids[1]).join("out").join("x.mp4").is_file());
@@ -1411,7 +1426,9 @@ mod tests {
         m.cancel(&id).await.unwrap();
         let job = m.store().get_job(&id).unwrap().unwrap();
         assert_eq!(job.status, JobStatus::Failed);
-        assert!(job.holds_kept_download());
+        assert!(m.holds_kept(&job));
+        // The window hears it from the same rule: Save again, and Show file.
+        assert_eq!(kept(&id), Some(true));
         assert!(file.is_file());
 
         // Paused while it was being moved: removed, it waits for Undo too.

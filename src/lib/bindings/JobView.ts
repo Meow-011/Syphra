@@ -15,7 +15,8 @@ progress: ProgressSnapshot | null,
  */
 fileExists: boolean | null, 
 /**
- * Waiting and paused jobs: the job holds a finished download not moved
- * into its folder yet, which cancelling keeps (see `JobManager::cancel`).
+ * The job holds a finished download not moved into its folder yet, for
+ * Save again to move: it couldn't be saved, or it waits or is paused on
+ * its way. Cancelling it keeps the download (see `JobManager::holds_kept`).
  */
 keptDownload: boolean, };

@@ -53,7 +53,7 @@ test("a download paused while being moved into its folder is cancelled without a
   // the file now, so the question goes.
   await userEvent.click(cancel);
   await expect.element(question).toBeVisible();
-  backend.find(running.job.id).keptDownload = true;
+  backend.keep(running.job.id);
   backend.update(running.job.id, { status: "paused" }, null);
   await expect.element(row.getByRole("button", { name: "Resume" })).toBeVisible();
   await expect.element(question).not.toBeInTheDocument();
