@@ -14,11 +14,11 @@ use super::{
 pub(super) const SCRATCH_PREFIX: &str = ".syphra-";
 
 /// Move `src` onto another volume: copy it beside `dst` under a scratch name,
-/// flush it, then rename it over `dst`'s placeholder and delete the source. The
-/// file's own name never shows a partial copy, not even if Syphra, or the
-/// computer, stops halfway; then the scratch copy, written down in `log`, is
-/// deleted by the next try. A copy `interrupt` stops leaves nothing but the
-/// placeholder.
+/// flush it, then rename it over `dst`'s placeholder, flush that, and delete
+/// the source. The file's own name never shows a partial copy, not even if
+/// Syphra, or the computer, stops halfway; then the scratch copy, written down
+/// in `log`, is deleted by the next try. A copy `interrupt` stops leaves nothing
+/// but the placeholder.
 pub(super) async fn copy_into_place(
     src: &Path,
     dst: &Path,
@@ -46,7 +46,32 @@ pub(super) async fn copy_into_place(
         let _ = tokio::fs::remove_file(&part).await;
         return Err(e);
     }
+    // The new name reaches the disk before the source goes, on another drive:
+    // a power cut could keep that deletion and lose the rename. Best effort, as
+    // the copy's own flush is.
+    let renamed = dst.to_owned();
+    let flushed = tokio::task::spawn_blocking(move || flush_name(&renamed))
+        .await
+        .map_err(io::Error::other)
+        .and_then(|flushed| flushed);
+    if let Err(e) = flushed {
+        tracing::warn!(error = %e, "could not flush the moved file's name");
+    }
     let _ = tokio::fs::remove_file(src).await;
+    Ok(())
+}
+
+/// Flush the rename that gave `path` its name: the file, which on Windows takes
+/// its entry in the folder along, and on Linux and macOS the folder too.
+fn flush_name(path: &Path) -> io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .sync_all()?;
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        std::fs::File::open(folder)?.sync_all()?;
+    }
     Ok(())
 }
 

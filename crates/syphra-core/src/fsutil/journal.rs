@@ -73,8 +73,8 @@ impl MoveLog {
 
     /// Take back what a move cut short did, its last step first, and forget it.
     /// Files are moved back. The only ones deleted are the move's own: an empty
-    /// file holding a name, a part copy, and a whole copy whose source is still
-    /// there.
+    /// file holding a name, a scratch copy (but one that is all there is of its
+    /// file, which goes back too), and a whole copy whose source is still there.
     pub async fn undo(&self) {
         let Some(path) = &self.path else { return };
         let Ok(text) = tokio::fs::read(path).await else {
@@ -98,7 +98,7 @@ impl MoveLog {
             );
         }
         let whole = uninterrupted();
-        for step in steps.iter().rev() {
+        for (i, step) in steps.iter().enumerate().rev() {
             match step {
                 Step::Moved(from, to) => {
                     if !to.exists() {
@@ -115,6 +115,11 @@ impl MoveLog {
                         }
                         continue;
                     }
+                    // Still the empty file holding the name: the download never
+                    // got there, and that file is no download.
+                    if !has_content(to).await {
+                        continue;
+                    }
                     if let Err(e) = place(to, from, &whole, &MoveLog::off()).await {
                         tracing::warn!(file = %to.display(), error = %e, "could not move a file back; it stays where it was moved");
                     }
@@ -127,9 +132,16 @@ impl MoveLog {
                         let _ = tokio::fs::remove_file(path).await;
                     }
                 }
-                Step::Scratch(path) => {
-                    let _ = tokio::fs::remove_file(path).await;
-                }
+                Step::Scratch(path) => match lost_rename(path, &steps[..i]).await {
+                    Some(from) => {
+                        if let Err(e) = place(path, from, &whole, &MoveLog::off()).await {
+                            tracing::warn!(file = %path.display(), error = %e, "could not move a copy back; it stays where it was made");
+                        }
+                    }
+                    None => {
+                        let _ = tokio::fs::remove_file(path).await;
+                    }
+                },
                 // Only when nothing is left in it.
                 Step::Folder(path) => {
                     let _ = tokio::fs::remove_dir(path).await;
@@ -150,6 +162,26 @@ impl MoveLog {
             self.note(Step::Ended).await;
         }
     }
+}
+
+/// Where the file `scratch` is a copy of was, if the copy is all there is of it:
+/// whole, its source deleted, and its place still the empty file holding the
+/// name. The power went before the copy's rename reached the disk. The file
+/// is the one moved last in `before`, the steps written down before the copy.
+async fn lost_rename<'a>(scratch: &Path, before: &'a [Step]) -> Option<&'a Path> {
+    let (from, to) = before.iter().rev().find_map(|step| match step {
+        Step::Moved(from, to) => Some((from, to)),
+        _ => None,
+    })?;
+    let lost = !from.exists() && !has_content(to).await && has_content(scratch).await;
+    lost.then_some(from.as_path())
+}
+
+/// A file with something in it.
+async fn has_content(path: &Path) -> bool {
+    tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
 /// Both are files of the same size.
@@ -297,6 +329,38 @@ mod tests {
         log.undo().await;
         assert_eq!(names(&dest), ["v.mp4", "w.mp4"]);
         assert_eq!(names(&out), ["x.mp4"]);
+    }
+
+    #[tokio::test]
+    async fn a_whole_copy_whose_new_name_was_lost_goes_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dest, out) = (tmp.path().join("dest"), tmp.path().join("out"));
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let log = MoveLog::at(tmp.path().join("moving.log"));
+        // A copy onto another drive, whole and its source deleted, but the
+        // power went before its rename reached the disk: the empty file holding
+        // the name is all that shows, the copy is under its scratch name.
+        let (src, held) = (out.join("v.mp4"), dest.join("v.mp4"));
+        let part = dest.join(".syphra-0123456789ab.part");
+        reserve(&held).await.unwrap();
+        log.note(Step::Placeholder(held.clone())).await;
+        log.note(Step::Moved(src.clone(), held.clone())).await;
+        log.note(Step::Scratch(part.clone())).await;
+        std::fs::write(&part, "the whole video").unwrap();
+        log.undo().await;
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "the whole video");
+        assert!(names(&dest).is_empty());
+
+        // The copy is lost too: the empty file isn't taken for the download.
+        let (src, held) = (out.join("w.mp4"), dest.join("w.mp4"));
+        reserve(&held).await.unwrap();
+        log.note(Step::Placeholder(held.clone())).await;
+        log.note(Step::Moved(src.clone(), held.clone())).await;
+        log.undo().await;
+        assert!(!src.exists());
+        assert!(names(&dest).is_empty());
+        assert_eq!(names(&out), ["v.mp4"]);
     }
 
     #[cfg(windows)]

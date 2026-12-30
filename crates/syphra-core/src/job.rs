@@ -421,7 +421,9 @@ impl KeptFiles {
             })
             .filter(|s| s.path.is_file())
             .collect();
-        let there = main.is_file() || chapters_dir.as_ref().is_some_and(|d| d.is_dir());
+        // An empty file is no download: the name a move held for it, say.
+        let main_there = std::fs::metadata(&main).is_ok_and(|m| m.is_file() && m.len() > 0);
+        let there = main_there || chapters_dir.as_ref().is_some_and(|d| d.is_dir());
         there.then_some((
             fsutil::DownloadFiles {
                 main,
@@ -1263,6 +1265,31 @@ mod tests {
         assert!(chapters.join("01.mp4").is_file() && chapters.join("02.mp4").is_file());
         assert!(has_kept_download(root.path(), "job1"));
         assert!(!dest.join("Talk").exists());
+    }
+
+    #[tokio::test]
+    async fn an_empty_file_is_no_kept_download() {
+        let root = tempfile::tempdir().unwrap();
+        let out = root.path().join("job1").join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("v.mp4"), b"").unwrap();
+        let files = fsutil::DownloadFiles {
+            main: out.join("v.mp4"),
+            chapters_dir: None,
+            sidecars: Vec::new(),
+            save_as: None,
+        };
+        KeptFiles::write(&root.path().join("job1"), &files, None).await;
+        assert_eq!(kept_download_path(root.path(), "job1"), None);
+        // Saved, it would be a download of nothing marked as done.
+        let dest = root.path().join("dest");
+        let outcome =
+            save_kept_download(root.path(), "job1", &dest, StopSignal::new(), &|_| {}).await;
+        assert!(
+            matches!(&outcome, JobOutcome::Failed(e) if e.code == ErrorCode::FileSystem),
+            "{outcome:?}"
+        );
+        assert!(!dest.join("v.mp4").exists());
     }
 
     #[tokio::test]
