@@ -53,7 +53,7 @@ flowchart LR
 3. **Starting.** The scheduler (`queue/scheduler.rs`) starts jobs as download
    slots free up, one to three at a time. Live recordings start at once and take
    no slot.
-4. **Running.** `job.rs` runs one download from start to finish. yt-dlp works in
+4. **Running.** `job/` runs one download from start to finish. yt-dlp works in
    the job's own folder (`jobs/<id>/` in the app data folder), reusing the JSON
    from step 1 with `--load-info-json` instead of asking the site again. Its
    progress lines are read in a background task and combined into one figure for
@@ -160,7 +160,11 @@ crates/syphra-core/       The engine, not tied to the window
     types.rs                  Download requests, and what the window is sent
     runner.rs                 The job runner the queue calls (yt-dlp)
   src/store/                SQLite: history, queue and settings (record.rs: a job row, its states and filters)
-  src/job.rs                Runs one download from start to finish
+  src/job/                  Runs one download from start to finish, and removes its folder when it ends
+    attempt.rs                Runs yt-dlp: each attempt, from starting it to the files it made
+    kept.rs                   A finished download kept in its job folder (kept.json) until it's moved into place
+    recording.rs              What a live recording cut off left behind, and the name to save it under
+    stop.rs                   Asking a running job to stop: pause, end a recording, stop at exit, or cancel
   src/updater.rs            Installs and updates tools from GitHub, checking SHA-256
   src/app_update.rs         Whether GitHub has a newer Syphra (only read; installing is src-tauri's update.rs)
   src/report.rs             The bug report form's address, filled in with versions and the system only
