@@ -12,10 +12,11 @@ use tokio::io::AsyncWriteExt;
 use super::{place::place, retry::remove_file_retry, uninterrupted};
 
 /// The steps a move into a download folder takes, written down in the job's
-/// folder as they are taken. A move cut short by a crash or a power cut leaves
-/// empty files holding names, a part copy, or some chapter files moved and some
-/// not: the next try takes all of that back first ([`MoveLog::undo`]), then
-/// moves the download again, under the names it would have had.
+/// folder as they are taken. A move cut short by a crash or a power cut, or by
+/// its drive going away, leaves empty files holding names, a part copy, or some
+/// chapter files moved and some not: the next try takes all of that back first
+/// ([`MoveLog::undo`]), then moves the download again, under the names it would
+/// have had.
 #[derive(Debug, Clone, Default)]
 pub struct MoveLog {
     /// None: nothing is written down (a move that needs no taking back).
@@ -75,10 +76,15 @@ impl MoveLog {
     /// Files are moved back. The only ones deleted are the move's own: an empty
     /// file holding a name, a scratch copy (but one that is all there is of its
     /// file, which goes back too), and a whole copy whose source is still there.
-    pub async fn undo(&self) {
-        let Some(path) = &self.path else { return };
+    ///
+    /// False if part of the move is left where it was: on a drive that is gone
+    /// (pulled out, or a network share that went offline), or a file that
+    /// couldn't be moved back or deleted. The steps are kept then, for the next
+    /// try to take back.
+    pub async fn undo(&self) -> bool {
+        let Some(path) = &self.path else { return true };
         let Ok(text) = tokio::fs::read(path).await else {
-            return;
+            return true;
         };
         // A line the computer turned off in the middle of is skipped.
         let steps: Vec<Step> = text
@@ -98,10 +104,19 @@ impl MoveLog {
             );
         }
         let whole = uninterrupted();
+        let made: Vec<&Path> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Folder(folder) => Some(folder.as_path()),
+                _ => None,
+            })
+            .collect();
+        let mut left = false;
         for (i, step) in steps.iter().enumerate().rev() {
             match step {
                 Step::Moved(from, to) => {
                     if !to.exists() {
+                        left |= out_of_reach(to, &made);
                         continue;
                     }
                     if from.exists() {
@@ -122,6 +137,7 @@ impl MoveLog {
                     }
                     if let Err(e) = place(to, from, &whole, &MoveLog::off()).await {
                         tracing::warn!(file = %to.display(), error = %e, "could not move a file back; it stays where it was moved");
+                        left = true;
                     }
                 }
                 Step::Placeholder(path) => {
@@ -129,27 +145,39 @@ impl MoveLog {
                         .await
                         .is_ok_and(|m| m.is_file() && m.len() == 0)
                     {
-                        let _ = tokio::fs::remove_file(path).await;
+                        left |= remove_file_retry(path).await.is_err();
+                    } else {
+                        left |= out_of_reach(path, &made);
                     }
                 }
                 Step::Scratch(path) => match lost_rename(path, &steps[..i]).await {
                     Some(from) => {
                         if let Err(e) = place(path, from, &whole, &MoveLog::off()).await {
                             tracing::warn!(file = %path.display(), error = %e, "could not move a copy back; it stays where it was made");
+                            left = true;
                         }
                     }
                     None => {
-                        let _ = tokio::fs::remove_file(path).await;
+                        let removed = remove_file_retry(path).await;
+                        left |= removed.is_err() || out_of_reach(path, &made);
                     }
                 },
                 // Only when nothing is left in it.
                 Step::Folder(path) => {
                     let _ = tokio::fs::remove_dir(path).await;
+                    left |= out_of_reach(path, &made);
                 }
                 Step::Ended => {}
             }
         }
-        self.clear().await;
+        if left {
+            tracing::warn!(
+                "part of the move can't be taken back now; its record is kept for the next try"
+            );
+        } else {
+            self.clear().await;
+        }
+        !left
     }
 
     /// Forget the steps written down: the move ended, done or taken back. A log
@@ -175,6 +203,15 @@ async fn lost_rename<'a>(scratch: &Path, before: &'a [Step]) -> Option<&'a Path>
     })?;
     let lost = !from.exists() && !has_content(to).await && has_content(scratch).await;
     lost.then_some(from.as_path())
+}
+
+/// `path` isn't there because its folder isn't: on a drive that is gone, or in a
+/// folder deleted since. What the move left there can't be taken back now. A
+/// folder in `made`, one the move made itself, doesn't count: it went with
+/// what was in it, taken back.
+fn out_of_reach(path: &Path, made: &[&Path]) -> bool {
+    path.parent()
+        .is_some_and(|folder| !made.contains(&folder) && !folder.exists())
 }
 
 /// A file with something in it.
@@ -361,6 +398,47 @@ mod tests {
         assert!(!src.exists());
         assert!(names(&dest).is_empty());
         assert_eq!(names(&out), ["v.mp4"]);
+    }
+
+    #[tokio::test]
+    async fn a_move_onto_a_drive_that_went_away_is_taken_back_once_it_is_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (drive, away) = (tmp.path().join("usb"), tmp.path().join("usb-away"));
+        let (dest, out) = (drive.join("Videos"), tmp.path().join("out"));
+        let path = tmp.path().join("moving.log");
+        let log = MoveLog::at(path.clone());
+        // Cut short during the copy, its source still there: the empty file
+        // holding the name and the scratch copy are on the drive, pulled out.
+        write_files(&out, &[("v.mp4", "video")]);
+        std::fs::create_dir_all(&dest).unwrap();
+        let (held, part) = (dest.join("v.mp4"), dest.join(".syphra-0123456789ab.part"));
+        reserve(&held).await.unwrap();
+        log.note(Step::Placeholder(held.clone())).await;
+        log.note(Step::Moved(out.join("v.mp4"), held.clone())).await;
+        log.note(Step::Scratch(part.clone())).await;
+        std::fs::write(&part, "vid").unwrap();
+        std::fs::rename(&drive, &away).unwrap();
+        assert!(!log.undo().await);
+        assert!(path.exists(), "kept for when the drive is back");
+        // Back: taken back, and the move saves under the name it would have had.
+        std::fs::rename(&away, &drive).unwrap();
+        assert!(log.undo().await);
+        assert!(names(&dest).is_empty());
+        assert!(!path.exists());
+        let placed = place_download(&one_file(out.join("v.mp4")), &dest, &uninterrupted(), &log)
+            .await
+            .unwrap();
+        assert_eq!(placed.path, dest.join("v.mp4"));
+
+        // Moved whole, and the drive went before the move was forgotten: the
+        // file comes back once the drive does.
+        std::fs::rename(&drive, &away).unwrap();
+        assert!(!log.undo().await);
+        assert!(names(&out).is_empty());
+        std::fs::rename(&away, &drive).unwrap();
+        assert!(log.undo().await);
+        assert_eq!(std::fs::read_to_string(out.join("v.mp4")).unwrap(), "video");
+        assert!(names(&dest).is_empty());
     }
 
     #[cfg(windows)]

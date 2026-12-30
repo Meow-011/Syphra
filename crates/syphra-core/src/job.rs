@@ -249,7 +249,7 @@ pub async fn save_kept_download(
     let job_dir = jobs_root.join(job_id);
     let log = move_log(&job_dir);
     // A move cut short is taken back first, so the files are all where listed.
-    log.undo().await;
+    let taken_back = log.undo().await;
     let mut tracker = ProgressTracker::new();
     tracker.set_finalizing();
     emit(tracker.snapshot());
@@ -258,6 +258,11 @@ pub async fn save_kept_download(
             tracing::info!(job = job_id, "saving the download kept in the job folder");
             kept_when_cancelled(place_files(&files, dest_dir, height, &stop, &log).await)
         }
+        // Moved by a try cut short, maybe whole, onto a drive that is gone now.
+        None if !taken_back => JobOutcome::Failed(SyphraError::new(
+            ErrorCode::NotSaved,
+            "the download was being moved into a folder that can't be reached now: connect its drive, then choose Save again",
+        )),
         None => JobOutcome::Failed(SyphraError::new(
             ErrorCode::FileSystem,
             "the download kept to be saved is gone: download it again",
@@ -534,8 +539,13 @@ async fn place_files(
     log: &fsutil::MoveLog,
 ) -> JobOutcome {
     let placed = fsutil::place_download(files, dest_dir, &stop.saving_interrupt(), log).await;
-    // Done, or taken back by the move itself.
-    log.clear().await;
+    if placed.is_ok() {
+        log.clear().await;
+    } else {
+        // Taken back by the move itself, as far as it could be: the rest when
+        // it can (the drive was pulled out, say), by the next try.
+        log.undo().await;
+    }
     match placed {
         Ok(placed) => JobOutcome::Completed(CompletedInfo {
             file_name: placed
@@ -1265,6 +1275,48 @@ mod tests {
         assert!(chapters.join("01.mp4").is_file() && chapters.join("02.mp4").is_file());
         assert!(has_kept_download(root.path(), "job1"));
         assert!(!dest.join("Talk").exists());
+    }
+
+    #[tokio::test]
+    async fn a_kept_download_moved_onto_a_drive_that_went_away_waits_for_it() {
+        let root = tempfile::tempdir().unwrap();
+        let job_dir = root.path().join("job1");
+        let out = job_dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("v.mp4"), b"video").unwrap();
+        let files = fsutil::DownloadFiles {
+            main: out.join("v.mp4"),
+            chapters_dir: None,
+            sidecars: Vec::new(),
+            save_as: None,
+        };
+        KeptFiles::write(&job_dir, &files, None).await;
+        // Moved whole, then Syphra stopped before the job ended, and the drive
+        // was pulled out before the next try: the download is on it, not gone.
+        let (drive, away) = (root.path().join("usb"), root.path().join("usb-away"));
+        let dest = drive.join("Videos");
+        fsutil::place_download(&files, &dest, &fsutil::uninterrupted(), &move_log(&job_dir))
+            .await
+            .unwrap();
+        std::fs::rename(&drive, &away).unwrap();
+        let outcome =
+            save_kept_download(root.path(), "job1", &dest, StopSignal::new(), &|_| {}).await;
+        assert!(
+            matches!(&outcome, JobOutcome::Failed(e) if e.code == ErrorCode::NotSaved),
+            "{outcome:?}"
+        );
+        assert!(has_kept_download(root.path(), "job1"));
+
+        // Back: saved, under its own name, and nothing is downloaded again.
+        std::fs::rename(&away, &drive).unwrap();
+        let outcome =
+            save_kept_download(root.path(), "job1", &dest, StopSignal::new(), &|_| {}).await;
+        let JobOutcome::Completed(info) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(info.file_name, "v.mp4");
+        assert_eq!(std::fs::read(dest.join("v.mp4")).unwrap(), b"video");
+        assert!(!job_dir.exists());
     }
 
     #[tokio::test]
