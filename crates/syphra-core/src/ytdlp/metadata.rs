@@ -7,7 +7,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::{
-    estimate::{self, AudioOffer, FormatPick, VideoOffer},
+    estimate::{self, AudioLanguage, AudioOffer, FormatPick, VideoOffer},
     json::{self, channel_handle, count, http_url, num, text},
 };
 use crate::{
@@ -62,6 +62,9 @@ pub struct VideoInfo {
     pub video_offers: Vec<VideoOffer>,
     /// Audio codecs (and languages) on offer.
     pub audio_offers: Vec<AudioOffer>,
+    /// The audio languages to choose from when there are two or more (dubbed
+    /// tracks), the original first, with each preset's track in each.
+    pub audio_languages: Vec<AudioLanguage>,
     /// Publication day as YYYY-MM-DD, when the site says.
     pub published: Option<String>,
     // Counts arrive as JSON numbers, exact far beyond any real count (2^53).
@@ -369,6 +372,7 @@ fn parse_video(v: &Value) -> VideoInfo {
     let site = estimate::site_order(v.get("_format_sort_fields"));
     let picks = estimate::format_picks(&parsed, &site, duration, &heights);
     let (video_offers, audio_offers) = estimate::offers(&parsed);
+    let audio_languages = estimate::audio_languages(&parsed, &site, duration);
 
     let id = text(v, "id").unwrap_or_default();
     let thumbnail = text(v, "thumbnail").or_else(|| {
@@ -410,6 +414,7 @@ fn parse_video(v: &Value) -> VideoInfo {
         picks,
         video_offers,
         audio_offers,
+        audio_languages,
         published: published(v),
         view_count: count(v, "view_count"),
         like_count: count(v, "like_count"),

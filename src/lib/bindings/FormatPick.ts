@@ -2,6 +2,7 @@
 import type { AudioStream } from "./AudioStream";
 import type { Preset } from "./Preset";
 import type { VideoCodec } from "./VideoCodec";
+import type { VideoOnly } from "./VideoOnly";
 import type { VideoStream } from "./VideoStream";
 
 /**
@@ -38,4 +39,10 @@ audio: AudioStream | null,
 /**
  * Extension of the finished file ("mp4", "mkv", "m4a", "opus", "mp3"…), when known.
  */
-ext: string | null, };
+ext: string | null, 
+/**
+ * The best video-only format under the same cap and codec: what an audio
+ * language chosen comes with (`bv+ba[language=…]`, see `preset.rs`).
+ * `None` for audio presets, and where every format with video has sound.
+ */
+videoOnly: VideoOnly | null, };

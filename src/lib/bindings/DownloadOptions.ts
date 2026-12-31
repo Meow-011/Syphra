@@ -17,6 +17,20 @@ maxHeight: number | null,
  */
 videoCodec: VideoCodec | null, 
 /**
+ * The audio language to download where a video has several (dubbed tracks),
+ * as the site writes it ("th", "en-US"). `None`, or one a video lacks: the
+ * site's default track, usually the original. Kept as a preference with the
+ * other options.
+ */
+audioLanguage: string | null, 
+/**
+ * The audio languages to keep, as checked against one video's own (the
+ * window does): one track each, the first played by default. Audio presets
+ * keep the first only. Empty: `audio_language`, where a video has it.
+ * Chosen for one video, never kept in the defaults.
+ */
+audioTracks: Array<string>, 
+/**
  * Keep only this part of the video.
  */
 trim: TrimRange | null, 

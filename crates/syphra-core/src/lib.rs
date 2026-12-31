@@ -37,7 +37,7 @@ pub use fsutil::FolderSpace;
 pub use job::{CompletedInfo, JobOutcome, JobSpec, StopReason, StopSignal};
 pub use network::{Browser, CookieMode, CookieSource, NetworkOptions};
 pub use options::{
-    DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, SponsorBlock, TrimRange,
+    AudioChoice, DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, SponsorBlock, TrimRange,
 };
 pub use preset::{Preset, VideoCodec};
 pub use proxy_auth::{PasswordPlace, PasswordStore, ProxyAuth};
@@ -51,7 +51,10 @@ pub use store::{
 };
 pub use updater::{InstallProgress, InstalledTool, Tool, ToolUpdate};
 pub use ytdlp::channel::ChannelDetails;
-pub use ytdlp::estimate::{AudioOffer, AudioStream, FormatPick, VideoOffer, VideoStream};
+pub use ytdlp::estimate::{
+    AudioLanguage, AudioOffer, AudioStream, FormatPick, LanguageTrack, VideoOffer, VideoOnly,
+    VideoStream,
+};
 pub use ytdlp::metadata::{
     Chapter, FetchResponse, HeatPoint, License, Music, PlaylistEntry, PlaylistSummary, ProbeResult,
     VideoInfo,

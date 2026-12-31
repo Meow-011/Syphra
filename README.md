@@ -48,7 +48,8 @@ sets up yt-dlp, FFmpeg and Deno for you. No account, no ads and no tracking.
 </p>
 
 ### 🎞️ Formats and options
-- MP4 that plays almost anywhere, the best quality there is (up to 4K or 8K, in MKV), the original audio track, or MP3, with a resolution limit if you want one.
+- MP4 that plays almost anywhere, the best quality there is (up to 4K or 8K, in MKV, in the codec you choose), the original audio track, or MP3, with a resolution limit if you want one.
+- On dubbed videos, the audio language you want, or every language in one file.
 - Trim to a time range, save one file per chapter, or cut out or mark sponsored segments on YouTube with SponsorBlock.
 - Embed or save subtitles in the languages you choose, the thumbnail, the chapters and the video's info.
 

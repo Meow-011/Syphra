@@ -59,7 +59,9 @@ can't be read still stop and show their details.
    [formats table](FEATURES.md#formats) explains the difference.
 2. **Pick a resolution** for video. It's the largest size you want, and each
    choice shows its estimated size. The line under it says exactly what the file
-   will contain: resolution, frame rate, codecs, bitrates and file type.
+   will contain: resolution, frame rate, codecs, bitrates and file type. On a
+   video dubbed into other languages, the **Audio** menu beside it picks the
+   language: the original, another one, or all of them in one file.
 3. **Open More options** if you need them. The summary next to the title says
    what's turned on, or what needs fixing before you can download.
    - **Trim to a time range**: enter a start and an end. Tick

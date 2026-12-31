@@ -3,7 +3,7 @@ import type { FetchResponse } from "./bindings/FetchResponse";
 import type { PlaylistEntry } from "./bindings/PlaylistEntry";
 import type { TrimRange } from "./bindings/TrimRange";
 import type { VideoInfo } from "./bindings/VideoInfo";
-import { options, video } from "../test/fake-backend";
+import { dubbedVideo, options, video } from "../test/fake-backend";
 import { PER_VIDEO, downloadRequests, videoRequest } from "./requests";
 
 const DEST = "D:\\Videos";
@@ -97,4 +97,20 @@ test("each link of a list is downloaded whole", () => {
   const request = videoRequest(fetched(data), data, listOptions, DEST);
   expect(request).toMatchObject({ url: "https://example.org/v", playlistItem: null, probeId: "probe-1" });
   expect(request.options).toMatchObject({ trim: null, splitChapters: false });
+});
+
+test("a video's audio is checked against its languages, a playlist's videos' isn't", () => {
+  const data = dubbedVideo("https://www.youtube.com/watch?v=d");
+  const thai = videoRequest(fetched(data), data, options({ audioLanguage: "th" }), DEST);
+  expect(thai.options).toMatchObject({ audioLanguage: "th", audioTracks: ["th"] });
+  // Its original, or a language it lacks: its default track, no language to go by.
+  for (const code of ["en-US", "ko"]) {
+    const request = videoRequest(fetched(data), data, options({ audioLanguage: code }), DEST);
+    expect(request.options).toMatchObject({ audioLanguage: null, audioTracks: [] });
+  }
+  const all = options({ preset: "best", audioTracks: ["th", "en-US", "ja"] });
+  expect(videoRequest(fetched(data), data, all, DEST).options.audioTracks).toEqual(["th", "en-US", "ja"]);
+  // Each video of a playlist takes the language preferred where it has it.
+  const [first] = downloadRequests(playlist("Dubbed"), { ...all, audioLanguage: "th" }, new Set([1]), DEST, false);
+  expect(first.options).toMatchObject({ audioLanguage: "th", audioTracks: [] });
 });

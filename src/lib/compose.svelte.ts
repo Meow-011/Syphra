@@ -231,6 +231,8 @@ class ComposeStore {
     batch.clear();
     this.suggestion = null;
     this.#reset();
+    // Audio tracks are chosen from one video's languages: another starts without.
+    if (this.options?.audioTracks.length) this.options.audioTracks = [];
     const seq = this.#seq;
     // The fetch, then up to RETRY_WAITS.length more after bot checks.
     for (let tries = 0; ; tries++) {
@@ -308,12 +310,20 @@ class ComposeStore {
 
   /** A finished download's link and options back in the column ("Download with
    *  other options…"), to change them before downloading again. A time range and a
-   *  playlist number belonged to that download only, so they aren't taken. */
+   *  playlist number belonged to that download only, so they aren't taken. Its
+   *  audio comes back too: all its languages again, or its one as the language
+   *  preferred; without one, the language preferred now stays. */
   reopen(job: JobRecord): void {
     if (batch.running) return;
     this.open(job.url);
     const { number: _number, live: _live, ...options } = $state.snapshot(job.options) as DownloadOptions;
-    this.options = { ...options, trim: null };
+    const tracks = options.audioTracks;
+    this.options = {
+      ...options,
+      trim: null,
+      audioTracks: tracks.length > 1 ? tracks : [],
+      audioLanguage: tracks.length === 1 ? tracks[0] : (options.audioLanguage ?? this.options?.audioLanguage ?? null),
+    };
     // The options panel starts again from these (its subtitle box keeps its own text).
     this.optionsKey++;
     this.input?.scrollIntoView({ behavior: "smooth", block: "nearest" });

@@ -14,19 +14,27 @@
   import {
     COMPATIBLE_MAX_HEIGHT,
     HEIGHT_CHOICES,
+    audioLanguageName,
     channelsText,
     codecName,
     fileTypeText,
     heightShort,
     isAudioPreset,
-    languageName,
     presetOptions,
   } from "../messages";
-  import { CLIP_PROXY_ERROR, expectedPick, ffmpegCanUseProxy, sizeText, trimShare, trimText } from "../options";
+  import {
+    CLIP_PROXY_ERROR,
+    audioTracksFor,
+    expectedPick,
+    ffmpegCanUseProxy,
+    sizeText,
+    trimShare,
+    trimText,
+  } from "../options";
   import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
   import PresetPicker from "./PresetPicker.svelte";
-  import ResolutionSelect, { type Choice } from "./ResolutionSelect.svelte";
+  import Select, { type Choice } from "./Select.svelte";
 
   let {
     options = $bindable(),
@@ -75,7 +83,7 @@
   /** A time range keeps roughly that share of the file. */
   const share = $derived(trimShare(options.trim, video?.duration));
 
-  const choices = $derived.by((): Choice[] => {
+  const choices = $derived.by((): Choice<number | null>[] => {
     const preset = options.preset;
     const top = expectedPick(video, options, null);
     const topLabel = top?.height
@@ -83,7 +91,7 @@
       : preset === "compatible"
         ? `Highest (up to ${COMPATIBLE_MAX_HEIGHT}p)`
         : "Highest available";
-    const out: Choice[] = [{ value: null, label: topLabel, hint: sizeText(top, share) }];
+    const out: Choice<number | null>[] = [{ value: null, label: topLabel, hint: sizeText(top, share) }];
     for (const h of heights) {
       const e = expectedPick(video, options, h);
       // The format chosen can be smaller than the cap (no H.264 at that size, say).
@@ -96,10 +104,57 @@
 
   const audioSize = $derived(audio ? sizeText(expectedPick(video, options), share) : null);
 
-  // ---- what the chosen preset, resolution and codec would download ----
+  // ---- audio language (dubbed videos; the one chosen is remembered as preferred) ----
+  /** Not a language code: one track for every language. */
+  const ALL = "*";
+  const languages = $derived(live ? [] : (video?.audioLanguages ?? []));
+  const original = $derived(languages.find((l) => l.original) ?? null);
+  const audioChoices = $derived.by((): Choice<string | null>[] => {
+    if (live) return [];
+    if (!video) {
+      // A playlist or a list of links (no time range for those), whose videos'
+      // languages aren't known yet: the language preferred is kept for those that
+      // have it, or dropped. Nothing while one video's details are on their way.
+      const code = options.audioLanguage;
+      return code && !allowTrim
+        ? [
+            { value: null, label: "Original" },
+            { value: code, label: `${audioLanguageName(code)}, where offered` },
+          ]
+        : [];
+    }
+    if (languages.length < 2) return [];
+    const head = { value: null, label: original ? `Original · ${audioLanguageName(original.code)}` : "Default" };
+    const others = languages
+      .filter((l) => l !== original)
+      .map((l) => ({ value: l.code, label: audioLanguageName(l.code) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    const all = audio ? [] : [{ value: ALL, label: `All ${languages.length} languages` }];
+    return [head, ...others, ...all];
+  });
+  const audioValue = $derived.by((): string | null => {
+    if (!video) return options.audioLanguage;
+    const tracks = audioTracksFor(options, video);
+    return tracks.length > 1 ? ALL : (tracks[0] ?? null);
+  });
+
+  /** All: the language preferred plays first, then the original, then the rest.
+   *  Another: preferred from now on, for this video and the next. */
+  function chooseAudio(value: string | null) {
+    if (value !== ALL) {
+      options.audioTracks = [];
+      options.audioLanguage = value;
+      return;
+    }
+    const preferred = audioTracksFor({ ...options, audioTracks: [] }, video);
+    const codes = [...preferred, original?.code, ...languages.map((l) => l.code)];
+    options.audioTracks = [...new Set(codes.filter((c): c is string => c != null))];
+  }
+
+  // ---- what the chosen preset, resolution, codec and audio would download ----
   const pick = $derived(expectedPick(video, options));
   /** Several audio languages on offer: then the one picked is worth naming. */
-  const dubbed = $derived(new Set(video?.audioOffers.map((a) => a.language)).size > 1);
+  const dubbed = $derived(languages.length > 1);
 
   function streamText(codec: string | null, bitrate: number | null): string {
     return [codec && codecName(codec), bitrate && formatBitrate(bitrate)].filter(Boolean).join(" ");
@@ -123,7 +178,8 @@
       let stream = streamText(a.codec, a.bitrate);
       if (audio && a.sampleRate) stream = [stream, formatSampleRate(a.sampleRate)].filter(Boolean).join(", ");
       if (a.channels && stream) stream += ` ${channelsText(a.channels)}`;
-      if (a.language && dubbed) stream = [stream, languageName(a.language)].filter(Boolean).join(", ");
+      if (pick.tracks > 1) stream = [stream, `${pick.tracks} languages`].filter(Boolean).join(", ");
+      else if (a.language && dubbed) stream = [stream, audioLanguageName(a.language)].filter(Boolean).join(", ");
       // MP3 is made from the best audio; what it starts from limits its quality.
       if (stream && options.preset === "mp3" && a.codec !== "mp3") stream = `Converted from ${stream}`;
       if (stream) parts.push(stream);
@@ -314,14 +370,23 @@
 <div class="format">
   <div class="row top">
     <PresetPicker bind:value={options.preset} describedby="{id}-detail" />
-    {#if !audio}
-      <div class="res">
-        <span id="{id}-res" class="label">Resolution</span>
-        <ResolutionSelect bind:value={options.maxHeight} {choices} labelledby="{id}-res" />
-      </div>
-    {:else if audioSize}
-      <p class="res muted">Estimated size <span class="num">{audioSize}</span></p>
-    {/if}
+    <div class="picks">
+      {#if !audio}
+        <div class="res">
+          <span id="{id}-res" class="label">Resolution</span>
+          <Select bind:value={options.maxHeight} {choices} labelledby="{id}-res" />
+        </div>
+      {/if}
+      {#if audioChoices.length}
+        <div class="res">
+          <span id="{id}-audio" class="label">Audio</span>
+          <Select bind:value={() => audioValue, chooseAudio} choices={audioChoices} labelledby="{id}-audio" />
+        </div>
+      {/if}
+      {#if audio && audioSize}
+        <p class="res muted">Estimated size <span class="num">{audioSize}</span></p>
+      {/if}
+    </div>
   </div>
 
   {#if spec.length}
@@ -568,6 +633,14 @@
     align-items: center;
     gap: 10px 12px;
     flex-wrap: wrap;
+  }
+
+  /* The resolution and audio menus stay together, wrapping as one. */
+  .picks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
   }
 
   .res {

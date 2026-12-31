@@ -3,7 +3,7 @@
 //! site's own sort order and yt-dlp's default one), describes their streams and
 //! adds up their sizes. Only an estimate: sites often report approximate sizes,
 //! and some report none, in which case the size is unknown. Also sums up the
-//! formats on offer.
+//! formats on offer, and the audio languages with each preset's track in them.
 
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -12,7 +12,10 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::json::{num, string};
-use crate::preset::{Preset, VideoCodec, compatible_height};
+use crate::{
+    options::{MAX_AUDIO_TRACKS, valid_lang},
+    preset::{Preset, VideoCodec, compatible_height},
+};
 
 /// Height caps the UI offers when a video lists none of its own. The UI's copy:
 /// `HEIGHT_CHOICES` in `messages.ts`.
@@ -32,6 +35,9 @@ const AAC: f64 = 8.0;
 const HDR12: f64 = 7.0;
 /// Rank of the codec "none" (no such stream).
 const NO_CODEC: f64 = 0.5;
+/// `language_preference` of a video's original audio track on YouTube (yt-dlp's
+/// `PREFERRED_LANG_VALUE`); its dubbed tracks have less.
+const ORIGINAL_LANGUAGE: f64 = 10.0;
 
 /// What a preset and height cap (and, for the best-quality preset, a codec
 /// preference) are expected to download.
@@ -55,6 +61,51 @@ pub struct FormatPick {
     /// The audio stream as downloaded, before any conversion to MP3.
     pub audio: Option<AudioStream>,
     /// Extension of the finished file ("mp4", "mkv", "m4a", "opus", "mp3"…), when known.
+    pub ext: Option<String>,
+    /// The best video-only format under the same cap and codec: what an audio
+    /// language chosen comes with (`bv+ba[language=…]`, see `preset.rs`).
+    /// `None` for audio presets, and where every format with video has sound.
+    pub video_only: Option<VideoOnly>,
+}
+
+/// A video-only format a preset would take.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct VideoOnly {
+    /// Resolution (shorter side), when the site says.
+    pub height: Option<u32>,
+    /// Approximate size in bytes, when the site reports enough to tell.
+    pub bytes: Option<f64>,
+    pub video: VideoStream,
+}
+
+/// One audio language of a video with several (dubbed tracks).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct AudioLanguage {
+    /// The site's code for it ("en-US", "th", "zh-Hans", "en-US-desc"…), as
+    /// `DownloadOptions::audio_language` takes it.
+    pub code: String,
+    /// The video's original language, as the site marks it.
+    pub original: bool,
+    /// The track each preset would download in this language.
+    pub tracks: Vec<LanguageTrack>,
+}
+
+/// The audio track a preset would download in one language.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = crate::BINDINGS_DIR)]
+pub struct LanguageTrack {
+    pub preset: Preset,
+    /// Approximate size in bytes (as MP3 for that preset), when known.
+    pub bytes: Option<f64>,
+    /// The stream as downloaded, before any conversion to MP3.
+    pub audio: AudioStream,
+    /// Extension of an audio preset's file ("m4a", "opus", "mp3"…); `None` for
+    /// video presets, which merge it with the video.
     pub ext: Option<String>,
 }
 
@@ -721,6 +772,10 @@ fn audio_only(f: &Format) -> bool {
     f.has_audio && !f.has_video
 }
 
+fn video_only(f: &Format) -> bool {
+    f.has_video && !f.has_audio
+}
+
 /// `-f bv*+ba/b`: the best video (with or without sound) plus the best audio-only
 /// format; just the video when it already has sound; else the best single file.
 /// When every format lacks video, or every one lacks sound, `b` takes the best of
@@ -775,6 +830,19 @@ fn video_pick(
         video: video.map(|f| f.video_stream()),
         audio: audio.map(|f| f.audio_stream()),
         ext,
+        video_only: None,
+    }
+}
+
+/// Bytes of `source` converted to MP3 at LAME's best VBR setting, or as it is
+/// when it already is MP3.
+fn mp3_bytes(source: &Format, duration: Option<f64>) -> Option<f64> {
+    if audio_only(source) && source.acodec_name.to_ascii_lowercase().starts_with("mp3") {
+        source.size(duration)
+    } else {
+        duration
+            .map(|d| d * MP3_V0_BITS_PER_SEC / 8.0)
+            .filter(|b| *b > 0.0)
     }
 }
 
@@ -805,16 +873,7 @@ fn audio_pick(
         // `-f ba/b -x --audio-format mp3 --audio-quality 0`: converted unless already MP3.
         _ => {
             let source = any_audio().or_else(single_file)?;
-            let bytes = if audio_only(source)
-                && source.acodec_name.to_ascii_lowercase().starts_with("mp3")
-            {
-                source.size(duration)
-            } else {
-                duration
-                    .map(|d| d * MP3_V0_BITS_PER_SEC / 8.0)
-                    .filter(|b| *b > 0.0)
-            };
-            (source, bytes, Some("mp3".to_owned()))
+            (source, mp3_bytes(source, duration), Some("mp3".to_owned()))
         }
     };
     Some(FormatPick {
@@ -826,6 +885,7 @@ fn audio_pick(
         video: None,
         audio: source.has_audio.then(|| source.audio_stream()),
         ext,
+        video_only: None,
     })
 }
 
@@ -865,7 +925,13 @@ pub(super) fn format_picks(
             for &cap in &caps {
                 let sort = Sort::for_preset(preset, cap, codec, site);
                 if let Some(chosen) = video_and_audio(formats, &sort) {
-                    out.push(video_pick(preset, cap, codec, &chosen, duration));
+                    let mut pick = video_pick(preset, cap, codec, &chosen, duration);
+                    pick.video_only = best(formats, &sort, video_only).map(|f| VideoOnly {
+                        height: (f.res > 0).then_some(f.res),
+                        bytes: f.size(duration),
+                        video: f.video_stream(),
+                    });
+                    out.push(pick);
                 }
             }
         }
@@ -875,6 +941,88 @@ pub(super) fn format_picks(
         out.extend(audio_pick(preset, formats, &sort, duration));
     }
     out
+}
+
+/// The audio languages of `formats`' audio-only tracks, when there are two or
+/// more: the original first (as the site marks it), then by code, at most as
+/// many as one file may carry. Each comes with every preset's track in it.
+/// Codes a format filter can't take are left out (`options::valid_lang`).
+pub(super) fn audio_languages(
+    formats: &[Format],
+    site: &SiteOrder,
+    duration: Option<f64>,
+) -> Vec<AudioLanguage> {
+    let duration = duration.filter(|d| d.is_finite() && *d > 0.0);
+    let mut found: Vec<(&str, bool)> = Vec::new();
+    for f in formats.iter().filter(|f| audio_only(f)) {
+        let Some(code) = f.language.as_deref().filter(|c| valid_lang(c)) else {
+            continue;
+        };
+        let original = f.language_preference >= ORIGINAL_LANGUAGE;
+        match found.iter_mut().find(|(c, _)| *c == code) {
+            Some(seen) => seen.1 |= original,
+            None => found.push((code, original)),
+        }
+    }
+    if found.len() < 2 {
+        return Vec::new();
+    }
+    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    found.truncate(MAX_AUDIO_TRACKS);
+    found
+        .into_iter()
+        .map(|(code, original)| AudioLanguage {
+            code: code.to_owned(),
+            original,
+            tracks: language_tracks(formats, code, site, duration),
+        })
+        .collect()
+}
+
+/// The track each preset would take in the language `code` (see
+/// `Preset::format`), sorted as that preset sorts. Video presets sort audio-only
+/// formats alike under any height cap or codec: those fields are the same for
+/// all of them.
+fn language_tracks(
+    formats: &[Format],
+    code: &str,
+    site: &SiteOrder,
+    duration: Option<f64>,
+) -> Vec<LanguageTrack> {
+    let in_language = |f: &Format| audio_only(f) && f.language.as_deref() == Some(code);
+    let presets = [
+        Preset::Compatible,
+        Preset::Best,
+        Preset::AudioOriginal,
+        Preset::Mp3,
+    ];
+    presets
+        .into_iter()
+        .filter_map(|preset| {
+            let sort = Sort::for_preset(preset, None, None, site);
+            let source = match preset {
+                Preset::AudioOriginal => best(formats, &sort, |f| {
+                    in_language(f) && f.acodec_name.starts_with("mp4a")
+                })
+                .or_else(|| best(formats, &sort, in_language)),
+                _ => best(formats, &sort, in_language),
+            }?;
+            let (bytes, ext) = match preset {
+                Preset::Compatible | Preset::Best => (source.size(duration), None),
+                Preset::AudioOriginal => (
+                    source.size(duration),
+                    extracted_ext(codec_family(&source.acodec_name).as_deref()),
+                ),
+                Preset::Mp3 => (mp3_bytes(source, duration), Some("mp3".to_owned())),
+            };
+            Some(LanguageTrack {
+                preset,
+                bytes,
+                audio: source.audio_stream(),
+                ext,
+            })
+        })
+        .collect()
 }
 
 /// What one resolution offers, gathered over its formats.
@@ -1280,6 +1428,109 @@ mod tests {
                 ("aac", None, Some(129.5)),
                 ("opus", Some("ja"), Some(120.0)),
             ]
+        );
+    }
+
+    /// A video in its original English with two dubbed tracks, the way YouTube
+    /// lists them (sizes made round), plus a track whose code no filter takes.
+    fn dubbed() -> Value {
+        serde_json::json!([
+            {"format_id":"18","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"fps":30,"language":"en-US","filesize_approx":10_000_000,"protocol":"https"},
+            {"format_id":"134","ext":"mp4","vcodec":"avc1.4d401e","acodec":"none","width":640,"height":360,"fps":30,"filesize":5_000_000,"protocol":"https"},
+            {"format_id":"137","ext":"mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"fps":30,"filesize":40_000_000,"protocol":"https"},
+            {"format_id":"248","ext":"webm","vcodec":"vp9","acodec":"none","width":1920,"height":1080,"fps":30,"filesize":30_000_000,"protocol":"https"},
+            {"format_id":"140-0","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en-US","language_preference":10,"filesize":3_000_000,"protocol":"https"},
+            {"format_id":"251-0","ext":"webm","vcodec":"none","acodec":"opus","language":"en-US","language_preference":10,"filesize":3_200_000,"protocol":"https"},
+            {"format_id":"140-1","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"th","language_preference":-1,"filesize":2_900_000,"protocol":"https"},
+            {"format_id":"251-1","ext":"webm","vcodec":"none","acodec":"opus","language":"th","language_preference":-1,"filesize":3_100_000,"protocol":"https"},
+            {"format_id":"251-2","ext":"webm","vcodec":"none","acodec":"opus","language":"ja","language_preference":-1,"filesize":3_050_000,"protocol":"https"},
+            {"format_id":"251-3","ext":"webm","vcodec":"none","acodec":"opus","language":"pt BR","filesize":3_000_000,"protocol":"https"}
+        ])
+    }
+
+    #[test]
+    fn each_audio_language_has_each_presets_track() {
+        let parsed = parse_formats(Some(&dubbed()));
+        let languages = audio_languages(&parsed, &SiteOrder::default(), Some(600.0));
+        let codes: Vec<(&str, bool)> = languages
+            .iter()
+            .map(|l| (l.code.as_str(), l.original))
+            .collect();
+        assert_eq!(codes, [("en-US", true), ("ja", false), ("th", false)]);
+
+        let track = |code: &str, preset: Preset| {
+            let language = languages.iter().find(|l| l.code == code).unwrap();
+            let t = language.tracks.iter().find(|t| t.preset == preset).unwrap();
+            (t.bytes, t.audio.codec.clone(), t.ext.clone())
+        };
+        let track_of = |bytes: f64, codec: &str, ext: Option<&str>| {
+            (Some(bytes), Some(codec.to_owned()), ext.map(str::to_owned))
+        };
+        // MP4 prefers AAC (m4a); best quality and MP3 take the best codec, Opus.
+        assert_eq!(
+            track("th", Preset::Compatible),
+            track_of(2_900_000.0, "aac", None)
+        );
+        assert_eq!(
+            track("th", Preset::Best),
+            track_of(3_100_000.0, "opus", None)
+        );
+        assert_eq!(
+            track("th", Preset::AudioOriginal),
+            track_of(2_900_000.0, "aac", Some("m4a"))
+        );
+        assert_eq!(
+            track("th", Preset::Mp3),
+            track_of(600.0 * 245_000.0 / 8.0, "opus", Some("mp3"))
+        );
+        // Without AAC in the language, original audio keeps what there is.
+        assert_eq!(
+            track("ja", Preset::AudioOriginal),
+            track_of(3_050_000.0, "opus", Some("opus"))
+        );
+        assert_eq!(
+            track("ja", Preset::Compatible),
+            track_of(3_050_000.0, "opus", None)
+        );
+
+        // One language is no choice.
+        let english: Vec<Format> = parsed
+            .iter()
+            .filter(|f| f.language.as_deref().is_none_or(|l| l == "en-US"))
+            .cloned()
+            .collect();
+        assert!(audio_languages(&english, &SiteOrder::default(), Some(600.0)).is_empty());
+        assert!(
+            audio_languages(
+                &parse_formats(Some(&youtube())),
+                &SiteOrder::default(),
+                None
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_language_comes_with_the_best_video_only_format() {
+        let list = picks(&dubbed(), Some(600.0), &[1080, 360]);
+        let only = |e: &FormatPick| e.video_only.as_ref().map(|v| (v.height, v.bytes));
+        // At 360p MP4 takes the single file with sound, which is in English. With
+        // a language chosen it takes the video-only format instead.
+        let e = find(&list, Preset::Compatible, Some(360));
+        assert_eq!(e.bytes, Some(10_000_000.0));
+        assert_eq!(only(e), Some((Some(360), Some(5_000_000.0))));
+        assert_eq!(
+            only(find(&list, Preset::Compatible, None)),
+            Some((Some(1080), Some(40_000_000.0)))
+        );
+        assert_eq!(
+            only(find(&list, Preset::Best, None)),
+            Some((Some(1080), Some(30_000_000.0)))
+        );
+        assert!(
+            list.iter()
+                .filter(|e| e.preset.is_audio_only())
+                .all(|e| e.video_only.is_none())
         );
     }
 

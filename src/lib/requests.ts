@@ -5,11 +5,16 @@ import type { DownloadRequest } from "./bindings/DownloadRequest";
 import type { FetchResponse } from "./bindings/FetchResponse";
 import type { VideoInfo } from "./bindings/VideoInfo";
 import { canRecord } from "./messages";
-import { fileNumberWidth } from "./options";
+import { audioTracksFor, fileNumberWidth } from "./options";
 
 /** Choices that belong to one video: each of many is downloaded whole, and the
- *  next video doesn't start with them. */
-export const PER_VIDEO = { trim: null, splitChapters: false } satisfies Partial<DownloadOptions>;
+ *  next video doesn't start with them. Many videos take the audio language
+ *  preferred where each has it (Rust's format selection), unchecked. */
+export const PER_VIDEO = {
+  trim: null,
+  splitChapters: false,
+  audioTracks: [] as string[],
+} satisfies Partial<DownloadOptions>;
 
 /** The request for `video`, fetched as `info`. A live stream is recorded whole,
  *  and only a video with chapters is split by them. */
@@ -23,13 +28,18 @@ export function videoRequest(
   const live = canRecord(video.liveStatus) ? { startsAt: video.startsAt } : null;
   // Split only what has chapters to split by (the box is hidden otherwise).
   const splitChapters = !live && options.splitChapters && video.chapters.length > 1;
+  // Only languages the video has, so the queue never names one it lacks. Without
+  // one, its default track (also for the language preferred when that's its
+  // original, which Rust can't tell): no language to go by.
+  const audioTracks = audioTracksFor(options, video);
+  const audioLanguage = audioTracks.length ? options.audioLanguage : null;
   return {
     url: video.webpageUrl,
     playlistItem: null,
     title: video.title,
     thumbnail: video.thumbnail,
     probeId: info.probeId,
-    options: { ...options, splitChapters, ...(live ? { trim: null, live } : {}) },
+    options: { ...options, splitChapters, audioTracks, audioLanguage, ...(live ? { trim: null, live } : {}) },
     destDir,
     useCookies: info.usedCookies,
   };

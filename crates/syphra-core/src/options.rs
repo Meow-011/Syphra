@@ -1,7 +1,7 @@
 //! What to download and how: a format preset plus optional extras (resolution cap,
-//! time range, subtitles, embedded metadata and cover art, files beside the video,
-//! chapter files, SponsorBlock), and the preferences every download follows (file
-//! names, speed limit, fragments at once).
+//! video codec, audio language, time range, subtitles, embedded metadata and cover
+//! art, files beside the video, chapter files, SponsorBlock), and the preferences
+//! every download follows (file names, speed limit, fragments at once).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -17,6 +17,9 @@ const MAX_SECONDS: f64 = 48.0 * 3600.0;
 const MIN_CLIP_SECONDS: f64 = 1.0;
 /// The UI's copy: the subtitle language check in `OptionsPanel.svelte`.
 const MAX_SUBTITLE_LANGS: usize = 10;
+/// Audio languages one file may carry, and so the most a video lists
+/// (`estimate::audio_languages`). YouTube dubs a video in up to about 30.
+pub(crate) const MAX_AUDIO_TRACKS: usize = 40;
 /// Largest file number accepted (playlists list at most a few thousand entries).
 const MAX_FILE_NUMBER: u32 = 99_999;
 /// Most digits a file number is padded to: enough for [`MAX_FILE_NUMBER`]. The
@@ -92,6 +95,16 @@ pub struct DownloadOptions {
     /// The video codec to prefer with the best-quality preset (`None`: whichever
     /// yt-dlp ranks first). Kept while another preset is chosen, which ignores it.
     pub video_codec: Option<VideoCodec>,
+    /// The audio language to download where a video has several (dubbed tracks),
+    /// as the site writes it ("th", "en-US"). `None`, or one a video lacks: the
+    /// site's default track, usually the original. Kept as a preference with the
+    /// other options.
+    pub audio_language: Option<String>,
+    /// The audio languages to keep, as checked against one video's own (the
+    /// window does): one track each, the first played by default. Audio presets
+    /// keep the first only. Empty: `audio_language`, where a video has it.
+    /// Chosen for one video, never kept in the defaults.
+    pub audio_tracks: Vec<String>,
     /// Keep only this part of the video.
     pub trim: Option<TrimRange>,
     /// Subtitle languages to embed, e.g. `["th", "en"]`. Empty: no subtitles.
@@ -138,6 +151,8 @@ impl Default for DownloadOptions {
             preset: Preset::default(),
             max_height: None,
             video_codec: None,
+            audio_language: None,
+            audio_tracks: Vec::new(),
             trim: None,
             subtitle_langs: Vec::new(),
             auto_subtitles: false,
@@ -151,6 +166,18 @@ impl Default for DownloadOptions {
             live: None,
         }
     }
+}
+
+/// The audio a download asks for ([`DownloadOptions::audio_choice`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioChoice<'a> {
+    /// The site's default track, usually the original language.
+    Default,
+    /// The track in this language where the video has one, else the default.
+    Language(&'a str),
+    /// A track in each of these languages, in this order, the first one played
+    /// by default; the default track alone where the video lacks one of them.
+    Tracks(&'a [String]),
 }
 
 /// A part of the video, in seconds from the start.
@@ -192,6 +219,25 @@ impl DownloadOptions {
                 "invalid subtitle language code: {bad:?}"
             )));
         }
+        if self.audio_tracks.len() > MAX_AUDIO_TRACKS {
+            return Err(SyphraError::invalid_options("too many audio languages"));
+        }
+        let audio = self.audio_language.iter().chain(&self.audio_tracks);
+        if let Some(bad) = audio.clone().find(|l| !valid_lang(l)) {
+            return Err(SyphraError::invalid_options(format!(
+                "invalid audio language code: {bad:?}"
+            )));
+        }
+        if let Some(twice) = self
+            .audio_tracks
+            .iter()
+            .enumerate()
+            .find_map(|(i, l)| self.audio_tracks[..i].contains(l).then_some(l))
+        {
+            return Err(SyphraError::invalid_options(format!(
+                "audio language listed twice: {twice:?}"
+            )));
+        }
         if let Some(n) = self.number {
             let value_ok = (1..=MAX_FILE_NUMBER).contains(&n.value);
             let width_ok = (1..=MAX_FILE_NUMBER_WIDTH).contains(&n.width);
@@ -215,6 +261,23 @@ impl DownloadOptions {
     /// A live recording, not a download (see [`LiveRecording`]).
     pub fn is_live(&self) -> bool {
         self.live.is_some()
+    }
+
+    /// The audio this download asks for. Audio presets make one track (the
+    /// first of `audio_tracks`), and a live recording takes the stream's own
+    /// sound.
+    pub fn audio_choice(&self) -> AudioChoice<'_> {
+        if self.is_live() {
+            return AudioChoice::Default;
+        }
+        match self.audio_tracks.as_slice() {
+            [_, _, ..] if !self.preset.is_audio_only() => AudioChoice::Tracks(&self.audio_tracks),
+            [first, ..] => AudioChoice::Language(first),
+            [] => self
+                .audio_language
+                .as_deref()
+                .map_or(AudioChoice::Default, AudioChoice::Language),
+        }
     }
 
     /// Subtitles apply to video presets only. A clip would carry the subtitles of the
@@ -253,9 +316,10 @@ impl DownloadOptions {
 
 /// Language codes as sites use them: `th`, `en-US`, `zh-Hans`, `pt_BR`. They end up
 /// in yt-dlp's `--sub-langs`, which treats its value as regular expressions (and a
-/// leading `-` as "exclude"), so only letters, digits, `-` and `_` are accepted,
-/// starting with a letter or digit. The UI's copy: `LANG` in `OptionsPanel.svelte`.
-fn valid_lang(code: &str) -> bool {
+/// leading `-` as "exclude"), and in format filters (`ba[language=th]`), so only
+/// letters, digits, `-` and `_` are accepted, starting with a letter or digit.
+/// The UI's copy: `LANG` in `OptionsPanel.svelte`.
+pub(crate) fn valid_lang(code: &str) -> bool {
     (1..=24).contains(&code.len())
         && code.starts_with(|c: char| c.is_ascii_alphanumeric())
         && code
@@ -296,6 +360,54 @@ mod tests {
         let o: DownloadOptions =
             serde_json::from_str(r#"{"preset":"best","videoCodec":"vp9"}"#).unwrap();
         assert_eq!(o.video_codec, Some(VideoCodec::Vp9));
+        assert_eq!((&o.audio_language, o.audio_tracks.len()), (&None, 0));
+        assert_eq!(o.audio_choice(), AudioChoice::Default);
+    }
+
+    #[test]
+    fn audio_languages_are_chosen_and_checked() {
+        let mut o = DownloadOptions {
+            audio_language: Some("ja".into()),
+            ..DownloadOptions::default()
+        };
+        assert!(o.validate().is_ok());
+        assert_eq!(o.audio_choice(), AudioChoice::Language("ja"));
+        let both = vec!["th".to_owned(), "en-US".to_owned()];
+        o.audio_tracks = both.clone();
+        assert!(o.validate().is_ok());
+        assert_eq!(o.audio_choice(), AudioChoice::Tracks(&both));
+        // Audio makes one track, the first; a live recording takes the stream's own.
+        o.preset = Preset::Mp3;
+        assert_eq!(o.audio_choice(), AudioChoice::Language("th"));
+        o.preset = Preset::Best;
+        o.live = Some(LiveRecording::default());
+        assert_eq!(o.audio_choice(), AudioChoice::Default);
+        o.live = None;
+        // One track checked against the video is that language.
+        o.audio_tracks = vec!["fr".into()];
+        assert_eq!(o.audio_choice(), AudioChoice::Language("fr"));
+
+        for bad in ["th]", "a/b", "en+th", "", "-desc", "ba[x]"] {
+            o.audio_tracks = vec!["en".into(), bad.into()];
+            assert!(o.validate().is_err(), "{bad:?}");
+            o.audio_tracks.clear();
+            o.audio_language = Some(bad.into());
+            assert!(o.validate().is_err(), "{bad:?}");
+            o.audio_language = None;
+        }
+        o.audio_tracks = vec!["en".into(), "th".into(), "en".into()];
+        assert!(o.validate().is_err(), "listed twice");
+        o.audio_tracks = (0..=MAX_AUDIO_TRACKS).map(|i| format!("l{i}")).collect();
+        assert!(o.validate().is_err(), "too many");
+        o.audio_tracks.truncate(MAX_AUDIO_TRACKS);
+        assert!(o.validate().is_ok());
+
+        let o: DownloadOptions =
+            serde_json::from_str(r#"{"audioLanguage":"en-US-desc","audioTracks":["ja","th"]}"#)
+                .unwrap();
+        assert_eq!(o.audio_language.as_deref(), Some("en-US-desc"));
+        assert_eq!(o.audio_tracks, ["ja", "th"]);
+        assert!(o.validate().is_ok());
     }
 
     #[test]

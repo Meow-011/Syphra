@@ -26,6 +26,7 @@
   } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
+    audioLanguageName,
     codecName,
     errorInfo,
     heightShort,
@@ -137,6 +138,9 @@
     const out = [presetTag[o.preset]];
     if (!audioOnly && o.maxHeight) out.push(heightShort(o.maxHeight));
     if (o.preset === "best" && o.videoCodec) out.push(codecName(o.videoCodec));
+    // Its audio, as checked against the video (a playlist's videos aren't).
+    if (o.audioTracks.length > 1 && !audioOnly) out.push(`${o.audioTracks.length} audio languages`);
+    else if (o.audioTracks.length) out.push(`${audioLanguageName(o.audioTracks[0])} audio`);
     if (o.trim) out.push(`Trim ${trimText(o.trim)}`);
     if (o.live) out.push("Live");
     else if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`Subtitles ${o.subtitleLangs.join(", ")}`);

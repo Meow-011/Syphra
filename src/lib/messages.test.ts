@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { SyphraError } from "./bindings/SyphraError";
-import { errorInfo, historyProblemText, isLongRateLimit } from "./messages";
+import { audioLanguageName, errorInfo, historyProblemText, isLongRateLimit } from "./messages";
 
 const botCheck = (message: string, detail: string | null = null): SyphraError => ({
   code: "botCheck",
@@ -56,4 +56,10 @@ test("the history database's problems read plainly", () => {
 test("other errors keep their own text", () => {
   const text = errorInfo({ code: "diskFull", message: "No space left", detail: null, retryable: false });
   expect(text.title).not.toMatch(/bot/);
+});
+
+test("audio languages read as names, described tracks too", () => {
+  expect(audioLanguageName("th")).toBe("Thai");
+  expect(audioLanguageName("en-US-desc")).toBe("American English (audio description)");
+  expect(audioLanguageName("xx-not a code")).toBe("xx-not a code");
 });

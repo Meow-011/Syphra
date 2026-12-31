@@ -311,6 +311,13 @@ export function languageName(code: string): string {
   }
 }
 
+/** An audio track's language: "Thai"; YouTube's described tracks ("en-US-desc")
+ *  as "American English (audio description)". */
+export function audioLanguageName(code: string): string {
+  const described = /^(.+)-desc$/i.exec(code);
+  return described ? `${languageName(described[1])} (audio description)` : languageName(code);
+}
+
 /** A link as a short line: host and path, no scheme. */
 export function shortLink(link: string): string {
   try {

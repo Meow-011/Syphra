@@ -8,7 +8,8 @@
 //! cargo run -p syphra-core --example cli -- parse <file>   (saved `yt-dlp -J` output)
 //! cargo run -p syphra-core --example cli -- channel <YouTube channel url> [--proxy URL]
 //! cargo run -p syphra-core --example cli -- download <url> [--preset compatible|best|audio|mp3]
-//!     [--height N] [--trim START-END] [--subs th,en] [--sub-files] [--thumb-file]
+//!     [--height N] [--audio-language th] [--audio-tracks th,en,ja]
+//!     [--trim START-END] [--subs th,en] [--sub-files] [--thumb-file]
 //!     [--split-chapters] [--sponsorblock mark|remove] [--dest DIR] [--proxy URL]
 //!     [--reuse-info | --info-json FILE] [--job ID] [--pause-after SECS]
 //!     [--cancel-after SECS] [--item N] [--limit-kib N] [--fragments N]
@@ -283,6 +284,10 @@ async fn download(
             return ExitCode::FAILURE;
         };
         options.trim = Some(range);
+    }
+    options.audio_language = flags.value("--audio-language").cloned();
+    if let Some(codes) = flags.value("--audio-tracks") {
+        options.audio_tracks = codes.split(',').map(|s| s.trim().to_owned()).collect();
     }
     if let Some(subs) = flags.value("--subs") {
         options.subtitle_langs = subs.split(',').map(|s| s.trim().to_owned()).collect();

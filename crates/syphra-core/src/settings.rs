@@ -142,7 +142,8 @@ impl Settings {
                 "the download folder must be an absolute path",
             ));
         }
-        // A time range or a file number belongs to one video, never to the defaults.
+        // A time range, a file number or the audio tracks to keep belong to one
+        // video, never to the defaults.
         if self.defaults.trim.is_some() {
             return Err(SyphraError::invalid_options(
                 "default options cannot include a time range",
@@ -151,6 +152,11 @@ impl Settings {
         if self.defaults.number.is_some() {
             return Err(SyphraError::invalid_options(
                 "default options cannot include a file number",
+            ));
+        }
+        if !self.defaults.audio_tracks.is_empty() {
+            return Err(SyphraError::invalid_options(
+                "default options cannot include audio tracks",
             ));
         }
         if let Some(limit) = self.speed_limit
@@ -219,11 +225,13 @@ mod tests {
             finish_in_background: true,
             ..Settings::default()
         };
-        // Extra files, chapters and SponsorBlock may be defaults for every download.
+        // Extra files, chapters, SponsorBlock and an audio language may be defaults
+        // for every download.
         ok.defaults.subtitle_files = true;
         ok.defaults.thumbnail_file = true;
         ok.defaults.split_chapters = true;
         ok.defaults.sponsor_block = crate::options::SponsorBlock::Remove;
+        ok.defaults.audio_language = Some("th".into());
         assert!(ok.validate().is_ok());
         assert_eq!(
             ok.download_prefs(),
@@ -260,6 +268,9 @@ mod tests {
         let mut numbered = Settings::default();
         numbered.defaults.number = Some(crate::options::FileNumber { value: 1, width: 2 });
         assert!(numbered.validate().is_err());
+        let mut tracks = Settings::default();
+        tracks.defaults.audio_tracks = vec!["en".into(), "th".into()];
+        assert!(tracks.validate().is_err());
     }
 
     #[test]

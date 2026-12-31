@@ -235,7 +235,11 @@ pub fn channel_args(tools: &Toolchain, url: &Url) -> Vec<OsString> {
 fn option_args(options: &DownloadOptions) -> Vec<OsString> {
     let mut args: Vec<OsString> = options
         .preset
-        .ytdlp_args(options.max_height, options.video_codec)
+        .ytdlp_args(
+            options.max_height,
+            options.video_codec,
+            options.audio_choice(),
+        )
         .into_iter()
         .map(OsString::from)
         .collect();
@@ -618,6 +622,31 @@ mod tests {
         });
         assert!(has_pair(&best, "-S", "vcodec:h264,res:1080"));
         assert!(has_pair(&best, "--merge-output-format", "mkv"));
+
+        let dubbed = run(&DownloadOptions {
+            audio_language: Some("th".into()),
+            ..DownloadOptions::default()
+        });
+        assert!(has_pair(&dubbed, "-f", "bv+ba[language=th]/bv*+ba/b"));
+        assert!(!dubbed.contains(&"--audio-multistreams".to_owned()));
+        let all = run(&DownloadOptions {
+            audio_language: Some("th".into()),
+            audio_tracks: vec!["th".into(), "en-US".into()],
+            ..DownloadOptions::default()
+        });
+        assert!(has_pair(
+            &all,
+            "-f",
+            "bv+ba[language=th]+ba[language=en-US]/bv*+ba/b"
+        ));
+        assert!(all.contains(&"--audio-multistreams".to_owned()));
+        // A live recording takes the stream's own sound.
+        let live = run(&DownloadOptions {
+            audio_language: Some("th".into()),
+            live: Some(crate::options::LiveRecording::default()),
+            ..DownloadOptions::default()
+        });
+        assert!(has_pair(&live, "-f", "bv*+ba/b"));
     }
 
     #[test]

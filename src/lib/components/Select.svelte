@@ -1,13 +1,15 @@
 <script lang="ts" module>
-  export interface Choice {
-    value: number | null;
+  export interface Choice<T> {
+    /** Unique among the choices. */
+    value: T;
     label: string;
     /** Shown after the label, muted: the expected size, or the height actually picked. */
     hint?: string | null;
   }
 </script>
 
-<script lang="ts">
+<!-- A menu of choices, as a button and a listbox: the resolution, the audio language. -->
+<script lang="ts" generics="T">
   import { tick } from "svelte";
   import { closeOnPressOutside } from "../menu";
   import Icon from "./Icon.svelte";
@@ -17,8 +19,8 @@
     choices,
     labelledby,
   }: {
-    value: number | null;
-    choices: Choice[];
+    value: T;
+    choices: Choice<T>[];
     /** id of the visible label. */
     labelledby: string;
   } = $props();

@@ -9,12 +9,15 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { ArgsOf, Command } from "../lib/api";
 import type { AppInfo } from "../lib/bindings/AppInfo";
+import type { AudioLanguage } from "../lib/bindings/AudioLanguage";
+import type { AudioStream } from "../lib/bindings/AudioStream";
 import type { ChannelDetails } from "../lib/bindings/ChannelDetails";
 import type { DependencyReport } from "../lib/bindings/DependencyReport";
 import type { DownloadOptions } from "../lib/bindings/DownloadOptions";
 import type { DownloadRequest } from "../lib/bindings/DownloadRequest";
 import type { FetchResponse } from "../lib/bindings/FetchResponse";
 import type { FolderSpace } from "../lib/bindings/FolderSpace";
+import type { FormatPick } from "../lib/bindings/FormatPick";
 import type { InstalledTool } from "../lib/bindings/InstalledTool";
 import type { JobPage } from "../lib/bindings/JobPage";
 import type { JobQuery } from "../lib/bindings/JobQuery";
@@ -23,6 +26,7 @@ import type { JobStatus } from "../lib/bindings/JobStatus";
 import type { JobUpdate } from "../lib/bindings/JobUpdate";
 import type { JobView } from "../lib/bindings/JobView";
 import type { PasswordPlace } from "../lib/bindings/PasswordPlace";
+import type { Preset } from "../lib/bindings/Preset";
 import type { ProgressSnapshot } from "../lib/bindings/ProgressSnapshot";
 import type { RecordingPlace } from "../lib/bindings/RecordingPlace";
 import type { Settings } from "../lib/bindings/Settings";
@@ -31,6 +35,7 @@ import type { SyphraError } from "../lib/bindings/SyphraError";
 import type { Tool } from "../lib/bindings/Tool";
 import type { ToolStatus } from "../lib/bindings/ToolStatus";
 import type { VideoInfo } from "../lib/bindings/VideoInfo";
+import type { VideoStream } from "../lib/bindings/VideoStream";
 
 export const DEST = "D:\\Videos\\Syphra";
 const DATA_DIR = "C:\\Users\\tester\\AppData\\Local\\com.syphra.desktop";
@@ -41,6 +46,8 @@ export function options(changes: Partial<DownloadOptions> = {}): DownloadOptions
     preset: "compatible",
     maxHeight: null,
     videoCodec: null,
+    audioLanguage: null,
+    audioTracks: [],
     trim: null,
     subtitleLangs: [],
     autoSubtitles: true,
@@ -173,6 +180,7 @@ export function video(url: string, changes: Partial<VideoInfo> = {}): VideoInfo 
     picks: [],
     videoOffers: [],
     audioOffers: [],
+    audioLanguages: [],
     published: "2019-04-04",
     viewCount: null,
     likeCount: null,
@@ -193,6 +201,80 @@ export function video(url: string, changes: Partial<VideoInfo> = {}): VideoInfo 
     heatmap: [],
     ...changes,
   };
+}
+
+/** A YouTube video in its original English, dubbed into Japanese and Thai, as
+ *  fetch_info returns it: what each format gets with the original, the
+ *  video-only formats another language comes with, and each language's tracks. */
+export function dubbedVideo(url: string, changes: Partial<VideoInfo> = {}): VideoInfo {
+  const picture = (codec: string, height: number): VideoStream => ({
+    width: (height * 16) / 9,
+    height,
+    fps: 30,
+    codec,
+    dynamicRange: "SDR",
+    bitrate: null,
+  });
+  const sound = (codec: string, language: string): AudioStream => ({
+    codec,
+    bitrate: 130,
+    sampleRate: 48000,
+    channels: 2,
+    language,
+  });
+  const pick = (preset: Preset, changes: Partial<FormatPick>): FormatPick => ({
+    preset,
+    maxHeight: null,
+    videoCodec: null,
+    height: null,
+    bytes: null,
+    video: null,
+    audio: null,
+    ext: null,
+    videoOnly: null,
+    ...changes,
+  });
+  const language = (code: string, original: boolean, aac: number, opus: number): AudioLanguage => ({
+    code,
+    original,
+    tracks: [
+      { preset: "compatible", bytes: aac, audio: sound("aac", code), ext: null },
+      { preset: "best", bytes: opus, audio: sound("opus", code), ext: null },
+      { preset: "audioOriginal", bytes: aac, audio: sound("aac", code), ext: "m4a" },
+      { preset: "mp3", bytes: 17_000_000, audio: sound("opus", code), ext: "mp3" },
+    ],
+  });
+  return video(url, {
+    extractor: "Youtube",
+    maxHeight: 2160,
+    heights: [2160, 1080],
+    picks: [
+      pick("compatible", {
+        height: 1080,
+        bytes: 110_000_000,
+        video: picture("h264", 1080),
+        audio: sound("aac", "en-US"),
+        ext: "mp4",
+        videoOnly: { height: 1080, bytes: 100_000_000, video: picture("h264", 1080) },
+      }),
+      pick("best", {
+        height: 2160,
+        bytes: 411_000_000,
+        video: picture("av1", 2160),
+        audio: sound("opus", "en-US"),
+        ext: "mkv",
+        videoOnly: { height: 2160, bytes: 400_000_000, video: picture("av1", 2160) },
+      }),
+      pick("audioOriginal", { bytes: 10_000_000, audio: sound("aac", "en-US"), ext: "m4a" }),
+      pick("mp3", { bytes: 17_000_000, audio: sound("opus", "en-US"), ext: "mp3" }),
+    ],
+    audioLanguages: [
+      language("en-US", true, 10_000_000, 11_000_000),
+      language("ja", false, 9_000_000, 9_500_000),
+      language("th", false, 8_000_000, 8_500_000),
+    ],
+    ...changes,
+  });
 }
 
 const ACTIVE: JobStatus[] = ["queued", "running", "paused"];

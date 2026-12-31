@@ -86,6 +86,17 @@ Fetching runs in the background, so the window stays usable while it works.
 
 - **The resolution is the largest size you want.** When a video has nothing that
   small, the closest larger size is downloaded instead of failing.
+- **The audio language, on dubbed videos.** A video with dubbed audio tracks
+  (YouTube's videos in several languages) gets an **Audio** menu beside the
+  resolution. **Original** keeps the video's own language. Pick another to get
+  that dub instead. For video, the menu ends with **All** and the number of
+  languages: every track in one file, with the language you prefer (or else the
+  original) as the one players start with. The language you pick is
+  remembered: later videos that have it come in it, and those that don't come
+  in their original. A playlist's videos are downloaded
+  in it wherever they have it too. The size and the line saying what you'll get
+  follow the choice. With **Embed video info** on (the default), each track is
+  labelled with its language, so players can name it.
 - **Sizes are estimates** worked out from the site's own information.
 - **The thumbnail can always be embedded.** Files that can't carry a cover image
   (WebM, Ogg, MPEG and others) are moved into MKV first, without re-encoding, so

@@ -1,11 +1,24 @@
 import { describe, expect, test } from "vitest";
 import type { DownloadOptions } from "./bindings/DownloadOptions";
-import { extrasTags, ffmpegCanUseProxy, fileNumberWidth, isYouTubeLink, trimShare, trimText } from "./options";
+import { dubbedVideo } from "../test/fake-backend";
+import {
+  audioTracksFor,
+  expectedPick,
+  extrasTags,
+  ffmpegCanUseProxy,
+  fileNumberWidth,
+  formatSummary,
+  isYouTubeLink,
+  trimShare,
+  trimText,
+} from "./options";
 
 const plain: DownloadOptions = {
   preset: "compatible",
   maxHeight: null,
   videoCodec: null,
+  audioLanguage: null,
+  audioTracks: [],
   trim: null,
   subtitleLangs: [],
   autoSubtitles: false,
@@ -61,4 +74,56 @@ test("extras that change the file, but none for a clip", () => {
   expect(extrasTags({ ...plain, sponsorBlock: "mark" }, "https://example.org/v")).toEqual([]);
   const clip = { ...plain, splitChapters: true, trim: { start: 1, end: 2, precise: false } };
   expect(extrasTags(clip, yt)).toEqual([]);
+});
+
+describe("audio languages", () => {
+  const dubbed = dubbedVideo("https://www.youtube.com/watch?v=d");
+  const all = { ...plain, audioLanguage: "th", audioTracks: ["th", "en-US", "ja"] };
+
+  test("are checked against the video's own", () => {
+    expect(audioTracksFor({ ...plain, audioLanguage: "th" }, dubbed)).toEqual(["th"]);
+    // Its original is its default track, and a language it lacks falls back to it.
+    expect(audioTracksFor({ ...plain, audioLanguage: "en-US" }, dubbed)).toEqual([]);
+    expect(audioTracksFor({ ...plain, audioLanguage: "ko" }, dubbed)).toEqual([]);
+    // Every language in one file, for video only; all of them must be there.
+    expect(audioTracksFor(all, dubbed)).toEqual(["th", "en-US", "ja"]);
+    expect(audioTracksFor({ ...all, preset: "mp3" }, dubbed)).toEqual(["th"]);
+    expect(audioTracksFor({ ...all, audioTracks: ["th", "ko"] }, dubbed)).toEqual(["th"]);
+    // A live stream keeps its own sound, and nothing is known without the video.
+    expect(audioTracksFor(all, { ...dubbed, liveStatus: "is_live" })).toEqual([]);
+    expect(audioTracksFor(all, null)).toEqual([]);
+  });
+
+  test("come with the best video-only format", () => {
+    expect(expectedPick(dubbed, { ...plain, audioLanguage: "th" })).toMatchObject({
+      height: 1080,
+      bytes: 100_000_000 + 8_000_000,
+      ext: "mp4",
+      tracks: 1,
+      audio: { codec: "aac", language: "th" },
+    });
+    expect(expectedPick(dubbed, { ...all, preset: "best" })).toMatchObject({
+      height: 2160,
+      bytes: 400_000_000 + 8_500_000 + 11_000_000 + 9_500_000,
+      ext: "mkv",
+      tracks: 3,
+      audio: { language: "th" },
+    });
+    expect(expectedPick(dubbed, { ...plain, preset: "audioOriginal", audioLanguage: "ja" })).toMatchObject({
+      bytes: 9_000_000,
+      ext: "m4a",
+      audio: { language: "ja" },
+    });
+    // The original is Rust's own pick.
+    expect(expectedPick(dubbed, plain)).toMatchObject({ bytes: 110_000_000, tracks: 1, audio: { language: "en-US" } });
+    // Without video-only formats, yt-dlp falls back to its default choice.
+    const muxed = { ...dubbed, picks: dubbed.picks.map((p) => ({ ...p, videoOnly: null })) };
+    expect(expectedPick(muxed, { ...plain, audioLanguage: "th" })).toMatchObject({ bytes: 110_000_000, tracks: 1 });
+  });
+
+  test("are named in the summary", () => {
+    expect(formatSummary({ ...plain, audioLanguage: "th" }, dubbed)).toMatch(/^MP4 · 1080p · Thai audio · ~/);
+    expect(formatSummary({ ...all, preset: "best" }, dubbed)).toMatch(/^Best quality · 4K · 3 audio languages · ~/);
+    expect(formatSummary({ ...plain, audioLanguage: "en-US" }, dubbed)).not.toMatch(/audio/);
+  });
 });

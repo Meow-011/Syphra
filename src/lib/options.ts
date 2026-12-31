@@ -7,7 +7,7 @@ import type { TrimRange } from "./bindings/TrimRange";
 import type { VideoCodec } from "./bindings/VideoCodec";
 import type { VideoInfo } from "./bindings/VideoInfo";
 import { formatBytes, formatClockPrecise } from "./format";
-import { codecName, heightShort, isAudioPreset, presetTag } from "./messages";
+import { audioLanguageName, canRecord, codecName, heightShort, isAudioPreset, presetTag } from "./messages";
 
 /** The format Rust worked out for a preset, resolution cap (null: the highest)
  *  and, with best quality, the codec preferred (only it has a choice of codec). */
@@ -21,14 +21,63 @@ export function pickFor(
   return video?.picks.find((e) => e.preset === preset && e.maxHeight === cap && e.videoCodec === wanted) ?? null;
 }
 
+/** The audio tracks `options` come to for `video`, checked against its languages
+ *  (what a request's `audioTracks` are, options.rs): every language chosen for
+ *  one file, or the language preferred where the video has it as a dub, else
+ *  none: its default track, the original. Audio makes one track, and a live
+ *  recording keeps the stream's own sound. */
+export function audioTracksFor(options: DownloadOptions, video: VideoInfo | null | undefined): string[] {
+  if (!video || canRecord(video.liveStatus)) return [];
+  const languages = video.audioLanguages;
+  const chosen = options.audioTracks;
+  if (!isAudioPreset(options.preset) && chosen.length > 1 && chosen.every((c) => languages.some((l) => l.code === c))) {
+    return chosen;
+  }
+  const preferred = languages.find((l) => l.code === options.audioLanguage);
+  return preferred && !preferred.original ? [preferred.code] : [];
+}
+
+/** What a download is expected to get: Rust's pick for its format, with the
+ *  audio of the languages chosen in place of the default track. */
+export interface Expected extends FormatPick {
+  /** Audio tracks in the file: one for each language kept. */
+  tracks: number;
+}
+
 /** What `options` are expected to download of `video`, under the resolution cap
- *  `cap` (theirs unless another is asked about). Audio has no cap. */
+ *  `cap` (theirs unless another is asked about). Audio has no cap. A language
+ *  chosen takes the best video-only format and its own track (preset.rs), or
+ *  the default pick where the video has no video-only format. */
 export function expectedPick(
   video: VideoInfo | null | undefined,
   options: DownloadOptions,
   cap: number | null = options.maxHeight,
-): FormatPick | null {
-  return pickFor(video, options.preset, isAudioPreset(options.preset) ? null : cap, options.videoCodec);
+): Expected | null {
+  const audio = isAudioPreset(options.preset);
+  const pick = pickFor(video, options.preset, audio ? null : cap, options.videoCodec);
+  if (!pick) return null;
+  const plain = { ...pick, tracks: 1 };
+  const codes = audioTracksFor(options, video);
+  const tracks = codes.flatMap((code) => {
+    const language = video?.audioLanguages.find((l) => l.code === code);
+    const track = language?.tracks.find((t) => t.preset === options.preset);
+    return track ? [track] : [];
+  });
+  if (!codes.length || tracks.length !== codes.length) return plain;
+  const [first] = tracks;
+  if (audio) return { ...plain, bytes: first.bytes, audio: first.audio, ext: first.ext ?? pick.ext };
+  const only = pick.videoOnly;
+  if (!only) return plain;
+  const sizes = [only.bytes, ...tracks.map((t) => t.bytes)];
+  return {
+    ...pick,
+    height: only.height,
+    video: only.video,
+    audio: first.audio,
+    bytes: sizes.includes(null) ? null : sizes.reduce<number>((sum, b) => sum + (b ?? 0), 0),
+    ext: options.preset === "compatible" ? "mp4" : "mkv",
+    tracks: tracks.length,
+  };
 }
 
 /** About what share of the file a time range keeps: 1 without one. */
@@ -88,6 +137,9 @@ export function formatSummary(options: DownloadOptions, video: VideoInfo | null)
   if (options.preset === "best" && options.videoCodec) {
     parts.push(codecName(pick?.video?.codec ?? options.videoCodec));
   }
+  const tracks = audioTracksFor(options, video);
+  if (tracks.length > 1) parts.push(`${tracks.length} audio languages`);
+  else if (tracks.length) parts.push(`${audioLanguageName(tracks[0])} audio`);
   if (options.trim) parts.push(trimText(options.trim));
   const size = sizeText(pick, trimShare(options.trim, video?.duration));
   if (size) parts.push(size);

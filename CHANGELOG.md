@@ -8,6 +8,11 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ### Added
 
+- **Choose the audio language of dubbed videos.** A video with dubbed audio
+  tracks gets an **Audio** menu beside the resolution: its original language,
+  another, or all of them in one file, the one you prefer playing first. The
+  language you pick is remembered, and used for later videos and playlists
+  wherever a video has it. The size estimate follows the choice.
 - **Choose the video codec for Best quality.** More options has **Video
   codec**: Any, AV1, VP9 or H.264, for a TV or player that can't play the
   codec a video comes in by default. It lists the codecs the video has, and how

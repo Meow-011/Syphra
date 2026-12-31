@@ -47,6 +47,8 @@ flowchart LR
    details and so on. `ytdlp/estimate.rs` works out which formats yt-dlp will
    pick for each choice, ranking them as yt-dlp does (in the order the site
    gives first), and so each download's size and what the file will contain.
+   For a dubbed video it also works out each audio language's track, which the
+   window adds to the video-only format a language comes with.
    On YouTube, the channel's picture and badge are read
    from the channel's own page, without cookies (`ytdlp/channel.rs`).
 2. **Queuing.** Pressing Download sends the request and the chosen options. The
