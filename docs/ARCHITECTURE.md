@@ -25,7 +25,7 @@ flowchart LR
   YT --> FF["FFmpeg"]
   YT --> DN["Deno"]
   Core -. "tool installs" .-> GH["GitHub releases"]
-  BR["Browser"] -. "syphra:// links" .-> Shell
+  BR["Browser<br/>add-on, bookmarklet"] -. "syphra:// links" .-> Shell
 ```
 
 - **`crates/syphra-core`** is the engine, and knows nothing about the window:
@@ -36,7 +36,8 @@ flowchart LR
   state, logging, and everything that touches the operating system, such as the
   taskbar, notifications, the tray icon, keeping the computer awake, the
   clipboard, file dialogs, dragging files out of the window, and links sent
-  from the browser (`syphra://`).
+  from the browser (`syphra://`, by the Firefox add-on in `extension/firefox`
+  or a bookmarklet).
 - **`src`** is the interface, in Svelte 5 with TypeScript. It holds no
   privileges of its own: it asks the shell for everything through typed
   commands, and receives job updates through a single channel (links from the
@@ -228,11 +229,15 @@ src/                      The interface (Svelte 5)
   lib/messages.ts           Text on screen: format names, states, error explanations
   lib/format.ts             Numbers, sizes, times and dates
   lib/platform.ts           The shortcut key (⌘ or Ctrl), tray names, copying text
+  lib/bookmarklet.ts        The bookmarklet that sends a page from any browser (Settings › General)
   lib/window-input.ts       Shortcuts, wheel zoom, right-click menus, pasting anywhere in the window
   lib/menu.ts, jobmenu.ts   Parts shared by all menus, and the menu of a queue row
   lib/components/           The parts of the interface (one file per Settings tab)
   lib/bindings/             TypeScript types generated from Rust (never edit by hand)
   scenarios/                Tests of the whole window, with test/fake-backend.ts playing the Rust side
+extension/                Send to Syphra, the Firefox add-on (README.md there)
+  firefox/                  The add-on: a toolbar button and right-click items that send syphra:// links
+  test/                     Its tests, run by npm test with the window's unit tests
 scripts/fetch-deps.ps1    Installs the tools from the command line (an option for development on Windows)
 .github/workflows/        CI, and installers built for each system
 ```

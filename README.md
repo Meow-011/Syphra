@@ -39,6 +39,7 @@ sets up yt-dlp, FFmpeg and Deno for you. No account, no ads and no tracking.
 
 ### 🔗 See what you'll get first
 - Paste a link anywhere in the window, drag it in from your browser, or drop a whole list of links at once.
+- Or send the page you're on from your browser: the Send to Syphra add-on for Firefox, or a bookmarklet in any browser, puts it in the link box. Nothing downloads until you say so.
 - The thumbnail, channel, views, likes, chapters, subtitles and license (such as Creative Commons) show up before you download, along with the resolution, frame rate and codecs you'll get and roughly how big the file will be.
 - Says so when you've downloaded the video before, when it's already in the queue, or when the drive is short on space.
 - On YouTube, a graph shows the most replayed moments, and the scissors beside a chapter download just that part.

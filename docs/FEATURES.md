@@ -26,10 +26,10 @@ says where to click.
 
 ## Adding links
 
-- **Four ways in.** Type or paste into the link box, press **Paste**, press
-  Ctrl+V anywhere in the window (⌘V on a Mac), or drag a link in from the
-  browser's address bar or straight off a page. There's no need to click the box
-  first.
+- **Five ways in.** Type or paste into the link box, press **Paste**, press
+  Ctrl+V anywhere in the window (⌘V on a Mac), drag a link in from the
+  browser's address bar or straight off a page, or send it from the browser
+  (below). There's no need to click the box first.
 - **Several at once.** Paste or drop a list of links, and Syphra fetches them one
   after another and queues them in the format you choose. Links are picked out of
   whatever text you paste, so a list copied from a chat or a document works.
@@ -42,6 +42,15 @@ says where to click.
 - **Copied links** (on by default). When you come back to Syphra with a link on
   the clipboard, a bar offers to use it. Nothing is fetched until you choose to,
   only links are read from the clipboard, and nothing is stored or logged.
+- **From your browser.** The **Send to Syphra** add-on for Firefox puts a
+  button on the toolbar that sends the page you're on, and **Send page to
+  Syphra** and **Send link to Syphra** in the right-click menu. In Chrome, Edge
+  and other browsers, a bookmarklet from Settings › General sends the page.
+  The link goes into the link box, starting Syphra if it isn't running, and
+  nothing is fetched or downloaded until you choose to, even with Download
+  right away on: any web page can send Syphra a link, so Syphra never acts on
+  one by itself. See [Sending links from your
+  browser](USER_GUIDE.md#sending-links-from-your-browser).
 
 ## Before you download
 

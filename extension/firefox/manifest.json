@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Send to Syphra",
+  "version": "1.0.0",
+  "description": "Sends the page you're on, or a link on it, to the link box of Syphra, the desktop downloader. Nothing downloads until you start it in Syphra.",
+  "homepage_url": "https://github.com/Meow-011/Syphra",
+  "icons": {
+    "48": "icons/syphra-48.png",
+    "96": "icons/syphra-96.png"
+  },
+  "action": {
+    "default_title": "Send to Syphra",
+    "default_icon": {
+      "16": "icons/syphra-16.png",
+      "32": "icons/syphra-32.png"
+    },
+    "default_area": "navbar"
+  },
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "permissions": ["activeTab", "menus", "scripting"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "send-to-syphra@meow-011.github.io",
+      "strict_min_version": "142.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

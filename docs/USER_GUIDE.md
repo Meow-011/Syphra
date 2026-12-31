@@ -11,6 +11,7 @@ Mac, use ⌘ instead.
 - [1. Add a link](#1-add-a-link)
 - [2. Choose what you'll get](#2-choose-what-youll-get)
 - [3. Download](#3-download)
+- [Sending links from your browser](#sending-links-from-your-browser)
 - [Playlists](#playlists)
 - [Live streams and premieres](#live-streams-and-premieres)
 - [Following the queue](#following-the-queue)
@@ -42,6 +43,10 @@ fetches them one after another, and queues them in the format you choose.
 **A link you copied.** When you come back to Syphra with a link on the
 clipboard, a bar asks whether to use it. Nothing is fetched until you choose to.
 This can be turned off in Settings › General.
+
+**From your browser.** The Firefox add-on or the bookmarklet sends the page
+you're on to the link box, with no copying. See
+[Sending links from your browser](#sending-links-from-your-browser).
 
 **Skip the details.** With **Download right away** chosen in Settings › General,
 a pasted or dropped video goes straight to the queue in the format you used
@@ -88,6 +93,35 @@ saved and a short summary of the format, such as `MP4 · 1080p · ~296 MB`.
 The download joins the queue on the right, and the file is moved into your
 download folder once it's complete. The first time, Syphra asks you to confirm
 that you'll download only what you have the right to.
+
+## Sending links from your browser
+
+Instead of copying a link, send the page you're on, or a link on it, straight
+to Syphra's link box. Syphra starts if it isn't running. Nothing is fetched or
+downloaded until you press **Fetch**, even with **Download right away** on: any
+web page could send Syphra a link, so Syphra never acts on one by itself.
+
+**Firefox.** Install
+[Send to Syphra](https://addons.mozilla.org/firefox/addon/send-to-syphra/) from
+Firefox Add-ons. Its button on the toolbar sends the page you're on, and it
+adds **Send page to Syphra** and **Send link to Syphra** to the menu when you
+right-click a page or a link. On a page with a video player from another site,
+right-click inside the player to send that video's page.
+
+**Chrome, Edge and other browsers.** Use the bookmarklet. In Settings ›
+General, under **From your browser**, press **Copy** next to it. Then make a
+new bookmark (Ctrl+Shift+B shows the bookmarks bar), paste the copied text in
+as its address (URL), and name it Send to Syphra. Click it on a video's page
+to send that page. It works in Firefox too.
+
+The first time, the browser asks whether to open Syphra. For the add-on,
+Firefox asks whether it may open the link with Syphra, and you can always
+allow it. For the bookmarklet, browsers ask for each site, and can remember
+your answer for that site.
+
+Both need Syphra 1.4.0 or later, which registers itself for these links when
+it's installed. If nothing happens when you send one, install the latest
+Syphra again.
 
 ## Playlists
 
@@ -222,6 +256,7 @@ Open Settings with the button in the top right corner, or Ctrl+, (comma).
 | **Download folder** | Where finished files are saved | Your Downloads folder |
 | **File names** | "Title [ID]", "Title" or "Channel - Title" | Title [ID] |
 | **When you paste or drop a link** | Show details first, or Download right away | Show details first |
+| **From your browser** | The Firefox add-on's page, and the bookmarklet to copy for other browsers. See [Sending links from your browser](#sending-links-from-your-browser) | |
 | **Simultaneous downloads** | 1, 2 or 3 at a time. Too many at once can bring on YouTube's bot checks | 2 |
 | **Pieces fetched at once** | 1, 2, 4 or 8 pieces of a streamed video at a time | 1 |
 | **Limit the speed of each download** | A cap in MB/s for each download | Off |

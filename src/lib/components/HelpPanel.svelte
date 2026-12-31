@@ -63,6 +63,11 @@
         or dropped video goes straight to the queue in the format you used last.
       </li>
       <li>
+        <strong>From your browser:</strong> the Send to Syphra add-on for Firefox, or a bookmarklet in any browser,
+        puts the page you're on in the link box, ready to fetch. Both are in
+        <button type="button" class="text-link" onclick={() => ui.openSettings("general")}>General</button>.
+      </li>
+      <li>
         <strong>Playlists:</strong> choose which videos to download. Shift-click selects a range. They can go into a
         folder named after the playlist, numbered in playlist order.
       </li>

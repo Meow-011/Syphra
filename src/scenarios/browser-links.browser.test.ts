@@ -1,9 +1,10 @@
 // The whole window, with Rust played by the fake backend (src/test/fake-backend.ts).
 import "../app.css";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import App from "../App.svelte";
+import { BOOKMARKLET } from "../lib/bookmarklet";
 import { FakeBackend, settings, video } from "../test/fake-backend";
 
 const LINK = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
@@ -67,4 +68,29 @@ test("a link from the browser waits while links are queued, then goes in the box
   // The list was queued as asked; the browser's link only waits in the box.
   expect(backend.sent("enqueue_downloads")).toHaveLength(2);
   expect(backend.sent("fetch_info").map((a) => a.url)).toEqual(["https://example.org/1", "https://example.org/2"]);
+});
+
+test("Settings tells how to send links from the browser: the add-on's page, and a bookmarklet to copy", async () => {
+  const backend = new FakeBackend();
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await page.viewport(1360, 860);
+  const screen = await render(App);
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  await expect.element(dialog.getByRole("heading", { name: "From your browser" })).toBeVisible();
+  /** The row a label starts: its button is the row's own. */
+  const row = async (label: string) =>
+    page.elementLocator((await dialog.getByText(label, { exact: true }).findElement()).parentElement!);
+
+  // The add-on's page opens in the browser, at the address Rust keeps.
+  await userEvent.click((await row("Firefox add-on")).getByRole("button", { name: "Open" }));
+  expect(backend.sent("open_firefox_addon")).toHaveLength(1);
+
+  // The bookmarklet is shown, and copied as it is.
+  const bookmarklet = await row("Bookmarklet");
+  await expect.element(bookmarklet.getByText(BOOKMARKLET)).toBeVisible();
+  await userEvent.click(bookmarklet.getByRole("button", { name: "Copy" }));
+  expect(copy).toHaveBeenCalledWith(BOOKMARKLET);
+  await expect.element(bookmarklet.getByRole("button", { name: "Copied" })).toBeVisible();
+  copy.mockRestore();
 });

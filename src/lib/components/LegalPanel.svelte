@@ -89,6 +89,11 @@
         “Suggest copied links” is on. Only links are taken from it, and nothing is stored or logged.
       </li>
       <li>
+        <strong>Links from your browser</strong> come only when you send one with the Send to Syphra add-on or the
+        bookmarklet. The page's address goes into the link box and nowhere else, and it isn't looked up, kept or
+        logged unless you fetch or download it. The add-on itself collects nothing.
+      </li>
+      <li>
         <strong>Report a problem</strong>, in Help, opens GitHub's bug report form in your browser. To fill it in, the
         versions of Syphra and yt-dlp and your system's name and version go to GitHub in the form's address. Nothing
         else does, and nothing is reported unless you submit the form.

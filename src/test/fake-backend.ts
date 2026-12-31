@@ -600,6 +600,7 @@ export class FakeBackend {
     open_repository: () => null,
     open_releases_page: () => null,
     open_sponsor_page: () => null,
+    open_firefox_addon: () => null,
     open_bug_report: () => null,
   };
 }

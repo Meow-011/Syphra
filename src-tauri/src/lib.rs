@@ -173,6 +173,7 @@ macro_rules! window_commands {
             commands::system::open_repository,
             commands::system::open_releases_page,
             commands::system::open_sponsor_page,
+            commands::system::open_firefox_addon,
             commands::system::open_bug_report,
         ]
     };

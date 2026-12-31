@@ -131,6 +131,8 @@ export const api = {
   openReleasesPage: () => call<void>("open_releases_page"),
   /** The developer's GitHub Sponsors page, in the default browser. */
   openSponsorPage: () => call<void>("open_sponsor_page"),
+  /** Send to Syphra, the Firefox add-on, on Firefox Add-ons, in the default browser. */
+  openFirefoxAddon: () => call<void>("open_firefox_addon"),
   /** GitHub's bug report form, with the versions and the system filled in, in the default browser. */
   openBugReport: (ytDlpVersion: string | null) => call<void>("open_bug_report", { ytDlpVersion }),
 };

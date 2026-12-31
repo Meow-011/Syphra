@@ -3,7 +3,8 @@ import { defineConfig, mergeConfig } from "vitest/config";
 import viteConfig from "./vite.config";
 
 // Two kinds of tests, both run by `npm test`:
-// - unit: `*.test.ts`, plain TypeScript in Node.
+// - unit: `*.test.ts`, plain TypeScript in Node, and the Firefox add-on's
+//   `extension/**/*.test.js`.
 // - browser: `*.browser.test.ts`, components rendered in headless Chromium and
 //   driven through Playwright. Its clicks and keys are real input events, the
 //   kind a person makes, so they catch what scripted `el.click()` calls miss
@@ -23,7 +24,7 @@ export default mergeConfig(
           extends: true,
           test: {
             name: "unit",
-            include: ["src/**/*.test.ts"],
+            include: ["src/**/*.test.ts", "extension/**/*.test.js"],
             exclude: ["src/**/*.browser.test.ts"],
             environment: "node",
           },

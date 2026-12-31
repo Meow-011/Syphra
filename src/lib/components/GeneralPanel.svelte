@@ -1,9 +1,11 @@
 <script lang="ts">
   // Settings › General: where downloads go and how files are named, what a new link
-  // does, how many run at once and how, the speed limit, closing the window,
-  // notifications, the clipboard, startup and zoom.
+  // does, sending links from the browser, how many run at once and how, the speed
+  // limit, closing the window, notifications, the clipboard, startup and zoom.
+  import { api } from "../api";
   import type { FileNameStyle } from "../bindings/FileNameStyle";
   import type { Settings } from "../bindings/Settings";
+  import { BOOKMARKLET } from "../bookmarklet";
   import { modKey, shortcut, trayName } from "../platform";
   import { settings } from "../settings.svelte";
   import { roving } from "../roving";
@@ -59,6 +61,18 @@
     const kib = Math.min(MAX_LIMIT, Math.max(MIN_LIMIT, Math.round(mb * KIB_PER_MB)));
     limitText = mbText(kib);
     void settings.update((d) => (d.speedLimit = kib));
+  }
+
+  let copied = $state(false);
+
+  async function copyBookmarklet() {
+    try {
+      await navigator.clipboard.writeText(BOOKMARKLET);
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    } catch {
+      // Clipboard unavailable: the bookmarklet is still selectable.
+    }
   }
 
   function toggle(
@@ -136,6 +150,39 @@
         {:else}
           The video's details and formats open first, and you press Download when you're ready.
         {/if}
+      </p>
+    </section>
+
+    <section>
+      <h3>From your browser</h3>
+      <p class="hint">
+        Send the page you're on in your browser to the link box. Nothing is looked up or downloaded until you say so,
+        even with “Download right away” on. The first time, your browser asks whether to open Syphra.
+      </p>
+      <div class="path-row">
+        <span class="label-col">Firefox add-on</span>
+        <span class="path selectable"><span dir="ltr">addons.mozilla.org/firefox/addon/send-to-syphra</span></span>
+        <button
+          type="button"
+          class="btn btn-xs"
+          onclick={() => attempt(() => api.openFirefoxAddon())}
+          title="Opens in your browser"
+        >
+          <Icon name="external" size={14} /> Open
+        </button>
+      </div>
+      <div class="path-row">
+        <span class="label-col">Bookmarklet</span>
+        <span class="path selectable start"><span dir="ltr">{BOOKMARKLET}</span></span>
+        <button type="button" class="btn btn-xs" onclick={copyBookmarklet}>
+          <Icon name={copied ? "check" : "copy"} size={14} />
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <p class="hint">
+        The add-on puts a button on Firefox's toolbar, and “Send page to Syphra” and “Send link to Syphra” in the menu
+        when you right-click a page or a link. In Chrome, Edge and other browsers, make a new bookmark, paste the
+        bookmarklet in as its address, and click it on a video's page.
       </p>
     </section>
 
@@ -325,5 +372,10 @@
   .zoom {
     width: 120px;
     height: 36px;
+  }
+
+  /* The bookmarklet reads from its start, unlike a folder. */
+  .path.start {
+    direction: ltr;
   }
 </style>

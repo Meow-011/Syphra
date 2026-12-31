@@ -54,5 +54,6 @@ export type Commands = {
   open_repository: never;
   open_releases_page: never;
   open_sponsor_page: never;
+  open_firefox_addon: never;
   open_bug_report: "ytDlpVersion";
 };

@@ -33,7 +33,8 @@ problem.
 
 In scope: the Syphra app, meaning the window, the Tauri shell and the
 `syphra-core` engine, how it installs and runs its tools, and how it handles
-links, files, cookies and proxy credentials.
+links, files, cookies and proxy credentials, and the Send to Syphra add-on for
+Firefox (`extension/firefox`).
 
 Out of scope: problems in yt-dlp, FFmpeg or Deno themselves, which belong with
 those projects, and the behavior of the sites Syphra downloads from.
@@ -75,6 +76,11 @@ technical protection, and it never will.
 - **Links can't become commands.** yt-dlp is started with an argument list, never
   through a shell, always with `--ignore-config`, and with the link after `--`.
   Links that start with `-` are refused.
+- **Web pages can't start downloads.** Any web page can open a `syphra://`
+  link, which the browser add-on and the bookmarklet use to send links. Syphra
+  takes only a web link from one, checked like a typed link, and only puts it in
+  the link box: nothing is looked up or downloaded until you ask, whatever the
+  settings say. The link itself isn't logged.
 - **Tools from official sources only.** yt-dlp, FFmpeg and Deno come from their
   projects' GitHub releases over HTTPS, are checked with SHA-256 before they're
   installed, and are installed all or nothing, so a failed update can't leave a
@@ -128,6 +134,10 @@ address. There is no Syphra server: nothing is ever sent to the developers.
 The clipboard is read only when you press **Paste**, or when you come back to
 Syphra while "Suggest copied links" is on. Only links are taken from it, and
 nothing is stored or logged.
+
+A link from your browser comes only when you send one with the add-on or the
+bookmarklet. The add-on can't see a page until you use it on that page, keeps
+nothing and collects nothing.
 
 To remove everything Syphra keeps, delete its folders, listed in
 [Where Syphra keeps its files](docs/INSTALL.md#where-syphra-keeps-its-files).

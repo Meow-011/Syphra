@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ### Added
 
+- **Send links from your browser.** The new **Send to Syphra** add-on for
+  Firefox puts a button on the toolbar and items in the right-click menu, and
+  a bookmarklet in Settings › General does the same for the page you're on in
+  Chrome, Edge and other browsers. The page or link goes into Syphra's link
+  box, starting Syphra if it isn't running, and nothing is fetched or
+  downloaded until you choose to. For this, the installers register Syphra
+  for `syphra://` links.
 - **Choose the audio language of dubbed videos.** A video with dubbed audio
   tracks gets an **Audio** menu beside the resolution: its original language,
   another, or all of them in one file, the one you prefer playing first. The

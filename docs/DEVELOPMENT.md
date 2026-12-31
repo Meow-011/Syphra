@@ -13,6 +13,8 @@ code is organized is in [Architecture](ARCHITECTURE.md).
 - [Trying the engine without the window](#trying-the-engine-without-the-window)
 - [Interface tests](#interface-tests)
 - [Keeping test data apart](#keeping-test-data-apart)
+- [Trying syphra:// links](#trying-syphra-links)
+- [The Firefox add-on](#the-firefox-add-on)
 - [Working from a OneDrive folder](#working-from-a-onedrive-folder)
 - [CI](#ci)
 - [Releases](#releases)
@@ -159,12 +161,25 @@ Start-Process "syphra://add?url=https%3A%2F%2Fexample.org%2Fvideo"   # try a lin
 Remove-Item $key -Recurse                                             # when done
 ```
 
-A link opened from that shell passes its `SYPHRA_DATA_DIR` on to Syphra. If an
+A link opened from that shell passes its `SYPHRA_DATA_DIR` on to Syphra. One
+from Firefox doesn't: Firefox opens apps through Windows Explorer, which passes
+on none of Firefox's environment, so your build would start with your real data
+folder. Start your build first, from that shell, so links go to it, or point the
+scheme at a script that sets `SYPHRA_DATA_DIR` and then starts the build. If an
 installed Syphra had registered the scheme, reinstalling it or its next update
 puts it back. On Linux, an AppImage registers the scheme itself each time it
 starts, and the deb and rpm packages when they're installed. On macOS, only a
 built app bundle gets links (the system reads the scheme from its Info.plist),
 so `npm run tauri dev` doesn't.
+
+## The Firefox add-on
+
+`extension/firefox` is Send to Syphra, the add-on that sends links to Syphra,
+and `npm test` runs its tests in `extension/test`. To try it, open
+`about:debugging` in Firefox, choose **This Firefox › Load Temporary Add-on…**
+and pick its `manifest.json`. [Its README](../extension/README.md) says how it
+hands links to Syphra, and how to lint it and build the file for
+addons.mozilla.org.
 
 ## Working from a OneDrive folder
 
