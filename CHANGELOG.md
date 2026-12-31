@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **What Best quality says you'll get matches the download on YouTube.**
+  For YouTube, yt-dlp puts the higher-bitrate "Premium" streams first and
+  downloads one when a video has it, but Syphra's estimate named another
+  stream at the same resolution: AV1 instead of VP9, and a smaller size. The
+  estimate now ranks formats in the order yt-dlp uses for each site.
+
 ## [1.3.1] - 2026-12-30
 
 This version fixes ways a download could be lost, or leave files behind,

@@ -44,8 +44,10 @@ flowchart LR
 1. **Fetching details.** The link goes to the shell, which runs yt-dlp with
    `-J` to get the video or playlist as JSON. `ytdlp/metadata.rs` reads it into
    what the window shows: formats, chapters, the most replayed graph, song
-   details and so on. `ytdlp/estimate.rs` works out each format's size and what
-   the file will contain. On YouTube, the channel's picture and badge are read
+   details and so on. `ytdlp/estimate.rs` works out which formats yt-dlp will
+   pick for each choice, ranking them as yt-dlp does (in the order the site
+   gives first), and so each download's size and what the file will contain.
+   On YouTube, the channel's picture and badge are read
    from the channel's own page, without cookies (`ytdlp/channel.rs`).
 2. **Queuing.** Pressing Download sends the request and the chosen options. The
    job is written to the database as queued **before** the window hears about

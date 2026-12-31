@@ -366,7 +366,8 @@ fn parse_video(v: &Value) -> VideoInfo {
     };
     let duration = v.get("duration").and_then(Value::as_f64);
     let parsed = estimate::parse_formats(v.get("formats"));
-    let picks = estimate::format_picks(&parsed, duration, &heights);
+    let site = estimate::site_order(v.get("_format_sort_fields"));
+    let picks = estimate::format_picks(&parsed, &site, duration, &heights);
     let (video_offers, audio_offers) = estimate::offers(&parsed);
 
     let id = text(v, "id").unwrap_or_default();

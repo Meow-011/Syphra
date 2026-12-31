@@ -1,8 +1,9 @@
 //! What each preset would download. For each preset and height cap this picks the
-//! formats yt-dlp would pick (the `-f` / `-S` arguments in `preset.rs`, then
-//! yt-dlp's own default sort order), describes their streams and adds up their
-//! sizes. Only an estimate: sites often report approximate sizes, and some report
-//! none, in which case the size is unknown. Also sums up the formats on offer.
+//! formats yt-dlp would pick (the `-f` / `-S` arguments in `preset.rs`, then the
+//! site's own sort order and yt-dlp's default one), describes their streams and
+//! adds up their sizes. Only an estimate: sites often report approximate sizes,
+//! and some report none, in which case the size is unknown. Also sums up the
+//! formats on offer.
 
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -139,6 +140,9 @@ pub(super) struct Format {
     language: Option<String>,
     preference: f64,
     language_preference: f64,
+    /// Where the stream comes from, as the site ranks it (YouTube ranks its
+    /// "Premium" streams first).
+    source_preference: f64,
     quality: f64,
     /// `filesize`, else `filesize_approx`: what yt-dlp sorts by.
     reported_size: Option<f64>,
@@ -189,6 +193,32 @@ impl Format {
             .map(|c| c.round())
             .filter(|c| *c >= 1.0 && *c <= 64.0)
             .map(|c| c as u32)
+    }
+
+    /// Its value for one sort field, as yt-dlp reads it (`None`: unknown).
+    fn value(&self, field: Field) -> Option<f64> {
+        let flag = |on: bool| Some(f64::from(u8::from(on)));
+        match field {
+            Field::HasVideo => flag(self.has_video),
+            Field::HasAudio => flag(self.has_audio),
+            Field::Preference => Some(self.preference),
+            Field::Language => Some(self.language_preference),
+            Field::Quality => Some(self.quality),
+            Field::Res => Some(f64::from(self.res)),
+            Field::Fps => self.fps,
+            Field::DynamicRange => self.hdr,
+            Field::Source => Some(self.source_preference),
+            Field::VideoCodec => self.vcodec,
+            Field::Channels => self.channels,
+            Field::AudioCodec => self.acodec,
+            Field::Size => self.reported_size,
+            // The first of them that is reported.
+            Field::Bitrate => self.tbr.filter(|n| *n > 0.0).or(self.vbr).or(self.abr),
+            Field::SampleRate => self.asr,
+            Field::Proto => Some(self.proto),
+            Field::VideoExt => Some(self.video_ext),
+            Field::AudioExt => Some(self.audio_ext),
+        }
     }
 }
 
@@ -441,6 +471,7 @@ fn parse_format(f: &Value) -> Option<Format> {
         language: language.map(str::to_owned),
         preference: num(f, "preference").unwrap_or(-1.0),
         language_preference: num(f, "language_preference").unwrap_or(-1.0),
+        source_preference: num(f, "source_preference").unwrap_or(-1.0),
         quality: num(f, "quality").unwrap_or(-1.0),
         reported_size: num(f, "filesize").or_else(|| num(f, "filesize_approx")),
         tbr: num(f, "tbr"),
@@ -470,50 +501,190 @@ fn rank(value: Option<f64>, limit: Option<f64>) -> [f64; 2] {
     }
 }
 
-/// The `-S` given to yt-dlp.
-#[derive(Debug, Clone, Copy)]
-struct Sort {
-    /// `vcodec:h264,ext:mp4:m4a,res:N,acodec:aac` (the compatible preset).
-    compatible: bool,
-    /// `res:N`.
-    max_res: Option<u32>,
+/// One of yt-dlp's sort fields (`-S`), those the estimate follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    /// `hasvid`
+    HasVideo,
+    /// `ie_pref`: the site's own preference.
+    Preference,
+    /// `lang`: the site's preference among audio languages.
+    Language,
+    Quality,
+    Res,
+    Fps,
+    /// `hdr`
+    DynamicRange,
+    /// `source`
+    Source,
+    VideoCodec,
+    Channels,
+    AudioCodec,
+    /// `size`: `filesize`, else `filesize_approx`.
+    Size,
+    /// `br`: `tbr`, else `vbr`, else `abr`.
+    Bitrate,
+    /// `asr`
+    SampleRate,
+    Proto,
+    /// `vext`
+    VideoExt,
+    /// `aext`
+    AudioExt,
+    /// `hasaud`
+    HasAudio,
 }
 
-fn sort_key(f: &Format, sort: Sort) -> Vec<f64> {
-    let res = Some(f64::from(f.res));
-    let mut fields = vec![
-        // yt-dlp always sorts by these first.
-        rank(Some(f64::from(u8::from(f.has_video))), None),
-        rank(Some(f.preference), None),
-    ];
-    if sort.compatible {
-        fields.extend([
-            rank(f.vcodec, Some(H264)),
-            rank(Some(f.video_ext), None),
-            rank(Some(f.audio_ext), None),
-            rank(res, sort.max_res.map(f64::from)),
-            rank(f.acodec, Some(AAC)),
-        ]);
-    } else if let Some(cap) = sort.max_res {
-        fields.push(rank(res, Some(f64::from(cap))));
+/// A sort field and its limit (`res:720`), in [`rank`]'s scale.
+#[derive(Debug, Clone, Copy)]
+struct SortField(Field, Option<f64>);
+
+/// What yt-dlp sorts by after the `-S` given and the site's own fields: its
+/// `FormatSorter.default`, but for `hidden`, `aud_or_vid` and `id`.
+const DEFAULT_ORDER: [SortField; 16] = [
+    SortField(Field::Language, None),
+    SortField(Field::Quality, None),
+    SortField(Field::Res, None),
+    SortField(Field::Fps, None),
+    SortField(Field::DynamicRange, Some(HDR12)),
+    SortField(Field::VideoCodec, None),
+    SortField(Field::Channels, None),
+    SortField(Field::AudioCodec, None),
+    SortField(Field::Size, None),
+    SortField(Field::Bitrate, None),
+    SortField(Field::SampleRate, None),
+    SortField(Field::Proto, None),
+    SortField(Field::VideoExt, None),
+    SortField(Field::AudioExt, None),
+    SortField(Field::HasAudio, None),
+    SortField(Field::Source, None),
+];
+
+/// The site's own sort fields (`_format_sort_fields` in `yt-dlp -J`), which come
+/// after the `-S` given and before yt-dlp's default order. YouTube's put the
+/// stream's source before its codec (its "Premium" streams first) and the audio
+/// language after the audio codec.
+#[derive(Debug, Clone, Default)]
+pub(super) struct SiteOrder(Vec<SortField>);
+
+/// The site's sort fields, from `_format_sort_fields`. Those the estimate doesn't
+/// follow are left out (as are reversed `+field` and closest `~field` ones).
+pub(super) fn site_order(fields: Option<&Value>) -> SiteOrder {
+    let fields = fields
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .flat_map(sort_fields)
+        .collect();
+    SiteOrder(fields)
+}
+
+/// The fields one `-S` entry ("res:720", "hdr:12", "codec:avc:m4a") stands for.
+fn sort_fields(entry: &str) -> Vec<SortField> {
+    let entry = entry.trim();
+    if entry.starts_with(['+', '~']) {
+        return Vec::new();
     }
-    // yt-dlp's default order.
-    fields.extend([
-        rank(Some(f.language_preference), None),
-        rank(Some(f.quality), None),
-        rank(res, None),
-        rank(f.fps, None),
-        rank(f.hdr, Some(HDR12)),
-        rank(f.vcodec, None),
-        rank(f.channels, None),
-        rank(f.acodec, None),
-        rank(f.reported_size, None),
-        rank(f.tbr, None),
-        rank(Some(f.proto), None),
-        rank(Some(f.video_ext), None),
-        rank(Some(f.audio_ext), None),
-    ]);
-    fields.into_iter().flatten().collect()
+    let (name, limit) = match entry.split_once(':') {
+        Some((name, limit)) => (name, Some(limit)),
+        None => (entry, None),
+    };
+    let plain = |field| vec![SortField(field, None)];
+    match name {
+        "hasvid" => plain(Field::HasVideo),
+        "hasaud" => plain(Field::HasAudio),
+        "ie_pref" => plain(Field::Preference),
+        "lang" => plain(Field::Language),
+        "quality" => plain(Field::Quality),
+        "res" | "height" | "width" => vec![SortField(
+            Field::Res,
+            limit.and_then(|l| l.parse::<f64>().ok()),
+        )],
+        "fps" => plain(Field::Fps),
+        "hdr" => vec![SortField(Field::DynamicRange, limit.map(hdr_rank))],
+        "source" => plain(Field::Source),
+        "vcodec" => vec![SortField(Field::VideoCodec, limit.map(vcodec_rank))],
+        "acodec" => vec![SortField(Field::AudioCodec, limit.map(acodec_rank))],
+        // Video, then audio: "codec:avc:m4a".
+        "codec" => {
+            let mut limits = limit.into_iter().flat_map(|l| l.split(':'));
+            let video = limits.next().map(vcodec_rank);
+            let audio = limits.next().map(acodec_rank);
+            vec![
+                SortField(Field::VideoCodec, video),
+                SortField(Field::AudioCodec, audio),
+            ]
+        }
+        // The extensions' order is fixed here; a limit makes no difference to the
+        // ones Syphra's presets give (the best of each).
+        "ext" => vec![
+            SortField(Field::VideoExt, None),
+            SortField(Field::AudioExt, None),
+        ],
+        "vext" => plain(Field::VideoExt),
+        "aext" => plain(Field::AudioExt),
+        "channels" => plain(Field::Channels),
+        "size" | "filesize" | "fs_approx" => plain(Field::Size),
+        "br" | "tbr" | "vbr" | "abr" => plain(Field::Bitrate),
+        "asr" => plain(Field::SampleRate),
+        "proto" => plain(Field::Proto),
+        _ => Vec::new(),
+    }
+}
+
+/// The order yt-dlp sorts formats in for one download.
+#[derive(Debug, Clone)]
+struct Sort(Vec<SortField>);
+
+impl Sort {
+    /// `hasvid` and `ie_pref` first (yt-dlp's priority fields), then `given` (the
+    /// preset's `-S`), the site's own fields and yt-dlp's default order. A field
+    /// counts where it first appears, so `res:720` given outranks the site's `res`.
+    fn new(given: &[SortField], site: &SiteOrder) -> Self {
+        let first = [
+            SortField(Field::HasVideo, None),
+            SortField(Field::Preference, None),
+        ];
+        let mut fields: Vec<SortField> = Vec::new();
+        for field in first
+            .iter()
+            .chain(given)
+            .chain(&site.0)
+            .chain(&DEFAULT_ORDER)
+        {
+            if !fields.iter().any(|seen| seen.0 == field.0) {
+                fields.push(*field);
+            }
+        }
+        Self(fields)
+    }
+
+    /// The `-S` `preset` gives yt-dlp under the height cap `cap` (preset.rs).
+    fn for_preset(preset: Preset, cap: Option<u32>, site: &SiteOrder) -> Self {
+        let given = match preset {
+            Preset::Compatible => vec![
+                SortField(Field::VideoCodec, Some(H264)),
+                SortField(Field::VideoExt, None),
+                SortField(Field::AudioExt, None),
+                SortField(Field::Res, Some(f64::from(compatible_height(cap)))),
+                SortField(Field::AudioCodec, Some(AAC)),
+            ],
+            Preset::Best => cap
+                .map(|h| SortField(Field::Res, Some(f64::from(h))))
+                .into_iter()
+                .collect(),
+            Preset::AudioOriginal | Preset::Mp3 => Vec::new(),
+        };
+        Self::new(&given, site)
+    }
+
+    fn key(&self, f: &Format) -> Vec<f64> {
+        self.0
+            .iter()
+            .flat_map(|&SortField(field, limit)| rank(f.value(field), limit))
+            .collect()
+    }
 }
 
 fn compare(a: &[f64], b: &[f64]) -> Ordering {
@@ -524,11 +695,15 @@ fn compare(a: &[f64], b: &[f64]) -> Ordering {
         .unwrap_or(Ordering::Equal)
 }
 
-fn best(formats: &[Format], sort: Sort, accept: impl Fn(&Format) -> bool) -> Option<&Format> {
+fn best<'a>(
+    formats: &'a [Format],
+    sort: &Sort,
+    accept: impl Fn(&Format) -> bool,
+) -> Option<&'a Format> {
     formats
         .iter()
         .filter(|f| accept(f))
-        .max_by(|a, b| compare(&sort_key(a, sort), &sort_key(b, sort)))
+        .max_by(|a, b| compare(&sort.key(a), &sort.key(b)))
 }
 
 fn audio_only(f: &Format) -> bool {
@@ -539,7 +714,7 @@ fn audio_only(f: &Format) -> bool {
 /// format; just the video when it already has sound; else the best single file.
 /// When every format lacks video, or every one lacks sound, `b` takes the best of
 /// them all (yt-dlp's rule for such "incomplete" format lists).
-fn video_and_audio(formats: &[Format], sort: Sort) -> Option<Vec<&Format>> {
+fn video_and_audio<'a>(formats: &'a [Format], sort: &Sort) -> Option<Vec<&'a Format>> {
     let video = best(formats, sort, |f| f.has_video);
     let audio = best(formats, sort, audio_only);
     Some(match (video, audio) {
@@ -593,7 +768,7 @@ fn video_pick(
 fn audio_pick(
     preset: Preset,
     formats: &[Format],
-    sort: Sort,
+    sort: &Sort,
     duration: Option<f64>,
 ) -> Option<FormatPick> {
     let any_audio = || best(formats, sort, audio_only);
@@ -641,9 +816,10 @@ fn audio_pick(
 }
 
 /// What every preset would download, for no cap and for each of `heights` and the
-/// standard caps. `formats` comes from [`parse_formats`].
+/// standard caps. `formats` comes from [`parse_formats`], `site` from [`site_order`].
 pub(super) fn format_picks(
     formats: &[Format],
+    site: &SiteOrder,
     duration: Option<f64>,
     heights: &[u32],
 ) -> Vec<FormatPick> {
@@ -662,27 +838,15 @@ pub(super) fn format_picks(
     let mut out = Vec::new();
     for preset in [Preset::Compatible, Preset::Best] {
         for &cap in &caps {
-            let sort = match preset {
-                Preset::Compatible => Sort {
-                    compatible: true,
-                    max_res: Some(compatible_height(cap)),
-                },
-                _ => Sort {
-                    compatible: false,
-                    max_res: cap,
-                },
-            };
-            if let Some(chosen) = video_and_audio(formats, sort) {
+            let sort = Sort::for_preset(preset, cap, site);
+            if let Some(chosen) = video_and_audio(formats, &sort) {
                 out.push(video_pick(preset, cap, &chosen, duration));
             }
         }
     }
-    let plain = Sort {
-        compatible: false,
-        max_res: None,
-    };
     for preset in [Preset::AudioOriginal, Preset::Mp3] {
-        out.extend(audio_pick(preset, formats, plain, duration));
+        let sort = Sort::for_preset(preset, None, site);
+        out.extend(audio_pick(preset, formats, &sort, duration));
     }
     out
 }
@@ -810,6 +974,16 @@ mod tests {
         ])
     }
 
+    /// What each preset would download of `formats`, sorted as by yt-dlp alone.
+    fn picks(formats: &Value, duration: Option<f64>, heights: &[u32]) -> Vec<FormatPick> {
+        format_picks(
+            &parse_formats(Some(formats)),
+            &SiteOrder::default(),
+            duration,
+            heights,
+        )
+    }
+
     fn find(list: &[FormatPick], preset: Preset, cap: Option<u32>) -> &FormatPick {
         list.iter()
             .find(|e| e.preset == preset && e.max_height == cap)
@@ -818,11 +992,7 @@ mod tests {
 
     #[test]
     fn mirrors_the_presets_format_choice() {
-        let list = format_picks(
-            &parse_formats(Some(&youtube())),
-            Some(600.0),
-            &[2160, 1080, 720, 360],
-        );
+        let list = picks(&youtube(), Some(600.0), &[2160, 1080, 720, 360]);
 
         // Compatible: H.264 + AAC, never above 1080p.
         let e = find(&list, Preset::Compatible, None);
@@ -863,12 +1033,56 @@ mod tests {
     }
 
     #[test]
-    fn describes_the_streams_and_the_file() {
-        let list = format_picks(
-            &parse_formats(Some(&youtube())),
-            Some(600.0),
-            &[2160, 1080, 720, 360],
+    fn follows_the_sites_own_order() {
+        let formats = serde_json::json!([
+            {"format_id":"399","ext":"mp4","vcodec":"av01.0.08M.08","acodec":"none","width":1920,"height":1080,"fps":24,"quality":9,"filesize":300_000_000,"protocol":"https"},
+            {"format_id":"616","ext":"mp4","vcodec":"vp09.00.40.08","acodec":"none","width":1920,"height":1080,"fps":24,"quality":9,"source_preference":99,"tbr":4800.0,"protocol":"m3u8_native"},
+            {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","quality":3,"language":"en","language_preference":10,"filesize":25_000_000,"protocol":"https"},
+            {"format_id":"251-1","ext":"webm","vcodec":"none","acodec":"opus","quality":3,"language":"ja","filesize":24_000_000,"protocol":"https"}
+        ]);
+        let parsed = parse_formats(Some(&formats));
+        // YouTube's own order: a stream's source before its codec (its "Premium"
+        // stream first), and the audio codec before the audio language.
+        let youtube = serde_json::json!([
+            "quality", "res", "fps", "hdr:12", "source", "vcodec", "channels", "acodec", "lang",
+            "proto"
+        ]);
+        let list = format_picks(&parsed, &site_order(Some(&youtube)), Some(1000.0), &[1080]);
+        let e = find(&list, Preset::Best, None);
+        assert_eq!(e.video.as_ref().unwrap().codec.as_deref(), Some("vp9"));
+        assert_eq!(e.audio.as_ref().unwrap().language.as_deref(), Some("ja"));
+        // The Premium stream reports no size: its bitrate for the length, and the audio.
+        assert_eq!(e.bytes, Some(4800.0 * 125.0 * 1000.0 + 24_000_000.0));
+
+        // yt-dlp's order alone: AV1 at the same size, and the audio language first.
+        let list = format_picks(&parsed, &SiteOrder::default(), Some(1000.0), &[1080]);
+        let e = find(&list, Preset::Best, None);
+        assert_eq!(e.video.as_ref().unwrap().codec.as_deref(), Some("av1"));
+        assert_eq!(e.audio.as_ref().unwrap().language.as_deref(), Some("en"));
+
+        // Entries it can't follow are left out: reversed, closest, the id, not text.
+        let order = site_order(Some(&serde_json::json!([
+            "+res",
+            "~fps",
+            "id",
+            3,
+            "codec:avc:m4a",
+            "res:720"
+        ])));
+        let fields: Vec<(Field, Option<f64>)> = order.0.iter().map(|f| (f.0, f.1)).collect();
+        assert_eq!(
+            fields,
+            [
+                (Field::VideoCodec, Some(H264)),
+                (Field::AudioCodec, Some(7.0)),
+                (Field::Res, Some(720.0)),
+            ]
         );
+    }
+
+    #[test]
+    fn describes_the_streams_and_the_file() {
+        let list = picks(&youtube(), Some(600.0), &[2160, 1080, 720, 360]);
 
         // Compatible at 1080p: H.264 video merged with AAC into MP4.
         let e = find(&list, Preset::Compatible, None);
@@ -913,7 +1127,7 @@ mod tests {
         let formats = serde_json::json!([
             {"format_id":"hd","ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":1280,"height":720,"tbr":2000.0,"abr":128.0}
         ]);
-        let list = format_picks(&parse_formats(Some(&formats)), Some(100.0), &[720]);
+        let list = picks(&formats, Some(100.0), &[720]);
         let e = find(&list, Preset::Compatible, None);
         assert_eq!((e.bytes, e.height), (Some(25_000_000.0), Some(720)));
         assert_eq!(
@@ -932,10 +1146,12 @@ mod tests {
             {"format_id":"0","ext":"mp4","vcodec":"avc1","acodec":"none","height":720},
             {"format_id":"1","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2"}
         ]);
-        let list = format_picks(&parse_formats(Some(&formats)), None, &[720]);
+        let list = picks(&formats, None, &[720]);
         assert!(!list.is_empty(), "the formats are still described");
         assert!(list.iter().all(|e| e.bytes.is_none()), "{list:?}");
-        assert!(format_picks(&parse_formats(None), Some(10.0), &[]).is_empty());
+        assert!(
+            format_picks(&parse_formats(None), &SiteOrder::default(), Some(10.0), &[]).is_empty()
+        );
     }
 
     #[test]
@@ -945,7 +1161,7 @@ mod tests {
             {"format_id":"mp3","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128.0,"filesize":4_000_000},
             {"format_id":"opus","ext":"opus","vcodec":"none","acodec":"opus","abr":64.0,"filesize":2_000_000}
         ]);
-        let list = format_picks(&parse_formats(Some(&formats)), Some(250.0), &[]);
+        let list = picks(&formats, Some(250.0), &[]);
         let e = find(&list, Preset::Best, None);
         assert_eq!((e.height, e.video.as_ref()), (None, None));
         assert_eq!(e.audio.as_ref().unwrap().codec.as_deref(), Some("opus"));
@@ -960,7 +1176,7 @@ mod tests {
         let mp3 = serde_json::json!([
             {"format_id":"mp3","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128.0,"filesize":4_000_000}
         ]);
-        let list = format_picks(&parse_formats(Some(&mp3)), Some(250.0), &[]);
+        let list = picks(&mp3, Some(250.0), &[]);
         assert_eq!(find(&list, Preset::Mp3, None).bytes, Some(4_000_000.0));
         assert_eq!(
             find(&list, Preset::AudioOriginal, None).ext.as_deref(),
