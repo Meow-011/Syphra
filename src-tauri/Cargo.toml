@@ -31,10 +31,13 @@ serde_json = "1.0"
 # tray-icon: the icon that stands in for the window while downloads finish in the background.
 tauri = { version = "2.13.1", features = ["tray-icon"] }
 # Rust-side only: the webview gets no permissions for these plugins.
+# deep-link: syphra:// links from the browser add-on and the bookmarklet (links.rs).
+tauri-plugin-deep-link = "2.6.3"
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-notification = "2.8.1"
 tauri-plugin-opener = "2.7.3"
-tauri-plugin-single-instance = "2.5.5"
+# deep-link: a link opening a second Syphra goes to the one running.
+tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
 # Syphra's own updates: the signed installer for this kind of install, checked
 # against the public key in tauri.conf.json before it runs. rustls only, like the
 # rest of Syphra; no zip (v1 update bundles aren't made).

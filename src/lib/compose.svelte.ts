@@ -87,6 +87,8 @@ class ComposeStore {
   #savedDefaults = "";
   /** "Download right away" is fetching and queueing; links that come meanwhile wait here. */
   #quickBusy = false;
+  /** A link from the browser that came while links were being queued. */
+  #browserLink: string | null = null;
   #quickLinks: string[] = [];
   /** The look for an earlier download of the fetched video, which "Download right away" waits for. */
   #previousCheck: Promise<void> = Promise.resolve();
@@ -360,6 +362,7 @@ class ComposeStore {
       }
     } finally {
       this.#quickBusy = false;
+      this.#takeBrowserLink();
       const left = this.#quickLinks.length;
       this.#quickLinks = [];
       if (left) {
@@ -482,6 +485,28 @@ class ComposeStore {
     else this.showNote("No links found in that text. Try copying the link from your browser's address bar.");
   }
 
+  /** A link sent from the browser (a syphra:// link, from the add-on or the
+   *  bookmarklet): into the link box, to fetch when the person chooses. Any web
+   *  page can send one, so it's never looked up or downloaded by itself. */
+  receiveLink(link: string): void {
+    if (batch.running || this.#quickBusy) {
+      // The link box is busy with those: this one waits for them.
+      this.#browserLink = link;
+      this.showNote("Link from your browser. It goes in the link box once these links are queued.");
+      return;
+    }
+    this.url = link;
+    this.suggestion = null;
+    this.focusLink();
+    this.showNote("Link from your browser. Press Fetch to see its details.");
+  }
+
+  #takeBrowserLink(): void {
+    const link = this.#browserLink;
+    this.#browserLink = null;
+    if (link) this.receiveLink(link);
+  }
+
   /** The Paste button. */
   async pasteFromClipboard(): Promise<void> {
     let links: string[];
@@ -535,7 +560,7 @@ class ComposeStore {
     if (this.blockReason || !this.options) return;
     const options = $state.snapshot(this.options) as DownloadOptions;
     if (batch.active) {
-      void batch.start(options, settings.destDir);
+      void batch.start(options, settings.destDir).then(() => this.#takeBrowserLink());
       return;
     }
     if (!this.info) return;

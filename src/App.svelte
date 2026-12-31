@@ -3,7 +3,7 @@
   // the dialogs. What the link column does lives in lib/compose.svelte.ts; the
   // window's keys, wheel, right-click and paste in lib/window-input.ts.
   import { onMount, tick } from "svelte";
-  import { toSyphraError } from "./lib/api";
+  import { api, toSyphraError } from "./lib/api";
   import { app } from "./lib/app.svelte";
   import ConsentDialog from "./lib/components/ConsentDialog.svelte";
   import ContextMenu from "./lib/components/ContextMenu.svelte";
@@ -40,6 +40,8 @@
         await tick();
         compose.input?.focus();
         void compose.suggestFromClipboard();
+        // From the browser: one that started Syphra comes at once.
+        void api.subscribeLinks((link) => compose.receiveLink(link)).catch(() => {});
       }
       await tools.refresh();
       if (settings.value?.checkUpdatesOnStart) {

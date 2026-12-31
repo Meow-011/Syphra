@@ -71,6 +71,11 @@ export const api = {
   extractLinks: (text: string) => call<string[]>("extract_links", { text }),
   /** The links in the clipboard; nothing else of it is returned. */
   clipboardLinks: () => call<string[]>("clipboard_links"),
+  /** Links sent from the browser (syphra://), checked as the link box checks one.
+   *  One that came before goes to `onLink` at once; calling again (after a
+   *  reload) replaces the previous channel. */
+  subscribeLinks: (onLink: (link: string) => void) =>
+    call<void>("subscribe_links", { channel: new Channel<string>(onLink) }),
 
   /** Live job updates; calling again (after a reload) replaces the previous channel. */
   subscribeJobs: (onUpdate: (update: JobUpdate) => void) =>

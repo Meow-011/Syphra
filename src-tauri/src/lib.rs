@@ -8,6 +8,7 @@ mod awake;
 mod commands;
 mod desktop;
 mod images;
+mod links;
 mod logging;
 mod report;
 mod secrets;
@@ -167,6 +168,7 @@ macro_rules! window_commands {
             commands::system::folder_space,
             commands::system::check_recording_place,
             commands::system::open_folder,
+            commands::system::subscribe_links,
             commands::system::open_github,
             commands::system::open_repository,
             commands::system::open_releases_page,
@@ -180,9 +182,12 @@ pub fn run() {
     let builder = tauri::Builder::default()
         // Registered first. A second launch focuses the running window instead:
         // two instances would share one queue and sweep each other's job folders.
+        // A syphra:// link it was started with goes to the deep-link plugin first.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             desktop::show_main_window(app);
         }))
+        // syphra:// links from the browser (links.rs).
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         // Rust-side only (update.rs): the webview gets no updater permissions.
@@ -194,6 +199,7 @@ pub fn run() {
             let (data_dir, log_dir) = data_dirs(app)?;
             app.manage(logging::init(&log_dir));
             tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %data_dir.display(), "Syphra starting");
+            links::listen(app.handle());
             // Windows: live recordings end with Ctrl+C sent by a copy of Syphra
             // (main.rs).
             match std::env::current_exe() {

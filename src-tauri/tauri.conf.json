@@ -77,6 +77,11 @@
     }
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["syphra"]
+      }
+    },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGRjBCMjNCODYzMUFFQTgKUldTb3JqR0dPN0x3ZnhMVWxRMENraWduZms4WFZ5czlqSUQzWUdHWjBsQjhWNjV4QXU2aWRDR1QK",
       "endpoints": ["https://github.com/Meow-011/Syphra/releases/latest/download/latest.json"],

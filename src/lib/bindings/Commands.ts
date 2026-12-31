@@ -49,6 +49,7 @@ export type Commands = {
   folder_space: "path";
   check_recording_place: "path";
   open_folder: "path";
+  subscribe_links: "channel";
   open_github: never;
   open_repository: never;
   open_releases_page: never;

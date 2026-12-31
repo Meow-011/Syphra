@@ -141,6 +141,31 @@ $env:SYPHRA_DATA_DIR = "$env:TEMP\syphra-test"; npm run tauri dev   # PowerShell
 SYPHRA_DATA_DIR=/tmp/syphra-test npm run tauri dev                  # macOS and Linux
 ```
 
+## Trying syphra:// links
+
+The installers register `syphra://` links (`plugins.deep-link` in
+tauri.conf.json), and `src-tauri/src/links.rs` takes them. A build of your own
+isn't registered. On Windows, point the scheme at it by hand, and take it away
+when you're done:
+
+```powershell
+$exe = "<your target folder>\debug\syphra.exe"
+$key = "HKCU:\Software\Classes\syphra"
+New-Item "$key\shell\open\command" -Force | Out-Null
+Set-ItemProperty $key "(default)" "URL:com.syphra.desktop protocol"
+Set-ItemProperty $key "URL Protocol" ""
+Set-ItemProperty "$key\shell\open\command" "(default)" "`"$exe`" `"%1`""
+Start-Process "syphra://add?url=https%3A%2F%2Fexample.org%2Fvideo"   # try a link
+Remove-Item $key -Recurse                                             # when done
+```
+
+A link opened from that shell passes its `SYPHRA_DATA_DIR` on to Syphra. If an
+installed Syphra had registered the scheme, reinstalling it or its next update
+puts it back. On Linux, an AppImage registers the scheme itself each time it
+starts, and the deb and rpm packages when they're installed. On macOS, only a
+built app bundle gets links (the system reads the scheme from its Info.plist),
+so `npm run tauri dev` doesn't.
+
 ## Working from a OneDrive folder
 
 A Rust build writes several gigabytes, and OneDrive syncing that folder slows

@@ -1,7 +1,8 @@
 // A stand-in for Syphra's Rust side, for the scenario tests (src/scenarios): the
 // whole window runs in the test browser, and Tauri's mockIPC answers each command
 // from memory, the way the app's commands do. Job updates go out through the
-// channel the page gives subscribe_jobs, as Rust sends them. Nothing touches real
+// channel the page gives subscribe_jobs, as Rust sends them, and links from the
+// browser through the one it gives subscribe_links. Nothing touches real
 // files, the network or the clipboard.
 //
 // What Rust would decide by itself later (a running download stopping, a stream
@@ -301,6 +302,8 @@ export class FakeBackend {
   readonly answers: Partial<Answers> = {};
   #channel: { id: number } | null = null;
   #index = 0;
+  #links: { id: number } | null = null;
+  #linkIndex = 0;
   #trash: JobView[] = [];
   /** Jobs whose folder holds a finished download not moved into its folder yet. */
   #keptOnDisk = new Set<string>();
@@ -328,6 +331,14 @@ export class FakeBackend {
     if (!this.#channel) throw new Error("the page hasn't subscribed to job updates");
     const internals = (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
     internals.runCallback(this.#channel.id, { message: structuredClone(update), index: this.#index++ });
+  }
+
+  /** A link sent from the browser (syphra://), as Rust passes it on once it's
+   *  checked: the page has to be listening. */
+  sendLink(link: string): void {
+    if (!this.#links) throw new Error("the page isn't listening for links from the browser");
+    const internals = (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+    internals.runCallback(this.#links.id, { message: link, index: this.#linkIndex++ });
   }
 
   /** The job's folder now holds a finished download not moved into its folder
@@ -488,6 +499,11 @@ export class FakeBackend {
       return null;
     },
     list_jobs: (args) => this.listJobs(args.query as JobQuery),
+    subscribe_links: (args) => {
+      this.#links = args.channel as { id: number };
+      this.#linkIndex = 0;
+      return null;
+    },
     fetch_info: (args): FetchResponse => {
       const url = String(args.url);
       return { probeId: "probe-1", usedCookies: false, result: { kind: "video", data: video(url) } };

@@ -25,6 +25,7 @@ flowchart LR
   YT --> FF["FFmpeg"]
   YT --> DN["Deno"]
   Core -. "tool installs" .-> GH["GitHub releases"]
+  BR["Browser"] -. "syphra:// links" .-> Shell
 ```
 
 - **`crates/syphra-core`** is the engine, and knows nothing about the window:
@@ -34,10 +35,12 @@ flowchart LR
 - **`src-tauri`** is the desktop shell: the commands the window calls, the shared
   state, logging, and everything that touches the operating system, such as the
   taskbar, notifications, the tray icon, keeping the computer awake, the
-  clipboard, file dialogs, and dragging files out of the window.
+  clipboard, file dialogs, dragging files out of the window, and links sent
+  from the browser (`syphra://`).
 - **`src`** is the interface, in Svelte 5 with TypeScript. It holds no
   privileges of its own: it asks the shell for everything through typed
-  commands, and receives job updates through a single channel.
+  commands, and receives job updates through a single channel (links from the
+  browser through another).
 
 ## How a download runs
 
@@ -107,6 +110,9 @@ yet.
   file on the computer can change what runs, the link always comes after `--`,
   and links that start with `-` are refused, so a link can't smuggle in an option
   such as `--exec`.
+- **A web page can't start anything.** Any page can open a `syphra://` link, so
+  one only puts a web link, checked like a typed one, in the link box. Nothing
+  is looked up or downloaded until the person asks, whatever the settings say.
 - **Ask the site as little as possible.** The details fetched for the window are
   reused for the download, which halves the requests to YouTube, helps with its
   bot checks and starts the download sooner.
@@ -207,6 +213,7 @@ src-tauri/                The Tauri shell
   src/tray.rs               The tray icon while finishing in the background, and quitting when the queue is done
   src/awake.rs              Keeping the computer awake while downloads run
   src/update.rs             Syphra updating itself: finding, downloading and checking the signed update file, then installing it
+  src/links.rs              syphra:// links from the browser: checked, then put in the link box (never fetched or downloaded by themselves)
   src/report.rs             The system's name and version, for Report a problem
   capabilities/             The window's permissions (core:default only)
 src/                      The interface (Svelte 5)

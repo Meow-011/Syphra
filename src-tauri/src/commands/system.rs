@@ -1,5 +1,6 @@
 //! Native dialogs, the file manager, the default player, dragging a finished
-//! download out of the window, free space, and the browser.
+//! download out of the window, free space, and the browser: pages opened in it,
+//! and links sent from it.
 
 use std::{
     path::{Path, PathBuf},
@@ -8,12 +9,12 @@ use std::{
 };
 
 use syphra_core::{ErrorCode, JobStatus, SyphraError, fsutil, job};
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow, ipc::Channel};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tokio::sync::oneshot;
 
 use super::{CmdResult, internal, open_in_browser, run_blocking};
-use crate::state::AppState;
+use crate::{links::Inbox, state::AppState};
 
 /// The author's GitHub page. Like a download's own page, it opens in the browser.
 const GITHUB_PAGE: &str = "https://github.com/Meow-011";
@@ -279,6 +280,15 @@ pub async fn open_releases_page() -> CmdResult<()> {
 #[tauri::command]
 pub async fn open_sponsor_page() -> CmdResult<()> {
     open_in_browser(SPONSOR_PAGE.to_owned()).await
+}
+
+/// Links sent from the browser (`syphra://`, links.rs) go to `channel`, one
+/// window's; a reload replaces it. The link that came first, before the window
+/// listened, goes there at once.
+#[tauri::command]
+pub async fn subscribe_links(state: State<'_, Inbox>, channel: Channel<String>) -> CmdResult<()> {
+    state.subscribe(channel);
+    Ok(())
 }
 
 /// Open GitHub's bug report form, filled in with Syphra's version, yt-dlp's (as
