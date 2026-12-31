@@ -127,8 +127,8 @@ Fetching runs in the background, so the window stays usable while it works.
   for H.264 gets the largest H.264 there is under your resolution, even when a
   larger AV1 exists. A video without the codec chosen comes in the next best
   one, and the line saying what you'll get names the codec you'll really get.
-  Under the choice, Syphra lists the codecs the video has and the largest size
-  of each.
+  Under the choice, Syphra lists the codecs the video has and the highest
+  resolution of each.
 - **Sponsored segments (YouTube).** Sponsor reads, self-promotion and reminders to
   subscribe, as marked by SponsorBlock's viewers. **Keep** them (the default),
   **Mark as chapters** so you can skip them, or **Remove** them. SponsorBlock is
