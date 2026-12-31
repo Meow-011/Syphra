@@ -40,6 +40,7 @@ export function options(changes: Partial<DownloadOptions> = {}): DownloadOptions
   return {
     preset: "compatible",
     maxHeight: null,
+    videoCodec: null,
     trim: null,
     subtitleLangs: [],
     autoSubtitles: true,

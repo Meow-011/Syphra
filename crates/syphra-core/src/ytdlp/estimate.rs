@@ -12,7 +12,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use super::json::{num, string};
-use crate::preset::{Preset, compatible_height};
+use crate::preset::{Preset, VideoCodec, compatible_height};
 
 /// Height caps the UI offers when a video lists none of its own. The UI's copy:
 /// `HEIGHT_CHOICES` in `messages.ts`.
@@ -33,7 +33,8 @@ const HDR12: f64 = 7.0;
 /// Rank of the codec "none" (no such stream).
 const NO_CODEC: f64 = 0.5;
 
-/// What a preset and height cap are expected to download.
+/// What a preset and height cap (and, for the best-quality preset, a codec
+/// preference) are expected to download.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = crate::BINDINGS_DIR)]
@@ -41,6 +42,9 @@ pub struct FormatPick {
     pub preset: Preset,
     /// The height cap it is for (`None`: no cap). Audio presets have one entry, `None`.
     pub max_height: Option<u32>,
+    /// The video codec preferred (`None`: none). Only the best-quality preset has
+    /// entries for each; the others have `None` only.
+    pub video_codec: Option<VideoCodec>,
     /// Resolution (shorter side) of the video expected; `None` for audio.
     pub height: Option<u32>,
     /// Approximate size of the whole file, in bytes; `None` when the site doesn't
@@ -660,8 +664,14 @@ impl Sort {
         Self(fields)
     }
 
-    /// The `-S` `preset` gives yt-dlp under the height cap `cap` (preset.rs).
-    fn for_preset(preset: Preset, cap: Option<u32>, site: &SiteOrder) -> Self {
+    /// The `-S` `preset` gives yt-dlp under the height cap `cap`, preferring
+    /// `codec` (preset.rs).
+    fn for_preset(
+        preset: Preset,
+        cap: Option<u32>,
+        codec: Option<VideoCodec>,
+        site: &SiteOrder,
+    ) -> Self {
         let given = match preset {
             Preset::Compatible => vec![
                 SortField(Field::VideoCodec, Some(H264)),
@@ -670,9 +680,10 @@ impl Sort {
                 SortField(Field::Res, Some(f64::from(compatible_height(cap)))),
                 SortField(Field::AudioCodec, Some(AAC)),
             ],
-            Preset::Best => cap
-                .map(|h| SortField(Field::Res, Some(f64::from(h))))
+            Preset::Best => codec
+                .map(|c| SortField(Field::VideoCodec, Some(vcodec_rank(c.sort_name()))))
                 .into_iter()
+                .chain(cap.map(|h| SortField(Field::Res, Some(f64::from(h)))))
                 .collect(),
             Preset::AudioOriginal | Preset::Mp3 => Vec::new(),
         };
@@ -733,6 +744,7 @@ fn video_and_audio<'a>(formats: &'a [Format], sort: &Sort) -> Option<Vec<&'a For
 fn video_pick(
     preset: Preset,
     cap: Option<u32>,
+    codec: Option<VideoCodec>,
     chosen: &[&Format],
     duration: Option<f64>,
 ) -> FormatPick {
@@ -757,6 +769,7 @@ fn video_pick(
     FormatPick {
         preset,
         max_height: cap,
+        video_codec: codec,
         height: video.map(|f| f.res).filter(|r| *r > 0),
         bytes: chosen.iter().map(|f| f.size(duration)).sum::<Option<f64>>(),
         video: video.map(|f| f.video_stream()),
@@ -807,6 +820,7 @@ fn audio_pick(
     Some(FormatPick {
         preset,
         max_height: None,
+        video_codec: None,
         height: None,
         bytes,
         video: None,
@@ -816,7 +830,8 @@ fn audio_pick(
 }
 
 /// What every preset would download, for no cap and for each of `heights` and the
-/// standard caps. `formats` comes from [`parse_formats`], `site` from [`site_order`].
+/// standard caps, and with each codec preferred for the best-quality preset.
+/// `formats` comes from [`parse_formats`], `site` from [`site_order`].
 pub(super) fn format_picks(
     formats: &[Format],
     site: &SiteOrder,
@@ -836,16 +851,27 @@ pub(super) fn format_picks(
         .collect();
 
     let mut out = Vec::new();
-    for preset in [Preset::Compatible, Preset::Best] {
-        for &cap in &caps {
-            let sort = Sort::for_preset(preset, cap, site);
-            if let Some(chosen) = video_and_audio(formats, &sort) {
-                out.push(video_pick(preset, cap, &chosen, duration));
+    let best_codecs = [
+        None,
+        Some(VideoCodec::Av1),
+        Some(VideoCodec::Vp9),
+        Some(VideoCodec::H264),
+    ];
+    for (preset, codecs) in [
+        (Preset::Compatible, &best_codecs[..1]),
+        (Preset::Best, &best_codecs[..]),
+    ] {
+        for &codec in codecs {
+            for &cap in &caps {
+                let sort = Sort::for_preset(preset, cap, codec, site);
+                if let Some(chosen) = video_and_audio(formats, &sort) {
+                    out.push(video_pick(preset, cap, codec, &chosen, duration));
+                }
             }
         }
     }
     for preset in [Preset::AudioOriginal, Preset::Mp3] {
-        let sort = Sort::for_preset(preset, None, site);
+        let sort = Sort::for_preset(preset, None, None, site);
         out.extend(audio_pick(preset, formats, &sort, duration));
     }
     out
@@ -985,9 +1011,18 @@ mod tests {
     }
 
     fn find(list: &[FormatPick], preset: Preset, cap: Option<u32>) -> &FormatPick {
+        find_codec(list, preset, cap, None)
+    }
+
+    fn find_codec(
+        list: &[FormatPick],
+        preset: Preset,
+        cap: Option<u32>,
+        codec: Option<VideoCodec>,
+    ) -> &FormatPick {
         list.iter()
-            .find(|e| e.preset == preset && e.max_height == cap)
-            .unwrap_or_else(|| panic!("no pick for {preset:?} {cap:?}"))
+            .find(|e| e.preset == preset && e.max_height == cap && e.video_codec == codec)
+            .unwrap_or_else(|| panic!("no pick for {preset:?} {cap:?} {codec:?}"))
     }
 
     #[test]
@@ -1077,6 +1112,39 @@ mod tests {
                 (Field::AudioCodec, Some(7.0)),
                 (Field::Res, Some(720.0)),
             ]
+        );
+    }
+
+    #[test]
+    fn a_codec_preference_outranks_the_height() {
+        let list = picks(&youtube(), Some(600.0), &[2160, 1080, 720, 360]);
+        let codec = |e: &FormatPick| e.video.as_ref().unwrap().codec.clone().unwrap();
+        // H.264 goes no higher than 1080p here, so that is what it gets.
+        let e = find_codec(&list, Preset::Best, None, Some(VideoCodec::H264));
+        assert_eq!((codec(e).as_str(), e.height), ("h264", Some(1080)));
+        assert_eq!(e.bytes, Some(43_200_000.0), "with Opus, the best audio");
+        let e = find_codec(&list, Preset::Best, Some(720), Some(VideoCodec::H264));
+        assert_eq!((codec(e).as_str(), e.height), ("h264", Some(720)));
+        let e = find_codec(&list, Preset::Best, None, Some(VideoCodec::Vp9));
+        assert_eq!((codec(e).as_str(), e.height), ("vp9", Some(2160)));
+        let e = find_codec(&list, Preset::Best, Some(1080), Some(VideoCodec::Av1));
+        assert_eq!((codec(e).as_str(), e.height), ("av1", Some(1080)));
+
+        // A codec the video doesn't have: the next one yt-dlp ranks.
+        let formats = serde_json::json!([
+            {"format_id":"248","ext":"webm","vcodec":"vp9","acodec":"none","height":1080,"filesize":30_000_000},
+            {"format_id":"137","ext":"mp4","vcodec":"avc1.640028","acodec":"none","height":1080,"filesize":40_000_000},
+            {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","filesize":3_000_000}
+        ]);
+        let list = picks(&formats, Some(600.0), &[1080]);
+        let e = find_codec(&list, Preset::Best, None, Some(VideoCodec::Av1));
+        assert_eq!(codec(e), "vp9");
+
+        // Only the best-quality preset has a codec dimension.
+        assert!(
+            list.iter()
+                .filter(|e| e.video_codec.is_some())
+                .all(|e| e.preset == Preset::Best)
         );
     }
 

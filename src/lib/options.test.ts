@@ -5,6 +5,7 @@ import { extrasTags, ffmpegCanUseProxy, fileNumberWidth, isYouTubeLink, trimShar
 const plain: DownloadOptions = {
   preset: "compatible",
   maxHeight: null,
+  videoCodec: null,
   trim: null,
   subtitleLangs: [],
   autoSubtitles: false,

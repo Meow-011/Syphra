@@ -235,7 +235,7 @@ pub fn channel_args(tools: &Toolchain, url: &Url) -> Vec<OsString> {
 fn option_args(options: &DownloadOptions) -> Vec<OsString> {
     let mut args: Vec<OsString> = options
         .preset
-        .ytdlp_args(options.max_height)
+        .ytdlp_args(options.max_height, options.video_codec)
         .into_iter()
         .map(OsString::from)
         .collect();
@@ -593,6 +593,31 @@ mod tests {
         let upcoming = strings(&probe_args(&tools(), &url, &[], true));
         assert!(upcoming.contains(&"--ignore-no-formats-error".to_owned()));
         assert_eq!(upcoming.last().map(String::as_str), Some(url.as_str()));
+    }
+
+    #[test]
+    fn the_format_chosen_reaches_yt_dlp() {
+        use crate::preset::{Preset, VideoCodec};
+        let url = Url::parse("https://www.youtube.com/watch?v=jfKfPfyJRdk").unwrap();
+        let run = |options: &DownloadOptions| {
+            strings(&download_args(
+                &tools(),
+                Source::Url(&url),
+                None,
+                options,
+                DownloadPrefs::default(),
+                NetworkArgs::default(),
+                paths(),
+            ))
+        };
+        let best = run(&DownloadOptions {
+            preset: Preset::Best,
+            max_height: Some(1080),
+            video_codec: Some(VideoCodec::H264),
+            ..DownloadOptions::default()
+        });
+        assert!(has_pair(&best, "-S", "vcodec:h264,res:1080"));
+        assert!(has_pair(&best, "--merge-output-format", "mkv"));
     }
 
     #[test]

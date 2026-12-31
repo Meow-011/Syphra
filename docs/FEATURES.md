@@ -100,6 +100,15 @@ Fetching runs in the background, so the window stays usable while it works.
 - **One file per chapter.** For a video with chapters: one numbered file per
   chapter, in a folder named after the video. Not for playlists, and off while
   trimming, since a trimmed clip keeps its part of the video in one file.
+- **Video codec (Best quality).** **Any** (the default) takes whichever codec
+  yt-dlp ranks first. **AV1** makes the smallest files, but older devices can't
+  play it. **VP9** sits between the two, and **H.264** plays almost anywhere
+  (YouTube has it up to 1080p). The codec counts before the resolution: asking
+  for H.264 gets the largest H.264 there is under your resolution, even when a
+  larger AV1 exists. A video without the codec chosen comes in the next best
+  one, and the line saying what you'll get names the codec you'll really get.
+  Under the choice, Syphra lists the codecs the video has and the largest size
+  of each.
 - **Sponsored segments (YouTube).** Sponsor reads, self-promotion and reminders to
   subscribe, as marked by SponsorBlock's viewers. **Keep** them (the default),
   **Mark as chapters** so you can skip them, or **Remove** them. SponsorBlock is

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { DownloadOptions } from "../bindings/DownloadOptions";
   import type { SponsorBlock } from "../bindings/SponsorBlock";
+  import type { VideoCodec } from "../bindings/VideoCodec";
   import type { VideoInfo } from "../bindings/VideoInfo";
   import {
     formatBitrate,
@@ -21,7 +22,7 @@
     languageName,
     presetOptions,
   } from "../messages";
-  import { CLIP_PROXY_ERROR, ffmpegCanUseProxy, pickFor, sizeText, trimShare, trimText } from "../options";
+  import { CLIP_PROXY_ERROR, expectedPick, ffmpegCanUseProxy, sizeText, trimShare, trimText } from "../options";
   import { settings } from "../settings.svelte";
   import Icon from "./Icon.svelte";
   import PresetPicker from "./PresetPicker.svelte";
@@ -76,7 +77,7 @@
 
   const choices = $derived.by((): Choice[] => {
     const preset = options.preset;
-    const top = pickFor(video, preset, null);
+    const top = expectedPick(video, options, null);
     const topLabel = top?.height
       ? `Highest · ${heightShort(top.height)}`
       : preset === "compatible"
@@ -84,7 +85,7 @@
         : "Highest available";
     const out: Choice[] = [{ value: null, label: topLabel, hint: sizeText(top, share) }];
     for (const h of heights) {
-      const e = pickFor(video, preset, h);
+      const e = expectedPick(video, options, h);
       // The format chosen can be smaller than the cap (no H.264 at that size, say).
       const picked = e?.height && e.height !== h ? `gets ${heightShort(e.height)}` : null;
       const hint = [picked, sizeText(e, share)].filter(Boolean).join(" · ");
@@ -93,10 +94,10 @@
     return out;
   });
 
-  const audioSize = $derived(audio ? sizeText(pickFor(video, options.preset, null), share) : null);
+  const audioSize = $derived(audio ? sizeText(expectedPick(video, options), share) : null);
 
-  // ---- what the chosen preset and resolution would download ----
-  const pick = $derived(pickFor(video, options.preset, audio ? null : options.maxHeight));
+  // ---- what the chosen preset, resolution and codec would download ----
+  const pick = $derived(expectedPick(video, options));
   /** Several audio languages on offer: then the one picked is worth naming. */
   const dubbed = $derived(new Set(video?.audioOffers.map((a) => a.language)).size > 1);
 
@@ -244,6 +245,27 @@
     if (options.splitChapters && (trimOn || (video != null && !canSplit))) options.splitChapters = false;
   });
 
+  // ---- video codec (best quality only; remembered with the other options) ----
+  const CODEC_CHOICES: { id: VideoCodec | null; label: string }[] = [
+    { id: null, label: "Any" },
+    { id: "av1", label: codecName("av1") },
+    { id: "vp9", label: codecName("vp9") },
+    { id: "h264", label: codecName("h264") },
+  ];
+  /** Why the codec choice doesn't apply to this download, or null. */
+  const codecBlocked = $derived(
+    audio ? "Only for video" : options.preset !== "best" ? "Only for Best quality. MP4 video is always H.264." : null,
+  );
+  /** "AV1 up to 1080p · VP9 up to 4K · H.264 up to 1080p": the video's own, best first. */
+  const codecsOffered = $derived.by(() => {
+    const offers = video?.videoOffers ?? [];
+    const parts = CODEC_CHOICES.flatMap(({ id, label }) => {
+      const top = id ? offers.find((o) => o.codecs.includes(id)) : undefined;
+      return top ? [`${label} up to ${heightShort(top.height)}`] : [];
+    });
+    return parts.length ? parts.join(" · ") : null;
+  });
+
   const SPONSOR_CHOICES: { id: SponsorBlock; label: string }[] = [
     { id: "off", label: "Keep" },
     { id: "mark", label: "Mark as chapters" },
@@ -265,6 +287,7 @@
     const parts: string[] = [];
     if (options.trim) parts.push(`Trim ${trimText(options.trim)}`);
     if (canSplit && options.splitChapters) parts.push("By chapter");
+    if (!codecBlocked && options.videoCodec) parts.push(codecName(options.videoCodec));
     if (!audio && !trimOn && !live && options.subtitleLangs.length) {
       parts.push(`Subtitles ${options.subtitleLangs.join(", ")}${options.subtitleFiles ? " + .srt" : ""}`);
     }
@@ -439,6 +462,37 @@
             <p class="sub muted">This video has no subtitles.</p>
           {/if}
         {/if}
+      </div>
+
+      <div class="group">
+        <div class="line">
+          <Icon name="video" size={15} />
+          <span id="{id}-codec">Video codec</span>
+        </div>
+        <div class="sub choices" role="radiogroup" aria-labelledby="{id}-codec" aria-describedby="{id}-codec-hint">
+          {#each CODEC_CHOICES as choice (choice.label)}
+            <label class={["choice", { selected: options.videoCodec === choice.id, off: codecBlocked }]}>
+              <input
+                type="radio"
+                name="{id}-codec"
+                class="sr-only"
+                checked={options.videoCodec === choice.id}
+                onchange={() => (options.videoCodec = choice.id)}
+                disabled={codecBlocked != null}
+              />
+              {choice.label}
+            </label>
+          {/each}
+        </div>
+        <p id="{id}-codec-hint" class="sub muted">
+          {#if codecBlocked}
+            {codecBlocked}
+          {:else}
+            AV1 makes the smallest files, but older devices can't play it. H.264 plays almost anywhere. A video
+            without the codec chosen comes in the next best one.
+            {#if codecsOffered}<span class="offers">This video has {codecsOffered}.</span>{/if}
+          {/if}
+        </p>
       </div>
 
       <div class="group">
@@ -779,5 +833,10 @@
     align-items: center;
     gap: 6px;
     color: var(--danger);
+  }
+
+  .offers {
+    display: block;
+    margin-top: 2px;
   }
 </style>

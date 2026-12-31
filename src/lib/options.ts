@@ -4,13 +4,31 @@ import type { DownloadOptions } from "./bindings/DownloadOptions";
 import type { FormatPick } from "./bindings/FormatPick";
 import type { Preset } from "./bindings/Preset";
 import type { TrimRange } from "./bindings/TrimRange";
+import type { VideoCodec } from "./bindings/VideoCodec";
 import type { VideoInfo } from "./bindings/VideoInfo";
 import { formatBytes, formatClockPrecise } from "./format";
-import { heightShort, isAudioPreset, presetTag } from "./messages";
+import { codecName, heightShort, isAudioPreset, presetTag } from "./messages";
 
-/** The format Rust worked out for a preset and resolution cap (null: the highest). */
-export function pickFor(video: VideoInfo | null | undefined, preset: Preset, cap: number | null): FormatPick | null {
-  return video?.picks.find((e) => e.preset === preset && e.maxHeight === cap) ?? null;
+/** The format Rust worked out for a preset, resolution cap (null: the highest)
+ *  and, with best quality, the codec preferred (only it has a choice of codec). */
+export function pickFor(
+  video: VideoInfo | null | undefined,
+  preset: Preset,
+  cap: number | null,
+  codec: VideoCodec | null = null,
+): FormatPick | null {
+  const wanted = preset === "best" ? codec : null;
+  return video?.picks.find((e) => e.preset === preset && e.maxHeight === cap && e.videoCodec === wanted) ?? null;
+}
+
+/** What `options` are expected to download of `video`, under the resolution cap
+ *  `cap` (theirs unless another is asked about). Audio has no cap. */
+export function expectedPick(
+  video: VideoInfo | null | undefined,
+  options: DownloadOptions,
+  cap: number | null = options.maxHeight,
+): FormatPick | null {
+  return pickFor(video, options.preset, isAudioPreset(options.preset) ? null : cap, options.videoCodec);
 }
 
 /** About what share of the file a time range keeps: 1 without one. */
@@ -31,7 +49,7 @@ export function trimText(trim: TrimRange): string {
 
 /** About how many bytes the download will take, or null when the site doesn't say. */
 export function estimatedBytes(options: DownloadOptions, video: VideoInfo | null): number | null {
-  const pick = pickFor(video, options.preset, isAudioPreset(options.preset) ? null : options.maxHeight);
+  const pick = expectedPick(video, options);
   return pick?.bytes != null ? pick.bytes * trimShare(options.trim, video?.duration) : null;
 }
 
@@ -60,11 +78,15 @@ export function extrasTags(options: DownloadOptions, url: string): string[] {
 /** What will be downloaded, in a few words: "MP4 · 1080p · ~245 MB". */
 export function formatSummary(options: DownloadOptions, video: VideoInfo | null): string {
   const audio = isAudioPreset(options.preset);
-  const pick = pickFor(video, options.preset, audio ? null : options.maxHeight);
+  const pick = expectedPick(video, options);
   const parts = [presetTag[options.preset]];
   if (!audio) {
     const height = pick?.height ?? options.maxHeight;
     parts.push(height ? heightShort(height) : "Highest");
+  }
+  // The codec it comes in: the one chosen, or the next best when the video lacks it.
+  if (options.preset === "best" && options.videoCodec) {
+    parts.push(codecName(pick?.video?.codec ?? options.videoCodec));
   }
   if (options.trim) parts.push(trimText(options.trim));
   const size = sizeText(pick, trimShare(options.trim, video?.duration));

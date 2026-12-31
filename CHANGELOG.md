@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the video codec for Best quality.** More options has **Video
+  codec**: Any, AV1, VP9 or H.264, for a TV or player that can't play the
+  codec a video comes in by default. It lists the codecs the video has, and how
+  large each goes, and the size estimate follows the choice.
+
 ### Fixed
 
 - **What Best quality says you'll get matches the download on YouTube.**

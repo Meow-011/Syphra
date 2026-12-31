@@ -65,6 +65,8 @@ can't be read still stop and show their details.
    - **Trim to a time range**: enter a start and an end. Tick
      **Cut at the exact second** for a precise cut (slower).
    - **One file per chapter**: for videos with chapters.
+   - **Video codec** (Best quality): Any, AV1, VP9 or H.264. Choose H.264 for a
+     player that can't handle the others.
    - **Embed subtitles**: list language codes such as `en, th`, or click the
      languages the video has. Languages marked with `*` are automatic captions.
    - **Sponsored segments** (YouTube): Keep, Mark as chapters or Remove.

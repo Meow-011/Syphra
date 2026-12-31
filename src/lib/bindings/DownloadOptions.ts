@@ -4,12 +4,18 @@ import type { LiveRecording } from "./LiveRecording";
 import type { Preset } from "./Preset";
 import type { SponsorBlock } from "./SponsorBlock";
 import type { TrimRange } from "./TrimRange";
+import type { VideoCodec } from "./VideoCodec";
 
 export type DownloadOptions = { preset: Preset, 
 /**
  * Tallest video to download, in pixels (e.g. 720). `None`: the preset's own limit.
  */
 maxHeight: number | null, 
+/**
+ * The video codec to prefer with the best-quality preset (`None`: whichever
+ * yt-dlp ranks first). Kept while another preset is chosen, which ignores it.
+ */
+videoCodec: VideoCodec | null, 
 /**
  * Keep only this part of the video.
  */

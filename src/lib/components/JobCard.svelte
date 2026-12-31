@@ -26,6 +26,7 @@
   } from "../jobs.svelte";
   import {
     COOKIE_ERRORS,
+    codecName,
     errorInfo,
     heightShort,
     isAudioPreset,
@@ -135,6 +136,7 @@
     const o = job.options;
     const out = [presetTag[o.preset]];
     if (!audioOnly && o.maxHeight) out.push(heightShort(o.maxHeight));
+    if (o.preset === "best" && o.videoCodec) out.push(codecName(o.videoCodec));
     if (o.trim) out.push(`Trim ${trimText(o.trim)}`);
     if (o.live) out.push("Live");
     else if (!audioOnly && !o.trim && o.subtitleLangs.length) out.push(`Subtitles ${o.subtitleLangs.join(", ")}`);

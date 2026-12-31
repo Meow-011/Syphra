@@ -6,7 +6,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{error::SyphraError, preset::Preset};
+use crate::{
+    error::SyphraError,
+    preset::{Preset, VideoCodec},
+};
 
 /// Longest clip range accepted (48 h: longer than any VOD we expect).
 const MAX_SECONDS: f64 = 48.0 * 3600.0;
@@ -86,6 +89,9 @@ pub struct DownloadOptions {
     pub preset: Preset,
     /// Tallest video to download, in pixels (e.g. 720). `None`: the preset's own limit.
     pub max_height: Option<u32>,
+    /// The video codec to prefer with the best-quality preset (`None`: whichever
+    /// yt-dlp ranks first). Kept while another preset is chosen, which ignores it.
+    pub video_codec: Option<VideoCodec>,
     /// Keep only this part of the video.
     pub trim: Option<TrimRange>,
     /// Subtitle languages to embed, e.g. `["th", "en"]`. Empty: no subtitles.
@@ -131,6 +137,7 @@ impl Default for DownloadOptions {
         Self {
             preset: Preset::default(),
             max_height: None,
+            video_codec: None,
             trim: None,
             subtitle_langs: Vec::new(),
             auto_subtitles: false,
@@ -274,6 +281,7 @@ mod tests {
         // Options saved before the extra files, chapters and SponsorBlock existed.
         assert!(!o.subtitle_files && !o.thumbnail_file && !o.split_chapters);
         assert_eq!(o.sponsor_block, SponsorBlock::Off);
+        assert_eq!(o.video_codec, None);
         assert!(o.validate().is_ok());
 
         let o: DownloadOptions = serde_json::from_str(
@@ -284,6 +292,10 @@ mod tests {
         assert_eq!(o.sponsor_block, SponsorBlock::Remove);
         let json = serde_json::to_string(&o).unwrap();
         assert!(json.contains(r#""sponsorBlock":"remove""#), "{json}");
+
+        let o: DownloadOptions =
+            serde_json::from_str(r#"{"preset":"best","videoCodec":"vp9"}"#).unwrap();
+        assert_eq!(o.video_codec, Some(VideoCodec::Vp9));
     }
 
     #[test]

@@ -39,7 +39,7 @@ pub use network::{Browser, CookieMode, CookieSource, NetworkOptions};
 pub use options::{
     DownloadOptions, DownloadPrefs, FileNameStyle, FileNumber, SponsorBlock, TrimRange,
 };
-pub use preset::Preset;
+pub use preset::{Preset, VideoCodec};
 pub use proxy_auth::{PasswordPlace, PasswordStore, ProxyAuth};
 pub use queue::{
     Activity, DownloadRequest, JobManager, JobPage, JobProgress, JobUpdate, JobView, NewJob,
