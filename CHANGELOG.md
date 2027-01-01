@@ -33,6 +33,14 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   stream at the same resolution: AV1 instead of VP9, and a smaller size. The
   estimate now ranks formats in the order yt-dlp uses for each site.
 
+### Security
+
+- **D-Bus can't lock up on Linux.** zbus, the library Syphra uses to talk
+  over D-Bus on Linux, could lock up a D-Bus service so that it stopped
+  answering, if another program on the same computer asked about it at the
+  wrong moment (RUSTSEC-2026-0752). It's updated to 5.19.3 and 6.12.0, which
+  fix it.
+
 ## [1.3.1] - 2026-12-30
 
 This version fixes ways a download could be lost, or leave files behind,
