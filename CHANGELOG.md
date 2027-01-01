@@ -25,6 +25,12 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   codec a video comes in by default. It lists the codecs the video has, and the
   highest resolution of each, and the size estimate follows the choice.
 
+### Changed
+
+- **Folders and links in Settings are no longer in boxes.** The download
+  folder, the cookie file, and the links and folders in About each sit on a
+  line of their own between thin rules, as sections do everywhere in Syphra.
+
 ### Fixed
 
 - **What Best quality says you'll get matches the download on YouTube.**

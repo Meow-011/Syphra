@@ -493,16 +493,19 @@ kbd {
   color: var(--warn);
 }
 
-/* A folder, file or link in a recessed row, with its button on the right. */
+/* A folder, file or link on a line of its own between thin rules, with its
+   button on the right. Rows one after another share the rule between them. */
 .settings-pane .path-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-  padding: 6px 6px 6px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--well);
+  min-height: 46px;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.settings-pane .path-row + .path-row {
+  border-top: 0;
 }
 
 .settings-pane .row-icon {
