@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2027-01-01
+
+This version takes links from your browser: the new **Send to Syphra**
+add-on for Firefox, or a bookmarklet in other browsers, puts the page you're
+on in Syphra's link box. You can also choose the audio language of dubbed
+videos, and the video codec for Best quality, and it fixes a security
+problem on Linux. Coming from 1.1.0 or newer, press **Update** in Syphra.
+Coming from 1.0.0, or on a Linux system where 1.1.0 didn't start, install it
+from the release page once.
+
 ### Added
 
 - **Send links from your browser.** The new **Send to Syphra** add-on for
@@ -428,7 +438,8 @@ License, version 3 or later.
   announcements for screen readers.
 - Installers for Windows, macOS and Linux.
 
-[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/Meow-011/Syphra/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/Meow-011/Syphra/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/Meow-011/Syphra/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/Meow-011/Syphra/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/Meow-011/Syphra/compare/v1.1.0...v1.2.0
