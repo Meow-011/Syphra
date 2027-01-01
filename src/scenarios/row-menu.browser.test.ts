@@ -34,3 +34,23 @@ test("a row's menu does nothing to a download that changed or went while it was 
   await expect.element(screen.getByText("That download has changed since the menu opened.")).toBeVisible();
   expect(backend.sent("pause_job")).toEqual([]);
 });
+
+test("a row's menu stays open when the link box gives up the focus to the row", async () => {
+  await page.viewport(1360, 860);
+  const backend = new FakeBackend({ jobs: [job("completed", { title: "Coffee Run" })] });
+  const screen = await render(App);
+
+  // A link longer than the box, which scrolls to show its end. Losing the focus,
+  // the box scrolls back to the start: on macOS and Linux that comes after the
+  // menu has opened, as they open it on the press.
+  await userEvent.fill(
+    screen.getByRole("textbox", { name: "Video or playlist link" }),
+    `https://example.org/watch?v=${"a1b2c3d4".repeat(40)}`,
+  );
+  await userEvent.click(screen.getByRole("article", { name: "Coffee Run" }), { button: "right" });
+  const openPage = screen.getByRole("menu").getByRole("menuitem", { name: "Open web page" });
+  await expect.element(openPage).toBeVisible();
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  await userEvent.click(openPage);
+  await expect.poll(() => backend.sent("open_job_page").length).toBe(1);
+});

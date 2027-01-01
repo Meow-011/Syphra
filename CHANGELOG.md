@@ -32,6 +32,11 @@ follow [Semantic Versioning](https://semver.org/), and the layout follows
   downloads one when a video has it, but Syphra's estimate named another
   stream at the same resolution: AV1 instead of VP9, and a smaller size. The
   estimate now ranks formats in the order yt-dlp uses for each site.
+- **A row's right-click menu stays open on macOS and Linux.** With a link
+  too long to show whole in the link box, right-clicking a row in the queue
+  could open its menu and close it at once: the box scrolling back to the
+  start of the link, as the row took the focus, counted as scrolling the
+  window.
 
 ### Security
 

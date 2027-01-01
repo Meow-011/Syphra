@@ -38,16 +38,26 @@
     if (!current) return;
     const close = () => contextMenu.close(false);
     const stopPress = closeOnPressOutside(() => [menu], close);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
     return () => {
       stopPress();
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
     };
   });
+
+  /** Scrolling moves what the menu was opened on, but a text field only scrolls
+   *  its own text. The link box does, back to the start of a long link, when a
+   *  right-click on a row takes the focus from it, and that scroll comes after
+   *  the menu has opened where the press opens it (macOS and Linux). */
+  function onScroll(event: Event) {
+    const { target } = event;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+    contextMenu.close(false);
+  }
 
   function onKey(event: KeyboardEvent) {
     if (event.key === "Escape" || event.key === "Tab") contextMenu.close(true);
